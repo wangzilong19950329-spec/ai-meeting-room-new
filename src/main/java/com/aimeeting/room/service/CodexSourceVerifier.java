@@ -15,17 +15,18 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 /**
- * Third evidence tier: the user's local Codex API (the Responses endpoint with web search) finds and opens the
- * original source of one low-confidence fact or gap. A verdict is accepted only when its link is one the search
- * actually returned, the source is dated no later than the meeting's as-of date, and every number in the stated
- * finding appears in the quoted source text. Anything else is "not found"; a failed call is "unavailable".
+ * Third evidence tier for one low-confidence fact or gap. The user's local Codex API (the Responses endpoint with
+ * web search) finds the original source; the program fetches that source itself; a separate reading of the fetched
+ * text — no search, nothing but the claim and the source — says whether it supports, contradicts, partly supports
+ * or does not address the claim; and the program compares the amounts after converting units, since the reading
+ * misses orders of magnitude. Codex's own quote is never taken on trust. A source that cannot be read, or a call
+ * that fails, means the check did not happen.
  */
 @Slf4j
 @Service
@@ -34,13 +35,17 @@ public class CodexSourceVerifier {
     public static final String CONTRADICTED = "CONTRADICTED";
     public static final String NOT_FOUND = "NOT_FOUND";
     public static final String UNAVAILABLE = "UNAVAILABLE";
+    public static final String PARTIAL = "PARTIAL";
 
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final String INSTRUCTIONS = "你是事实核查员。用网络搜索找到并打开最原始的出处：公司公告、交易所披露、"
             + "政府和统计机构发布优先，其次是首发报道；只根据打开的原文判断，不凭记忆。只输出 JSON。";
+    private static final int SOURCE_CHARS = 60000;
+    private static final Set<String> READINGS = Set.of("SUPPORTED", "CONTRADICTED", "PARTIAL", "NOT_ADDRESSED");
 
     private final ModelRegistryStore registry;
     private final MeetingCallLogService callLog;
+    private final SourceDocumentFetcher fetcher;
     private final String selector;
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -48,19 +53,18 @@ public class CodexSourceVerifier {
             .callTimeout(6, TimeUnit.MINUTES)
             .build();
 
-    public CodexSourceVerifier(ModelRegistryStore registry, MeetingCallLogService callLog,
+    public CodexSourceVerifier(ModelRegistryStore registry, MeetingCallLogService callLog, SourceDocumentFetcher fetcher,
                                @Value("${AI_MEETING_SOURCE_CHECK_MODEL:gpt-5.6-luna}") String selector) {
         this.registry = registry;
         this.callLog = callLog;
+        this.fetcher = fetcher;
         this.selector = selector;
     }
 
-    /** Reasons a reply lacked proof; Codex is asked once more with the reason, as members are asked to rewrite. */
+    /** Reasons a reply lacked what the check needs; Codex is asked once more with the reason. */
     private static final Map<String, String> RETRY_REASONS = Map.of(
-            "SOURCE_NOT_CITED", "sourceUrl 的链接不在你打开或引用过的页面里",
-            "SOURCE_PROOF_MISSING", "缺少 statement、quote 或 sourceUrl",
+            "SOURCE_PROOF_MISSING", "缺少 sourceUrl，或缺口问题缺少 statement",
             "SOURCE_DATE_MISSING", "publishedAt 不是 YYYY-MM-DD 格式的原文发布日期",
-            "NUMBERS_NOT_IN_QUOTE", "statement 里有 quote 中没有的数字",
             "CODEX_REPLY_INVALID", "回复不是要求的 JSON");
 
     public JSONObject check(String asOf, JSONObject fact) {
@@ -69,56 +73,73 @@ public class CodexSourceVerifier {
             return verdict(fact, UNAVAILABLE, "SOURCE_CHECK_MODEL_MISSING");
         }
         String input = prompt(asOf, fact);
-        JSONObject verdict = askAndRead(entry, input, asOf, fact);
-        String retry = retryReason(verdict);
-        if (retry == null) return verdict;
-        return askAndRead(entry, input + "\n\n【上一版不合格】" + retry + "。请重新打开原文核对，按要求输出完整 JSON。",
-                asOf, fact);
-    }
-
-    private static String retryReason(JSONObject verdict) {
-        String reason = verdict.getString("reason");
-        if ("QUOTE_DOES_NOT_SUPPORT".equals(reason)) {
-            return "quote 不能直接读出 statement 的全部内容（缺少：" + verdict.getString("missing")
-                    + "）；请摘录能直接读出结论的原文，比较或变化要写出双方的数值和日期";
+        JSONObject reply = ask(entry, input, asOf, fact);
+        String retry = RETRY_REASONS.get(String.valueOf(reply.getString("reason")));
+        if (retry != null) {
+            reply = ask(entry, input + "\n\n【上一版不合格】" + retry + "。请重新打开原文核对，按要求输出完整 JSON。", asOf, fact);
         }
-        return reason == null ? null : RETRY_REASONS.get(reason);
+        if (reply.getString("reason") != null) return reply;
+        return checkAgainstSource(entry, asOf, fact, reply);
     }
 
-    /**
-     * A verdict that passed the mechanical rules is accepted only when a separate reading — the same model,
-     * without search, seeing nothing but the question, the statement and the quote — finds that the quote
-     * alone says everything the statement says. Numbers are checked mechanically; this catches the rest,
-     * such as a comparison or direction the quote does not contain.
-     */
-    private JSONObject askAndRead(ModelEntry entry, String input, String asOf, JSONObject fact) {
-        JSONObject verdict = ask(entry, input, asOf, fact);
-        String status = verdict.getString("status");
-        if (!VERIFIED.equals(status) && !CONTRADICTED.equals(status)) return verdict;
-        JSONObject reading = read(entry, fact, verdict);
-        if (reading == null) return verdict(fact, UNAVAILABLE, "SUPPORT_CHECK_FAILED");
-        if (reading.getBooleanValue("supported")) return verdict;
-        JSONObject rejected = verdict(fact, NOT_FOUND, "QUOTE_DOES_NOT_SUPPORT");
-        rejected.put("missing", firstNonBlank(reading.getString("missing"), "未说明"));
-        return rejected;
+    /** The program reads the cited source, a separate call judges the claim against it, then the amounts are compared. */
+    private JSONObject checkAgainstSource(ModelEntry entry, String asOf, JSONObject fact, JSONObject reply) {
+        String sourceUrl = reply.getString("sourceUrl");
+        String text = fetcher.fetchText(sourceUrl);
+        if (text == null) return withSource(verdict(fact, UNAVAILABLE, "SOURCE_FETCH_FAILED"), reply, null);
+        boolean gap = "G".equals(fact.getString("tier"));
+        String claim = gap ? reply.getString("statement") : fact.getString("statement");
+        JSONObject reading = read(entry, asOf, fact, claim, sourceUrl, text);
+        if (reading == null) return withSource(verdict(fact, UNAVAILABLE, "SUPPORT_CHECK_FAILED"), reply, null);
+        String judged = reading.getString("verdict");
+        String quote = trimmed(reading.getString("quote"));
+        String explanation = trimmed(reading.getString("explanation"));
+        SourceNumberCheck.Result numbers = SourceNumberCheck.check(claim, quote, text);
+        JSONObject verdict;
+        if (!numbers.mismatches.isEmpty()) {
+            verdict = gap ? verdict(fact, NOT_FOUND, "ANSWER_NOT_SUPPORTED") : verdict(fact, CONTRADICTED, "NUMBER_MAGNITUDE");
+            explanation = join(String.join("；", numbers.mismatches), explanation);
+            if (!gap) verdict.put("statement", firstNonBlank(quote, explanation));
+        } else if ("SUPPORTED".equals(judged) && numbers.absent.isEmpty()) {
+            verdict = verdict(fact, VERIFIED, null);
+            verdict.put("statement", claim);
+        } else if ("SUPPORTED".equals(judged)) {
+            verdict = gap ? verdict(fact, NOT_FOUND, "ANSWER_NOT_SUPPORTED") : verdict(fact, PARTIAL, "NUMBER_NOT_IN_SOURCE");
+            explanation = join("原文找不到：" + String.join("、", numbers.absent), explanation);
+        } else if ("NOT_ADDRESSED".equals(judged)) {
+            verdict = verdict(fact, NOT_FOUND, "NOT_ADDRESSED");
+        } else if (gap) {
+            verdict = verdict(fact, NOT_FOUND, "ANSWER_NOT_SUPPORTED");
+        } else if ("CONTRADICTED".equals(judged)) {
+            verdict = verdict(fact, CONTRADICTED, null);
+            verdict.put("statement", firstNonBlank(quote, explanation));
+        } else {
+            verdict = verdict(fact, PARTIAL, "PARTLY_IN_SOURCE");
+        }
+        if (explanation != null) verdict.put("explanation", explanation);
+        return withSource(verdict, reply, quote);
     }
 
-    private JSONObject read(ModelEntry entry, JSONObject fact, JSONObject verdict) {
-        String prompt = "判断原文摘录能否直接支持这个说法。\n问题：" + fact.getString("question")
-                + "\n说法：" + verdict.getString("statement") + "\n原文摘录：" + verdict.getString("quote")
-                + "\n只看摘录本身，不用常识或记忆补全。说法的每一部分（数值、比较对象、变化方向、时间范围）都能从摘录直接读出才算支持。"
-                + "\n只输出 JSON：{\"supported\":true,\"missing\":\"摘录缺少的内容，支持时留空\"}";
+    private JSONObject read(ModelEntry entry, String asOf, JSONObject fact, String claim, String url, String text) {
+        String source = text.length() > SOURCE_CHARS ? text.substring(0, SOURCE_CHARS) : text;
+        String prompt = "截至 " + asOf + "，核对这条资料是否与原文一致。\n资料：" + claim
+                + "\n它回答的问题：" + fact.getString("question")
+                + "\n\n【原文（程序从 " + url + " 抓取，可能很长）】\n" + source
+                + "\n\n判断：SUPPORTED（资料每一部分都能从原文读出，包括数值、比较对象、变化方向、时间）；"
+                + "CONTRADICTED（原文与资料的某个部分相反或数值不同）；PARTIAL（一部分能从原文读出，其余部分原文没有提到，且没有相反的说法）；"
+                + "NOT_ADDRESSED（原文没有谈这件事）。quote 逐字复制原文中支撑判断的句子（两处可用“……”连接）。"
+                + "\n只输出 JSON：{\"verdict\":\"\",\"quote\":\"\",\"explanation\":\"不超过80字\"}";
         JSONObject body = new JSONObject(true);
         body.put("model", entry.getModelId());
         body.put("messages", List.of(
-                Map.of("role", "system", "content", "你是严格的文本核对员，只判断摘录是否支持说法。只输出 JSON。"),
+                Map.of("role", "system", "content", "你是严格的事实核对员。只依据给出的原文判断，不用常识或记忆补全。只输出 JSON。"),
                 Map.of("role", "user", "content", prompt)));
         JSONObject response = post(entry, entry.getApiUrl(), body);
         if (response == null) return null;
         try {
             String content = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
             JSONObject reading = parseObject(content == null ? "" : content);
-            return reading == null || !(reading.get("supported") instanceof Boolean) ? null : reading;
+            return reading == null || !READINGS.contains(reading.getString("verdict")) ? null : reading;
         } catch (RuntimeException unreadable) {
             return null;
         }
@@ -164,7 +185,7 @@ public class CodexSourceVerifier {
                         response.isSuccessful() ? "ok" : "http_" + response.code(), body, text);
             }
             if (!response.isSuccessful() || text == null) return verdict(fact, UNAVAILABLE, "CODEX_HTTP_" + response.code());
-            return judge(JSON.parseObject(text), asOf, fact);
+            return readReply(JSON.parseObject(text), asOf, fact);
         } catch (Exception failure) {
             log.warn("Codex source check failed for {}: {}", fact.getString("id"), failure.getMessage());
             if (callLog != null) {
@@ -174,31 +195,21 @@ public class CodexSourceVerifier {
         }
     }
 
-    static JSONObject judge(JSONObject response, String asOf, JSONObject fact) {
+    /**
+     * Reads Codex's reply: where the source is and when it was published. Without a link or a date, or with a source
+     * published after the meeting's as-of date, there is nothing to check; a reply carrying no reason goes on to the
+     * program's own reading of the source.
+     */
+    static JSONObject readReply(JSONObject response, String asOf, JSONObject fact) {
         StringBuilder text = new StringBuilder();
-        Set<String> cited = new LinkedHashSet<>();
         JSONArray output = response == null ? null : response.getJSONArray("output");
         for (int i = 0; output != null && i < output.size(); i++) {
             JSONObject item = output.getJSONObject(i);
-            if ("web_search_call".equals(item.getString("type"))) {
-                JSONObject action = item.getJSONObject("action");
-                if (action != null && action.getString("url") != null) cited.add(normalize(action.getString("url")));
-                JSONArray sources = action == null ? null : action.getJSONArray("sources");
-                for (int j = 0; sources != null && j < sources.size(); j++) {
-                    String url = sources.getJSONObject(j).getString("url");
-                    if (url != null) cited.add(normalize(url));
-                }
-            }
             if (!"message".equals(item.getString("type"))) continue;
             JSONArray content = item.getJSONArray("content");
             for (int j = 0; content != null && j < content.size(); j++) {
-                JSONObject part = content.getJSONObject(j);
-                if (part.getString("text") != null) text.append(part.getString("text"));
-                JSONArray annotations = part.getJSONArray("annotations");
-                for (int k = 0; annotations != null && k < annotations.size(); k++) {
-                    String url = annotations.getJSONObject(k).getString("url");
-                    if (url != null) cited.add(normalize(url));
-                }
+                String part = content.getJSONObject(j).getString("text");
+                if (part != null) text.append(part);
             }
         }
         JSONObject reply = parseObject(text.toString());
@@ -207,13 +218,11 @@ public class CodexSourceVerifier {
             return verdict(fact, UNAVAILABLE, "CODEX_REPLY_INVALID");
         }
         if (NOT_FOUND.equals(status)) return verdict(fact, NOT_FOUND, "SOURCE_NOT_FOUND");
-        // A gap has no claim to contradict: whatever the source says is its answer.
-        if ("G".equals(fact.getString("tier"))) status = VERIFIED;
         String statement = trimmed(reply.getString("statement"));
-        String quote = trimmed(reply.getString("quote"));
         String sourceUrl = trimmed(reply.getString("sourceUrl"));
-        if (statement == null || quote == null || sourceUrl == null) return verdict(fact, NOT_FOUND, "SOURCE_PROOF_MISSING");
-        if (!cited.contains(normalize(sourceUrl))) return verdict(fact, NOT_FOUND, "SOURCE_NOT_CITED");
+        if (sourceUrl == null || ("G".equals(fact.getString("tier")) && statement == null)) {
+            return verdict(fact, NOT_FOUND, "SOURCE_PROOF_MISSING");
+        }
         LocalDate published;
         try {
             published = LocalDate.parse(String.valueOf(reply.getString("publishedAt")).trim());
@@ -221,20 +230,11 @@ public class CodexSourceVerifier {
             return verdict(fact, NOT_FOUND, "SOURCE_DATE_MISSING");
         }
         if (published.isAfter(LocalDate.parse(asOf))) return verdict(fact, NOT_FOUND, "SOURCE_AFTER_AS_OF");
-        if (ReviewedNumberGate.audit(statement, quote, "", null).hasUnsupported()) {
-            return verdict(fact, NOT_FOUND, "NUMBERS_NOT_IN_QUOTE");
-        }
-        // "Verified" is not taken on trust: a claim whose own numbers the source does not contain was corrected.
-        if (VERIFIED.equals(status) && "L".equals(fact.getString("tier")) && fact.getString("statement") != null
-                && ReviewedNumberGate.audit(fact.getString("statement"), quote, "", null).hasUnsupported()) {
-            status = CONTRADICTED;
-        }
-        JSONObject verdict = verdict(fact, status, null);
-        verdict.put("statement", statement);
-        verdict.put("quote", quote);
-        verdict.put("sourceUrl", stripTracking(sourceUrl));
-        verdict.put("publishedAt", published.toString());
-        return verdict;
+        JSONObject found = verdict(fact, status, null);
+        found.put("statement", statement);
+        found.put("sourceUrl", stripTracking(sourceUrl));
+        found.put("publishedAt", published.toString());
+        return found;
     }
 
     private static String prompt(String asOf, JSONObject fact) {
@@ -269,6 +269,13 @@ public class CodexSourceVerifier {
         return verdict;
     }
 
+    private static JSONObject withSource(JSONObject verdict, JSONObject reply, String quote) {
+        if (quote != null) verdict.put("quote", quote);
+        verdict.put("sourceUrl", reply.getString("sourceUrl"));
+        verdict.put("publishedAt", reply.getString("publishedAt"));
+        return verdict;
+    }
+
     /** The registry stores the chat-completions URL; web search lives on the Responses endpoint beside it. */
     private static String responsesUrl(String apiUrl) {
         String base = apiUrl.replaceAll("/+$", "");
@@ -277,12 +284,12 @@ public class CodexSourceVerifier {
         return base + "/responses";
     }
 
-    private static String normalize(String url) {
-        return stripTracking(url.trim()).replaceAll("/+$", "").toLowerCase();
-    }
-
     private static String stripTracking(String url) {
         return url.replaceAll("([?&])utm_[a-z]+=[^&#]*&?", "$1").replaceAll("[?&]$", "");
+    }
+
+    private static String join(String first, String second) {
+        return second == null ? first : first + "；" + second;
     }
 
     private static String firstNonBlank(String first, String second) {

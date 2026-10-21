@@ -487,7 +487,7 @@ test('facts checked against the original source say what the check found', () =>
   assert.deepEqual(filled.badges, ['原文核实'])
   assert.equal(filled.note, '原文（2026-10-09）：“关税对营收影响约5%”')
   const unchecked = view.facts.find(f => f.id === 'L-8')
-  assert.deepEqual(unchecked.badges, ['低置信', '未核验'])
+  assert.deepEqual(unchecked.badges, ['低置信', '未能核对'])
   assert.equal(unchecked.note, '置信度 0.25')
   const notFound = view.facts.find(f => f.id === 'G-8')
   assert.deepEqual(notFound.badges, ['原文未找到'])
@@ -504,16 +504,50 @@ test('the source check is a stage of the process that lists each fact and what t
   const step = view.process.find(s => s.key === 'verify')
   assert.equal(step.title, '原文核验')
   assert.equal(step.done, true)
-  assert.equal(step.summaryText, '核对 4 条低置信资料和缺口：原文核实 1 · 原文更正 1 · 原文未找到 1 · 未核验 1')
+  assert.equal(step.summaryText, '核对 4 条低置信资料和缺口：原文核实 1 · 原文更正 1 · 原文未找到 1 · 未能核对 1')
   assert.deepEqual(step.checks.map(c => [c.factId, c.question, c.statusLabel, c.text]), [
     ['L-7', '最新订单规模是多少？', '原文更正', '最新订单规模60亿元'],
     ['G-7', '海外关税影响多大？', '原文核实', '海外关税对营收影响约5%'],
-    ['L-8', '库存周期在哪个阶段？', '未核验', 'Codex 调用失败'],
+    ['L-8', '库存周期在哪个阶段？', '未能核对', 'Codex 调用失败'],
     ['G-8', '半年报存货是多少？', '原文未找到', '原文晚于会议截至日，未采信']
   ])
   assert.equal(step.checks[0].quote, '订单规模为60亿元')
   assert.equal(step.checks[0].sourceUrl, 'https://www.cninfo.com.cn/a.pdf')
   assert.equal(step.checks[0].sourceText, 'www.cninfo.com.cn')
+})
+
+test('a fact the source only partly supports, one it never mentions and one the program could not read say so', () => {
+  const v2 = clone(sample)
+  const checked = [
+    {
+      id: 'L-9', tier: 'L', question: '海外订单如何？', statement: '海外订单创新高且交付提速',
+      sourceCheck: { factId: 'L-9', status: 'PARTIAL', reason: 'PARTLY_IN_SOURCE', explanation: '原文未提交付节奏', quote: '海外订单创新高', sourceUrl: 'https://example.org/orders', publishedAt: '2026-10-10' }
+    },
+    {
+      id: 'L-10', tier: 'L', question: '回购授权多少？', statement: '新增250亿美元回购授权',
+      sourceCheck: { factId: 'L-10', status: 'NOT_FOUND', reason: 'NOT_ADDRESSED', explanation: '原文只谈配售', sourceUrl: 'https://example.org/placing' }
+    },
+    {
+      id: 'L-11', tier: 'L', question: '季度营收多少？', statement: '季度营收2689.53亿元',
+      sourceCheck: { factId: 'L-11', status: 'UNAVAILABLE', reason: 'SOURCE_FETCH_FAILED', sourceUrl: 'https://www.sec.gov/x.htm' }
+    }
+  ]
+  v2.facts.push(...checked)
+  v2.sourceCheck = { targets: ['L-9', 'L-10', 'L-11'], done: true, checks: checked.map(f => f.sourceCheck) }
+  const view = buildRoundtableV2View(v2, null)
+  const partial = view.facts.find(f => f.id === 'L-9')
+  assert.deepEqual(partial.badges, ['低置信', '部分核实'])
+  assert.equal(partial.note, '原文（2026-10-10）：“海外订单创新高”；部分核实：原文未提交付节奏')
+  assert.deepEqual(view.facts.find(f => f.id === 'L-10').badges, ['低置信', '原文未找到'])
+  assert.deepEqual(view.facts.find(f => f.id === 'L-11').badges, ['低置信', '未能核对'])
+  const step = view.process.find(s => s.key === 'verify')
+  assert.equal(step.summaryText, '核对 3 条低置信资料和缺口：部分核实 1 · 原文未找到 1 · 未能核对 1')
+  assert.deepEqual(step.checks.map(c => [c.factId, c.statusLabel, c.text]), [
+    ['L-9', '部分核实', '原文未提交付节奏'],
+    ['L-10', '原文未找到', '原文没有谈这件事：原文只谈配售'],
+    ['L-11', '未能核对', '程序打不开原文，未能核对']
+  ])
+  assert.equal(step.checks[0].quote, '海外订单创新高')
 })
 
 test('a running source check shows how far it got', () => {

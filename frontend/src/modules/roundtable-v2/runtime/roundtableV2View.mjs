@@ -47,7 +47,7 @@ const STAGE_LABELS = {
   other: '其他'
 }
 
-const SOURCE_CHECK_LABELS = { VERIFIED: '原文核实', CONTRADICTED: '原文更正', NOT_FOUND: '原文未找到', UNAVAILABLE: '未核验' }
+const SOURCE_CHECK_LABELS = { VERIFIED: '原文核实', CONTRADICTED: '原文更正', PARTIAL: '部分核实', NOT_FOUND: '原文未找到', UNAVAILABLE: '未能核对' }
 const SOURCE_CHECK_REASONS = {
   SOURCE_NOT_FOUND: '没有找到原文',
   SOURCE_NOT_CITED: '给出的链接不在搜索结果里，未采信',
@@ -58,7 +58,10 @@ const SOURCE_CHECK_REASONS = {
   CODEX_REPLY_INVALID: 'Codex 回复无法解析',
   SOURCE_CHECK_MODEL_MISSING: '没有配置 Codex 模型',
   SOURCE_CHECK_NO_RESULT: '没有拿到核对结果',
-  SUPPORT_CHECK_FAILED: '摘录复核调用失败'
+  SUPPORT_CHECK_FAILED: '摘录复核调用失败',
+  SOURCE_FETCH_FAILED: '程序打不开原文，未能核对',
+  ANSWER_NOT_SUPPORTED: '原文读不出这个答案，未采信',
+  NOT_ADDRESSED: '原文没有谈这件事'
 }
 
 const UNSOURCED_NUMBERS = '含有资料里找不到来源的数字，重写后仍不合格'
@@ -190,6 +193,10 @@ function factNote(fact) {
   if (check && (check.status === 'VERIFIED' || check.status === 'CONTRADICTED')) {
     const quoted = `原文（${check.publishedAt}）：“${check.quote}”`
     return fact.originalStatement ? `${quoted}；此前的低置信说法“${fact.originalStatement}”与原文不符` : quoted
+  }
+  if (check?.status === 'PARTIAL') {
+    const quoted = check.quote ? `原文（${check.publishedAt}）：“${check.quote}”；` : ''
+    return `${quoted}部分核实：${check.explanation || '原文只支持其中一部分'}`
   }
   if (fact.tier === 'L') {
     const parts = []
@@ -350,8 +357,8 @@ function verifyStep(v2) {
   if (record?.done) {
     const count = (status) => checks.filter(check => check.status === status).length
     summaryText = targets.length
-      ? `核对 ${targets.length} 条低置信资料和缺口：` + ['VERIFIED', 'CONTRADICTED', 'NOT_FOUND', 'UNAVAILABLE']
-        .map(status => `${SOURCE_CHECK_LABELS[status]} ${count(status)}`).join(' · ')
+      ? `核对 ${targets.length} 条低置信资料和缺口：` + ['VERIFIED', 'CONTRADICTED', 'PARTIAL', 'NOT_FOUND', 'UNAVAILABLE']
+        .filter(status => count(status) > 0).map(status => `${SOURCE_CHECK_LABELS[status]} ${count(status)}`).join(' · ')
       : '成员没有引用低置信资料或缺口，无需核对'
   } else if (record) {
     summaryText = `已核对 ${checks.length} / ${targets.length} 条`
@@ -369,9 +376,11 @@ function sourceCheckRow(check, factById) {
     question: factById.get(check.factId)?.question || '',
     statusLabel: SOURCE_CHECK_LABELS[check.status] || check.status,
     text: definitive ? check.statement || ''
-      : reason === 'QUOTE_DOES_NOT_SUPPORT' ? `原文摘录读不出这个说法（缺少：${check.missing || '未说明'}），未采信`
-        : SOURCE_CHECK_REASONS[reason] || (reason.startsWith('CODEX_') ? 'Codex 调用失败' : reason),
-    quote: definitive ? check.quote || '' : '',
+      : check.status === 'PARTIAL' ? check.explanation || '原文只支持其中一部分'
+        : reason === 'QUOTE_DOES_NOT_SUPPORT' ? `原文摘录读不出这个说法（缺少：${check.missing || '未说明'}），未采信`
+          : reason === 'NOT_ADDRESSED' && check.explanation ? `${SOURCE_CHECK_REASONS.NOT_ADDRESSED}：${check.explanation}`
+            : SOURCE_CHECK_REASONS[reason] || (reason.startsWith('CODEX_') ? 'Codex 调用失败' : reason),
+    quote: definitive || check.status === 'PARTIAL' ? check.quote || '' : '',
     publishedAt: check.publishedAt || '',
     sourceUrl: url,
     sourceText: url ? hostOf(url) : ''

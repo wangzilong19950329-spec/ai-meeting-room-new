@@ -14,6 +14,8 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -970,6 +972,39 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(view.getResult().getJSONArray("openQuestions").contains("海外关税影响多大？"));
         verify(fixture.writer).concludeIfCurrent(eq(meetingId), eq(EPOCH), anyInt(), anyInt(),
                 nullable(String.class), anyString(), anyString(), anyString(), any(Date.class));
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "PARTIAL, PARTLY_IN_SOURCE, 部分核实, 原文未提订单交付节奏",
+            "NOT_FOUND, NOT_ADDRESSED, 原文未找到, ",
+            "UNAVAILABLE, SOURCE_FETCH_FAILED, 未能核对, "
+    })
+    void aLowConfidenceFactTheSourceDidNotSettleKeepsItsTierAndSaysWhatTheCheckFound(String status, String reason,
+                                                                                 String label, String missing) {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        JSONObject verdict = new JSONObject(true);
+        verdict.put("factId", "L-1");
+        verdict.put("status", status);
+        verdict.put("reason", reason);
+        if (missing != null) verdict.put("explanation", missing);
+        fixture.sourceChecks.put("L-1", verdict);
+        // the filled gap makes the agreed Q1 re-estimated, so the second-round prompt shows the checked facts
+        fixture.sourceCheck("G-1", CodexSourceVerifier.VERIFIED, "海外关税对营收的影响约5%", "关税对营收影响约5%");
+        fixture.answers("甲", answer("A", "关税影响有限", "G-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "关税影响有限", "G-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject fact = factWithId(view.getFacts(), "L-1");
+        assertEquals("L", fact.getString("tier"), fact.toJSONString());
+        assertEquals("待核验的订单规模80亿", fact.getString("statement"));
+        String secondRound = lastMemberPrompt(fixture, "reestimate:甲");
+        assertTrue(secondRound.contains("L-1 [" + label + "] 待核验的订单规模80亿"), secondRound);
+        if (missing != null) assertTrue(secondRound.contains(missing), secondRound);
     }
 
     @Test

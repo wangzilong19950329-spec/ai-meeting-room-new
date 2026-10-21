@@ -1524,16 +1524,17 @@ public class RoundtableV2Service {
         for (Object item : facts) {
             JSONObject fact = (JSONObject) item;
             String tier = fact.getString("tier");
-            String checked = "F".equals(tier) ? sourceCheckStatus(fact) : null;
-            sb.append(fact.getString("id")).append(" [")
-                    .append(CodexSourceVerifier.CONTRADICTED.equals(checked) ? "原文更正"
-                            : CodexSourceVerifier.VERIFIED.equals(checked) ? "原文核实"
-                            : "F".equals(tier) ? "已核实" : "L".equals(tier) ? "低置信" : "缺口").append("] ");
+            String checked = sourceCheckStatus(fact);
+            sb.append(fact.getString("id")).append(" [").append(factLabel(tier, checked)).append("] ");
             if ("G".equals(tier)) {
                 sb.append(fact.getString("question")).append("（未能核实）");
             } else {
                 sb.append(fact.getString("statement"));
                 if (!blank(fact.getString("limitation"))) sb.append("（限制：").append(fact.getString("limitation")).append("）");
+                if ("L".equals(tier) && CodexSourceVerifier.PARTIAL.equals(checked)) {
+                    String missing = fact.getJSONObject("sourceCheck").getString("explanation");
+                    if (!blank(missing)) sb.append("（部分核实：").append(missing).append("）");
+                }
                 if (!blank(fact.getString("originalStatement"))) {
                     sb.append("（此前的低置信说法“").append(fact.getString("originalStatement")).append("”与原文不符）");
                 }
@@ -1541,6 +1542,20 @@ public class RoundtableV2Service {
             sb.append("\n");
         }
         return sb.toString();
+    }
+
+    /** A checked fact says what the source check found; a low-confidence fact it could not settle keeps its tier. */
+    private static String factLabel(String tier, String checked) {
+        if ("F".equals(tier)) {
+            return CodexSourceVerifier.CONTRADICTED.equals(checked) ? "原文更正"
+                    : CodexSourceVerifier.VERIFIED.equals(checked) ? "原文核实" : "已核实";
+        }
+        if ("L".equals(tier)) {
+            return CodexSourceVerifier.PARTIAL.equals(checked) ? "部分核实"
+                    : CodexSourceVerifier.NOT_FOUND.equals(checked) ? "原文未找到"
+                    : CodexSourceVerifier.UNAVAILABLE.equals(checked) ? "未能核对" : "低置信";
+        }
+        return "缺口";
     }
 
     private static Answer parseAnswer(String reply, JSONObject card, Set<String> factIds, String[] corpora) {

@@ -16,13 +16,19 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-/** The Codex source check accepts a verdict only with a cited link, a dated source and numbers from the quote. */
+/**
+ * Codex finds the source; the program fetches it; a separate reading of the fetched text decides whether the
+ * claim holds; the program compares amounts after converting units. Codex's own quote is never taken on trust.
+ */
 class CodexSourceVerifierTest {
     private static final String SOURCE = "https://static.cninfo.com.cn/finalpage/2026-10-08/1225595402.PDF";
-    private static final String QUOTE = "2026年9月新能源汽车销量463,561辆，同比增长16.98%";
+    private static final String DOC = "比亚迪股份有限公司2026年9月产销快报。新能源汽车 本月销量 463,561 辆，去年同期 396,270 辆，"
+            + "本年累计 3,131,576 辆。海外销量 本月 71,256 辆。以上数据未经审计，" + "仅供投资者参考。".repeat(20);
+    private static final String QUOTE = "新能源汽车 本月销量 463,561 辆";
 
     private HttpServer server;
 
@@ -31,192 +37,125 @@ class CodexSourceVerifierTest {
         if (server != null) server.stop(0);
     }
 
-    @Test
-    void aClaimTheSourceContradictsCarriesTheSourceStatementQuoteAndLink() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("CONTRADICTED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"), SOURCE),
-                "2026-10-18", lowConfidence());
+    // ---- acceptance 1: supported and the numbers agree -> verified, keeping the member's own wording ----
 
-        assertEquals("L-1", verdict.getString("factId"));
-        assertEquals(CodexSourceVerifier.CONTRADICTED, verdict.getString("status"), verdict.toJSONString());
+    @Test
+    void aClaimTheFetchedSourceSupportsIsVerifiedAndKeepsItsOwnWording() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "原文列明9月销量463,561辆"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
         assertEquals("比亚迪2026年9月新能源汽车销量为463,561辆", verdict.getString("statement"));
         assertEquals(QUOTE, verdict.getString("quote"));
         assertEquals(SOURCE, verdict.getString("sourceUrl"));
         assertEquals("2026-10-08", verdict.getString("publishedAt"));
+        JSONObject sent = JSON.parseObject(codex.readingBodies.get(0));
+        assertTrue(sent.get("tools") == null, "the reading must not search: " + sent);
+        String prompt = sent.getJSONArray("messages").toJSONString();
+        assertTrue(prompt.contains("海外销量 本月 71,256 辆"), "the reading sees the fetched source itself: " + prompt);
+        assertTrue(prompt.contains("比亚迪2026年9月新能源汽车销量为463,561辆"), prompt);
     }
 
+    // ---- acceptance 2: contradicted, or an order of magnitude off -> corrected with the source sentence ----
+
     @Test
-    void aClaimCalledVerifiedWhoseOwnNumbersTheQuoteLacksIsACorrection() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("VERIFIED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"), SOURCE),
-                "2026-10-18", lowConfidence());
+    void aClaimTheSourceContradictsIsCorrectedWithTheSourceSentence() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("CONTRADICTED", SOURCE));
+        codex.readings = List.of(reading("CONTRADICTED", QUOTE, "原文为463,561辆，不是约48万辆"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪9月新能源车销量约48万辆"));
 
         assertEquals(CodexSourceVerifier.CONTRADICTED, verdict.getString("status"), verdict.toJSONString());
-        assertEquals("比亚迪2026年9月新能源汽车销量为463,561辆", verdict.getString("statement"));
+        assertEquals(QUOTE, verdict.getString("statement"));
+        assertEquals("原文为463,561辆，不是约48万辆", verdict.getString("explanation"));
     }
 
     @Test
-    void aGapAnsweredFromTheSourceIsVerified() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("VERIFIED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"), SOURCE),
-                "2026-10-18", gap());
+    void anAmountTenTimesOffIsCorrectedEvenWhenTheReadingMissesIt() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "销量一致"));
 
-        assertEquals("G-1", verdict.getString("factId"));
-        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量约为46,356辆"));
+
+        assertEquals(CodexSourceVerifier.CONTRADICTED, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("NUMBER_MAGNITUDE", verdict.getString("reason"));
+        assertTrue(verdict.getString("explanation").contains("数量级"), verdict.toJSONString());
+    }
+
+    // ---- acceptance 3: only partly in the source -> partial, saying what the source leaves out ----
+
+    @Test
+    void aClaimOnlyPartlyInTheSourceIsPartialAndSaysWhatIsMissing() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("PARTIAL", QUOTE, "原文未提海外订单"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18",
+                claim("比亚迪2026年9月新能源汽车销量为463,561辆，海外订单创新高"));
+
+        assertEquals(CodexSourceVerifier.PARTIAL, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("原文未提海外订单", verdict.getString("explanation"));
     }
 
     @Test
-    void aLinkTheSearchNeverReturnedIsNotAccepted() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("VERIFIED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"),
-                "https://example.org/other"), "2026-10-18", lowConfidence());
+    void aSupportedClaimWithANumberTheSourceLacksIsOnlyPartial() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
 
-        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
-        assertEquals("SOURCE_NOT_CITED", verdict.getString("reason"));
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18",
+                claim("比亚迪2026年9月新能源汽车销量为463,561辆，同比增长16.98%"));
+
+        assertEquals(CodexSourceVerifier.PARTIAL, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("NUMBER_NOT_IN_SOURCE", verdict.getString("reason"));
+        assertTrue(verdict.getString("explanation").contains("16.98%"), verdict.toJSONString());
+    }
+
+    // ---- acceptance 4: the source does not address it, or Codex found none -> not found ----
+
+    @Test
+    void aSourceThatDoesNotAddressTheClaimIsNotFound() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("NOT_ADDRESSED", "", "原文只有产销数据"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪董事会新增100亿元回购"));
+
+        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("NOT_ADDRESSED", verdict.getString("reason"));
     }
 
     @Test
-    void aSourcePublishedAfterTheMeetingDateIsNotAccepted() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("VERIFIED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"), SOURCE),
-                "2026-10-01", lowConfidence());
+    void codexFindingNoSourceIsNotFoundWithoutFetchingAnything() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("NOT_FOUND", ""));
+        SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
 
-        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
-        assertEquals("SOURCE_AFTER_AS_OF", verdict.getString("reason"));
-    }
-
-    @Test
-    void aSourceWithoutADateIsNotAccepted() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("VERIFIED",
-                "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, ""), SOURCE),
-                "2026-10-18", lowConfidence());
-
-        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
-        assertEquals("SOURCE_DATE_MISSING", verdict.getString("reason"));
-    }
-
-    @Test
-    void numbersThatAreNotInTheQuoteAreNotAccepted() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("CONTRADICTED",
-                "比亚迪2026年9月新能源汽车销量为52万辆", QUOTE, SOURCE, "2026-10-08"), SOURCE),
-                "2026-10-18", lowConfidence());
-
-        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
-        assertEquals("NUMBERS_NOT_IN_QUOTE", verdict.getString("reason"));
-    }
-
-    @Test
-    void aSourceThatWasNotFoundStaysNotFound() {
-        JSONObject verdict = CodexSourceVerifier.judge(response(reply("NOT_FOUND", "", "", "", ""), SOURCE),
-                "2026-10-18", lowConfidence());
+        JSONObject verdict = verifier(codex.start(), fetcher).check("2026-10-18", claim("比亚迪董事会新增100亿元回购"));
 
         assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
         assertEquals("SOURCE_NOT_FOUND", verdict.getString("reason"));
+        assertEquals(0, codex.readingBodies.size());
+    }
+
+    // ---- acceptance 5: the source cannot be read, or the reading fails -> the check did not happen ----
+
+    @Test
+    void aSourceTheProgramCannotFetchMeansTheCheckDidNotHappen() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+
+        JSONObject verdict = verifier(codex.start(), (String) null).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("SOURCE_FETCH_FAILED", verdict.getString("reason"));
+        assertEquals(SOURCE, verdict.getString("sourceUrl"));
+        assertEquals(0, codex.readingBodies.size());
     }
 
     @Test
-    void anUnreadableReplyMeansTheCheckDidNotHappen() {
-        JSONObject verdict = CodexSourceVerifier.judge(response("抱歉，我无法完成。", SOURCE),
-                "2026-10-18", lowConfidence());
+    void aFailedReadingMeansTheCheckDidNotHappen() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readingStatus = 502;
 
-        assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
-        assertEquals("CODEX_REPLY_INVALID", verdict.getString("reason"));
-    }
-
-    @Test
-    void checkAsksTheResponsesEndpointWithWebSearchForOnlySourcesUpToTheMeetingDate() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(response(reply("CONTRADICTED", "比亚迪2026年9月新能源汽车销量为463,561辆",
-                QUOTE, SOURCE, "2026-10-08"), SOURCE).toJSONString()));
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", lowConfidence());
-
-        assertEquals("/v1/responses", codex.paths.get(0));
-        JSONObject sent = JSON.parseObject(codex.searchBodies.get(0));
-        assertEquals("gpt-5.6-luna", sent.getString("model"));
-        assertEquals("web_search", sent.getJSONArray("tools").getJSONObject(0).getString("type"));
-        assertTrue(sent.getString("input").contains("2026-10-18"), sent.getString("input"));
-        assertTrue(sent.getString("input").contains("比亚迪9月新能源车销量约48万辆"), sent.getString("input"));
-        assertEquals(CodexSourceVerifier.CONTRADICTED, verdict.getString("status"), verdict.toJSONString());
-    }
-
-    @Test
-    void aReplyWithoutProofIsAskedOnceMoreWithTheReason() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(
-                response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"),
-                        "https://example.org/other").toJSONString(),
-                response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"),
-                        SOURCE).toJSONString()));
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", gap());
-
-        assertEquals(2, codex.searchBodies.size());
-        String retry = JSON.parseObject(codex.searchBodies.get(1)).getString("input");
-        assertTrue(retry.contains("【上一版不合格】"), retry);
-        assertTrue(retry.contains("链接不在你打开或引用过的页面里"), retry);
-        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
-    }
-
-    @Test
-    void aSourceAfterTheMeetingDateOrNoSourceAtAllIsNotAskedAgain() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆",
-                QUOTE, SOURCE, "2026-10-08"), SOURCE).toJSONString()));
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-01", gap());
-
-        assertEquals(1, codex.searchBodies.size());
-        assertEquals("SOURCE_AFTER_AS_OF", verdict.getString("reason"));
-    }
-
-    @Test
-    void theRequestAsksForAPageThatWasActuallyOpenedAndBothSidesOfAComparison() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(response(reply("NOT_FOUND", "", "", "", ""), SOURCE).toJSONString()));
-
-        verifier(codex.start()).check("2026-10-18", gap());
-
-        String input = JSON.parseObject(codex.searchBodies.get(0)).getString("input");
-        assertTrue(input.contains("sourceUrl 必须是你打开过的原文页面"), input);
-        assertTrue(input.contains("比较双方的数值和日期"), input);
-    }
-
-    @Test
-    void aVerdictIsAcceptedOnlyWhenASeparateReadingFindsTheQuoteSupportsTheStatement() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆",
-                QUOTE, SOURCE, "2026-10-08"), SOURCE).toJSONString()));
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", gap());
-
-        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
-        assertEquals(1, codex.supportBodies.size());
-        JSONObject sent = JSON.parseObject(codex.supportBodies.get(0));
-        assertTrue(sent.get("tools") == null, "the support reading must not search: " + sent);
-        String prompt = sent.getJSONArray("messages").toJSONString();
-        assertTrue(prompt.contains(QUOTE) && prompt.contains("比亚迪2026年9月新能源汽车销量为463,561辆"), prompt);
-    }
-
-    @Test
-    void aStatementTheQuoteDoesNotSupportIsAskedAgainWithWhatIsMissingAndThenNotAccepted() throws Exception {
-        String overreach = response(reply("VERIFIED", "电池级碳酸锂现货价格较2026年7月末下跌",
-                "电池级碳酸锂市场价格区间在99,500-103,500元/吨，较上一个工作日下调1,750元", SOURCE, "2026-10-16"),
-                SOURCE).toJSONString();
-        FakeCodex codex = new FakeCodex(List.of(overreach));
-        codex.supportReplies = List.of(chat("{\"supported\":false,\"missing\":\"7月末的价格\"}"));
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", gap());
-
-        assertEquals(2, codex.searchBodies.size());
-        String retry = JSON.parseObject(codex.searchBodies.get(1)).getString("input");
-        assertTrue(retry.contains("7月末的价格"), retry);
-        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"), verdict.toJSONString());
-        assertEquals("QUOTE_DOES_NOT_SUPPORT", verdict.getString("reason"));
-    }
-
-    @Test
-    void aFailedSupportReadingMeansTheCheckDidNotHappen() throws Exception {
-        FakeCodex codex = new FakeCodex(List.of(response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆",
-                QUOTE, SOURCE, "2026-10-08"), SOURCE).toJSONString()));
-        codex.supportStatus = 502;
-
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", gap());
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
 
         assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
         assertEquals("SUPPORT_CHECK_FAILED", verdict.getString("reason"));
@@ -227,7 +166,7 @@ class CodexSourceVerifierTest {
         FakeCodex codex = new FakeCodex(List.of("{\"error\":\"boom\"}"));
         codex.searchStatus = 500;
 
-        JSONObject verdict = verifier(codex.start()).check("2026-10-18", lowConfidence());
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
 
         assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
         assertEquals("CODEX_HTTP_500", verdict.getString("reason"));
@@ -237,15 +176,121 @@ class CodexSourceVerifierTest {
     @Test
     void aMissingModelEntryMeansTheCheckDidNotHappen() {
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
-        CodexSourceVerifier verifier = new CodexSourceVerifier(registry, null, "gpt-5.6-luna");
+        CodexSourceVerifier verifier = new CodexSourceVerifier(registry, null, mock(SourceDocumentFetcher.class), "gpt-5.6-luna");
 
-        JSONObject verdict = verifier.check("2026-10-18", lowConfidence());
+        JSONObject verdict = verifier.check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
 
         assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
         assertEquals("SOURCE_CHECK_MODEL_MISSING", verdict.getString("reason"));
     }
 
-    private CodexSourceVerifier verifier(int port) {
+    // ---- acceptance 6: the old mechanical rules are gone ----
+
+    @Test
+    void aLinkMissingFromTheSearchLogIsStillCheckedAgainstTheFetchedSource() throws Exception {
+        FakeCodex codex = new FakeCodex(List.of(response(reply("VERIFIED", "9月新能源汽车销量463,561辆，同比增长17%",
+                "新能源汽车 本月销量 463,561", SOURCE, "2026-10-08"), "https://example.org/an-index-page").toJSONString()));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+        assertEquals(1, codex.searchBodies.size(), "no retry for a link the search log lacks");
+    }
+
+    // ---- gaps: the answer Codex found is kept only when the fetched source supports it ----
+
+    @Test
+    void aGapIsFilledWithTheAnswerWhenTheFetchedSourceSupportsIt() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", gap());
+
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("比亚迪2026年9月新能源汽车销量为463,561辆", verdict.getString("statement"));
+        String prompt = JSON.parseObject(codex.readingBodies.get(0)).getJSONArray("messages").toJSONString();
+        assertTrue(prompt.contains("比亚迪2026年9月新能源汽车销量为463,561辆"), "the reading checks Codex's answer: " + prompt);
+    }
+
+    @Test
+    void aGapAnswerTheFetchedSourceDoesNotSupportStaysAGap() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("CONTRADICTED", QUOTE, "原文为463,561辆"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", gap());
+
+        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("ANSWER_NOT_SUPPORTED", verdict.getString("reason"));
+    }
+
+    // ---- reading Codex's reply ----
+
+    @Test
+    void aSourcePublishedAfterTheMeetingDateIsNotAccepted() {
+        JSONObject verdict = CodexSourceVerifier.readReply(response(reply("VERIFIED", "x", QUOTE, SOURCE, "2026-10-08"), SOURCE),
+                "2026-10-01", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
+        assertEquals("SOURCE_AFTER_AS_OF", verdict.getString("reason"));
+    }
+
+    @Test
+    void aSourceWithoutADateIsNotAccepted() {
+        JSONObject verdict = CodexSourceVerifier.readReply(response(reply("VERIFIED", "x", QUOTE, SOURCE, ""), SOURCE),
+                "2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.NOT_FOUND, verdict.getString("status"));
+        assertEquals("SOURCE_DATE_MISSING", verdict.getString("reason"));
+    }
+
+    @Test
+    void anUnreadableReplyMeansTheCheckDidNotHappen() {
+        JSONObject verdict = CodexSourceVerifier.readReply(response("抱歉，我无法完成。", SOURCE),
+                "2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
+        assertEquals("CODEX_REPLY_INVALID", verdict.getString("reason"));
+    }
+
+    @Test
+    void checkAsksTheResponsesEndpointWithWebSearchForOnlySourcesUpToTheMeetingDate() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+
+        verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪9月新能源车销量约48万辆"));
+
+        assertEquals("/v1/responses", codex.paths.get(0));
+        JSONObject sent = JSON.parseObject(codex.searchBodies.get(0));
+        assertEquals("gpt-5.6-luna", sent.getString("model"));
+        assertEquals("web_search", sent.getJSONArray("tools").getJSONObject(0).getString("type"));
+        assertTrue(sent.getString("input").contains("2026-10-18"), sent.getString("input"));
+        assertTrue(sent.getString("input").contains("比亚迪9月新能源车销量约48万辆"), sent.getString("input"));
+    }
+
+    @Test
+    void aReplyWithoutALinkIsAskedOnceMoreWithTheReason() throws Exception {
+        FakeCodex codex = new FakeCodex(List.of(
+                response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, "", "2026-10-08"), SOURCE).toJSONString(),
+                response(reply("VERIFIED", "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, SOURCE, "2026-10-08"), SOURCE).toJSONString()));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
+
+        JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-18", gap());
+
+        assertEquals(2, codex.searchBodies.size());
+        String retry = JSON.parseObject(codex.searchBodies.get(1)).getString("input");
+        assertTrue(retry.contains("【上一版不合格】"), retry);
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+    }
+
+    // ---- helpers ----
+
+    private CodexSourceVerifier verifier(int port, String document) {
+        SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
+        when(fetcher.fetchText(anyString())).thenReturn(document);
+        return verifier(port, fetcher);
+    }
+
+    private CodexSourceVerifier verifier(int port, SourceDocumentFetcher fetcher) {
         ModelEntry entry = new ModelEntry();
         entry.setId("406a987f");
         entry.setModelId("gpt-5.6-luna");
@@ -255,21 +300,21 @@ class CodexSourceVerifierTest {
         entry.setEnabled(true);
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
         when(registry.getByModelId("gpt-5.6-luna")).thenReturn(entry);
-        return new CodexSourceVerifier(registry, null, "gpt-5.6-luna");
+        return new CodexSourceVerifier(registry, null, fetcher, "gpt-5.6-luna");
     }
 
     /**
-     * A local stand-in for the Codex API: the Responses endpoint answers with the search replies in turn (the
-     * last one repeats), chat completions with the support replies (by default: supported).
+     * A local stand-in for the Codex API: the Responses endpoint answers with the search replies in turn (the last
+     * one repeats), chat completions with the readings of the fetched source.
      */
     private final class FakeCodex {
         private final List<String> searchReplies;
-        private List<String> supportReplies = List.of(chat("{\"supported\":true,\"missing\":\"\"}"));
+        private List<String> readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
         private int searchStatus = 200;
-        private int supportStatus = 200;
+        private int readingStatus = 200;
         private final List<String> paths = new java.util.ArrayList<>();
         private final List<String> searchBodies = new java.util.ArrayList<>();
-        private final List<String> supportBodies = new java.util.ArrayList<>();
+        private final List<String> readingBodies = new java.util.ArrayList<>();
 
         private FakeCodex(List<String> searchReplies) {
             this.searchReplies = searchReplies;
@@ -282,11 +327,11 @@ class CodexSourceVerifierTest {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 paths.add(path);
                 boolean search = path.endsWith("/responses");
-                List<String> bodies = search ? searchBodies : supportBodies;
-                List<String> replies = search ? searchReplies : supportReplies;
+                List<String> bodies = search ? searchBodies : readingBodies;
+                List<String> replies = search ? searchReplies : readings;
                 bodies.add(body);
                 byte[] bytes = replies.get(Math.min(bodies.size(), replies.size()) - 1).getBytes(StandardCharsets.UTF_8);
-                exchange.sendResponseHeaders(search ? searchStatus : supportStatus, bytes.length);
+                exchange.sendResponseHeaders(search ? searchStatus : readingStatus, bytes.length);
                 try (OutputStream out = exchange.getResponseBody()) {
                     out.write(bytes);
                 }
@@ -294,6 +339,18 @@ class CodexSourceVerifierTest {
             server.start();
             return server.getAddress().getPort();
         }
+    }
+
+    private static List<String> codexSays(String status, String url) {
+        return List.of(response(reply(status, "比亚迪2026年9月新能源汽车销量为463,561辆", QUOTE, url, "2026-10-08"), SOURCE).toJSONString());
+    }
+
+    private static String reading(String verdict, String quote, String explanation) {
+        JSONObject content = new JSONObject(true);
+        content.put("verdict", verdict);
+        content.put("quote", quote);
+        content.put("explanation", explanation);
+        return chat(content.toJSONString());
     }
 
     private static String chat(String content) {
@@ -307,12 +364,12 @@ class CodexSourceVerifierTest {
         return body.toJSONString();
     }
 
-    private static JSONObject lowConfidence() {
+    private static JSONObject claim(String statement) {
         JSONObject fact = new JSONObject(true);
         fact.put("id", "L-1");
         fact.put("tier", "L");
         fact.put("question", "比亚迪2026年9月新能源汽车销量为多少辆？");
-        fact.put("statement", "比亚迪9月新能源车销量约48万辆");
+        fact.put("statement", statement);
         fact.put("source", "https://example.org/candidate");
         return fact;
     }
@@ -336,7 +393,7 @@ class CodexSourceVerifierTest {
         return reply.toJSONString();
     }
 
-    /** A Responses API body: one web search call, then the message whose citation links are the cited sources. */
+    /** A Responses API body: one web search call, then the message whose citation link is the cited source. */
     private static JSONObject response(String text, String citedUrl) {
         JSONObject search = new JSONObject(true);
         search.put("type", "web_search_call");
