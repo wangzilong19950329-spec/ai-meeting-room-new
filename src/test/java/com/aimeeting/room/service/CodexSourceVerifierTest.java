@@ -151,6 +151,61 @@ class CodexSourceVerifierTest {
     }
 
     @Test
+    void anUnreadableLinkMakesCodexLookOnceForAPublicOneAndTheCheckGoesOn() throws Exception {
+        String blocked = "https://www.sec.gov/Archives/edgar/data/1577552/x.htm";
+        String open = "https://www.alibabagroup.com/zh-HK/document-1";
+        FakeCodex codex = new FakeCodex(List.of(
+                response(reply("VERIFIED", "x", QUOTE, blocked, "2026-08-20"), blocked).toJSONString(),
+                response(reply("VERIFIED", "x", QUOTE, open, "2026-08-20"), open).toJSONString()));
+        SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
+        when(fetcher.fetchText(blocked)).thenReturn(null);
+        when(fetcher.fetchText(open)).thenReturn(DOC);
+
+        JSONObject verdict = verifier(codex.start(), fetcher).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+        assertEquals(open, verdict.getString("sourceUrl"));
+        assertEquals(2, codex.searchBodies.size());
+        String retry = JSON.parseObject(codex.searchBodies.get(1)).getString("input");
+        assertTrue(retry.contains("程序打不开你给的链接") && retry.contains(blocked), retry);
+        assertTrue(retry.contains("港交所披露易") && retry.contains("不要用 sec.gov"), retry);
+    }
+
+    @Test
+    void aSecondUnreadableLinkStillMeansTheCheckDidNotHappen() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+
+        JSONObject verdict = verifier(codex.start(), (String) null).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("SOURCE_FETCH_FAILED", verdict.getString("reason"));
+        assertEquals(2, codex.searchBodies.size(), "one more search, not more");
+    }
+
+    @Test
+    void aLookForAnotherLinkThatFindsNothingStillMeansTheCheckDidNotHappen() throws Exception {
+        String blocked = "https://www.sec.gov/Archives/edgar/data/1577552/x.htm";
+        FakeCodex codex = new FakeCodex(List.of(
+                response(reply("VERIFIED", "x", QUOTE, blocked, "2026-08-20"), blocked).toJSONString(),
+                response(reply("NOT_FOUND", "", "", "", ""), blocked).toJSONString()));
+
+        JSONObject verdict = verifier(codex.start(), (String) null).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"), verdict.toJSONString());
+        assertEquals("SOURCE_FETCH_FAILED", verdict.getString("reason"));
+        assertEquals(blocked, verdict.getString("sourceUrl"));
+    }
+
+    @Test
+    void aReadableFirstLinkCostsNoExtraSearch() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+
+        verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals(1, codex.searchBodies.size());
+    }
+
+    @Test
     void aFailedReadingMeansTheCheckDidNotHappen() throws Exception {
         FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
         codex.readingStatus = 502;

@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit;
  * web search) finds the original source; the program fetches that source itself; a separate reading of the fetched
  * text — no search, nothing but the claim and the source — says whether it supports, contradicts, partly supports
  * or does not address the claim; and the program compares the amounts after converting units, since the reading
- * misses orders of magnitude. Codex's own quote is never taken on trust. A source that cannot be read, or a call
- * that fails, means the check did not happen.
+ * misses orders of magnitude. Codex's own quote is never taken on trust. A source the program cannot read makes
+ * Codex look once more for a public copy; if that cannot be read either, or a call fails, the check did not happen.
  */
 @Slf4j
 @Service
@@ -79,14 +79,23 @@ public class CodexSourceVerifier {
             reply = ask(entry, input + "\n\n【上一版不合格】" + retry + "。请重新打开原文核对，按要求输出完整 JSON。", asOf, fact);
         }
         if (reply.getString("reason") != null) return reply;
-        return checkAgainstSource(entry, asOf, fact, reply);
+        String text = fetcher.fetchText(reply.getString("sourceUrl"));
+        if (text == null) {
+            // Some sites refuse programs (sec.gov answers 403); the same filing is usually public elsewhere.
+            JSONObject other = ask(entry, input + "\n\n【上一版不合格】程序打不开你给的链接（" + reply.getString("sourceUrl")
+                    + "）。请换一个可公开访问的原文页面：优先公司官网投资者关系、港交所披露易、巨潮资讯，不要用 sec.gov。"
+                    + "按要求输出完整 JSON。", asOf, fact);
+            String otherText = other.getString("reason") == null ? fetcher.fetchText(other.getString("sourceUrl")) : null;
+            if (otherText == null) return withSource(verdict(fact, UNAVAILABLE, "SOURCE_FETCH_FAILED"), reply, null);
+            reply = other;
+            text = otherText;
+        }
+        return checkAgainstSource(entry, asOf, fact, reply, text);
     }
 
-    /** The program reads the cited source, a separate call judges the claim against it, then the amounts are compared. */
-    private JSONObject checkAgainstSource(ModelEntry entry, String asOf, JSONObject fact, JSONObject reply) {
+    /** A separate call judges the claim against the source the program read, then the amounts are compared. */
+    private JSONObject checkAgainstSource(ModelEntry entry, String asOf, JSONObject fact, JSONObject reply, String text) {
         String sourceUrl = reply.getString("sourceUrl");
-        String text = fetcher.fetchText(sourceUrl);
-        if (text == null) return withSource(verdict(fact, UNAVAILABLE, "SOURCE_FETCH_FAILED"), reply, null);
         boolean gap = "G".equals(fact.getString("tier"));
         String claim = gap ? reply.getString("statement") : fact.getString("statement");
         JSONObject reading = read(entry, asOf, fact, claim, sourceUrl, text);
