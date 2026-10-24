@@ -63,7 +63,7 @@
       </el-card>
 
       <template v-if="isRoundtableV2">
-        <RoundtableV2Result v-if="roundtableV2View" :view="roundtableV2View" :solo-loading="soloLoading"
+        <RoundtableV2Result v-if="roundtableV2View" :view="roundtableV2View" :ledger="rejectedLedger" :solo-loading="soloLoading"
           :solo-error="soloError" @request-solo="handleRequestSolo"
           :members="meeting.members || []" :intervene-loading="interveneLoading" :intervene-error="interveneError"
           :intervene-version="interveneVersion" @intervene="handleIntervene"
@@ -1386,6 +1386,7 @@ import WorkflowCanvasView from '@/components/WorkflowCanvasView.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
 import { buildRoundtableV2View } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
+import { buildRejectedLedger } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const route = useRoute()
 const meetingId = route.params.id
@@ -1592,6 +1593,7 @@ const isRoundtableWorkflow = computed(() => isDefaultWorkflow.value || isRoundta
 const roundtableV2 = ref(null)
 const meetingUsage = ref(null)
 const roundtableV2View = computed(() => buildRoundtableV2View(roundtableV2.value, meetingUsage.value))
+const rejectedLedger = computed(() => buildRejectedLedger(roundtableV2.value))
 // 使用流程模板（非默认圆桌辩论）时：隐藏“讨论过程”，其余模块全宽平铺。
 const isWorkflowTemplateMode = computed(() => !!workflowSummary.value && !isDefaultWorkflow.value)
 const workflowActionPlaceholder = computed(() => {

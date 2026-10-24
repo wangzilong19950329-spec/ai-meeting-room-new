@@ -10,6 +10,8 @@
       </div>
     </template>
 
+    <el-tabs v-model="activeTab" class="v2-tabs">
+    <el-tab-pane label="会议结果" name="result">
     <!-- 复议：来自哪场会议、新情况、每道题从上一版到这次的变化 -->
     <el-alert v-if="view.review" type="info" :closable="false" class="v2-skipped">
       <div>
@@ -363,15 +365,53 @@
         </el-table>
       </el-collapse-item>
     </el-collapse>
+    </el-tab-pane>
+
+    <!-- 被否定账本：会中被否定或没被采用的证据和论点，同一事实或论点一行，供会后人工核对 -->
+    <el-tab-pane v-if="ledger" name="ledger">
+      <template #label>被否定账本 <span class="v2-count">{{ ledger.rows.length }}</span></template>
+      <div class="v2-ledger-head">
+        <span class="v2-muted">
+          证据 {{ ledger.counts.evidence }} 条、论点 {{ ledger.counts.argument }} 条。同一事实或论点合并为一行，按发生顺序列出每一步，最后一步为结论。
+        </span>
+        <span class="v2-ledger-actions">
+          <el-button size="small" :disabled="!ledger.rows.length" @click="exportLedger('md')">导出 Markdown</el-button>
+          <el-button size="small" :disabled="!ledger.rows.length" @click="exportLedger('csv')">导出 CSV</el-button>
+        </span>
+      </div>
+      <div v-if="!ledger.rows.length" class="v2-muted">本场会议没有被否定的证据或论点。</div>
+      <section v-for="group in ledgerGroups" :key="group.kind" class="v2-section">
+        <div class="v2-title">{{ group.kind }} <span class="v2-count">{{ group.rows.length }}</span></div>
+        <div v-for="row in group.rows" :key="row.key" class="v2-ledger-row">
+          <div class="v2-item-head">
+            <el-tag size="small" effect="plain">{{ row.subject }}</el-tag>
+            <el-tag size="small" :type="ledgerType(row.by)">{{ row.verdict }}</el-tag>
+            <span class="v2-muted">
+              {{ row.by }}<template v-if="row.who"> · {{ row.who }}</template>
+              <template v-if="row.questionIds.length"> · 影响 {{ row.questionIds.join('、') }}</template>
+            </span>
+          </div>
+          <div v-if="row.claim">{{ row.claim }}</div>
+          <div v-if="row.detail" class="v2-muted">{{ row.detail }}</div>
+          <div v-if="row.quote" class="v2-quote">原文<template v-if="row.publishedAt">（{{ row.publishedAt }}）</template>：“{{ row.quote }}”</div>
+          <div v-if="row.sourceUrl" class="v2-muted">
+            出处 <a :href="row.sourceUrl" target="_blank" rel="noopener noreferrer">{{ row.sourceUrl }}</a>
+          </div>
+        </div>
+      </section>
+    </el-tab-pane>
+    </el-tabs>
   </el-card>
 </template>
 
 <script setup>
-import { computed, defineComponent, h, reactive, watch } from 'vue'
+import { computed, defineComponent, h, reactive, ref, watch } from 'vue'
 import { ElTooltip } from 'element-plus'
+import { ledgerToCsv, ledgerToMarkdown } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const props = defineProps({
   view: { type: Object, required: true },
+  ledger: { type: Object, default: null },
   soloLoading: { type: Boolean, default: false },
   soloError: { type: String, default: '' },
   members: { type: Array, default: () => [] },
@@ -383,6 +423,27 @@ const props = defineProps({
   reviewError: { type: String, default: '' }
 })
 const emit = defineEmits(['request-solo', 'intervene', 'review'])
+
+const activeTab = ref('result')
+const ledgerGroups = computed(() => ['证据', '论点']
+  .map(kind => ({ kind, rows: (props.ledger?.rows || []).filter(row => row.kind === kind) }))
+  .filter(group => group.rows.length))
+
+function ledgerType(by) {
+  return { 原文核对: 'danger', 审核搜索: 'warning', 质询: 'warning', 议员改选: 'warning', 红队: 'info', 程序: 'info' }[by] || ''
+}
+
+// The CSV starts with a byte-order mark so spreadsheet apps read the Chinese text as UTF-8.
+function exportLedger(format) {
+  const topic = props.view.header?.topic || '会议'
+  const text = format === 'csv' ? '﻿' + ledgerToCsv(props.ledger) : ledgerToMarkdown(props.ledger, topic)
+  const type = format === 'csv' ? 'text/csv;charset=utf-8' : 'text/markdown;charset=utf-8'
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(new Blob([text], { type }))
+  link.download = `被否定账本-${topic}.${format}`
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
 
 const reviewDraft = reactive({ questionIds: [], facts: '', source: '' })
 watch(() => props.view.reviewOptions, options => {
@@ -471,6 +532,10 @@ const MemberReasons = defineComponent({
 
 <style scoped>
 .v2-card { border-radius: 12px; }
+.v2-ledger-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.v2-ledger-actions { display: flex; gap: 8px; }
+.v2-ledger-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px dashed #eef1f6; font-size: 13px; }
+.v2-ledger-row:first-of-type { border-top: none; }
 .v2-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .v2-muted { color: #8492a6; font-size: 12px; }
 .v2-skipped { margin-bottom: 12px; }

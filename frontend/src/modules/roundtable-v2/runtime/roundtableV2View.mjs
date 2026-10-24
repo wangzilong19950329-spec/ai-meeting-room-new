@@ -47,7 +47,7 @@ const STAGE_LABELS = {
   other: '其他'
 }
 
-const SOURCE_CHECK_LABELS = { VERIFIED: '原文核实', CONTRADICTED: '原文更正', PARTIAL: '部分核实', NOT_FOUND: '原文未找到', UNAVAILABLE: '未能核对' }
+export const SOURCE_CHECK_LABELS = { VERIFIED: '原文核实', CONTRADICTED: '原文更正', PARTIAL: '部分核实', NOT_FOUND: '原文未找到', UNAVAILABLE: '未能核对' }
 const SOURCE_CHECK_REASONS = {
   SOURCE_NOT_FOUND: '没有找到原文',
   SOURCE_NOT_CITED: '给出的链接不在搜索结果里，未采信',
@@ -150,7 +150,7 @@ function header(card, outcomeQuestion) {
   }
 }
 
-function questionIndex(card, outcomeQuestion) {
+export function questionIndex(card, outcomeQuestion) {
   const index = new Map()
   for (const q of [...(card.subQuestions || []), ...(outcomeQuestion ? [outcomeQuestion] : [])]) {
     index.set(q.id, { title: q.title, labels: new Map((q.options || []).map(o => [o.id, o.label])) })
@@ -208,7 +208,7 @@ function factNote(fact) {
   return ''
 }
 
-function gapReasonLabel(reason) {
+export function gapReasonLabel(reason) {
   const code = String(reason || '')
   if (!code) return '未取到资料'
   if (code.startsWith('RETRIES_EXHAUSTED')) return '审核搜索多次重试仍失败'
