@@ -119,12 +119,41 @@ test('counts split evidence and arguments', () => {
   assert.equal(ledger.counts.evidence + ledger.counts.argument, ledger.rows.length)
 })
 
+test('the latest mark on a row shows with its note and earlier marks stay as its history', () => {
+  const v2 = clone(sample)
+  v2.ledgerMarks = [
+    { key: 'redteam:Q1', status: 'RESTORED', note: '这条其实有道理', markedAt: '2026-10-25T01:00:00Z' },
+    { key: 'redteam:Q1', status: 'CONFIRMED', note: '复查后仍不采纳', markedAt: '2026-10-25T02:00:00Z' }
+  ]
+  const ledger = buildRejectedLedger(v2)
+  const entry = row(ledger, 'redteam:Q1')
+  assert.deepEqual(entry.mark, { status: 'CONFIRMED', label: '已确认否定', note: '复查后仍不采纳', markedAt: '2026-10-25T02:00:00Z' })
+  assert.deepEqual(entry.markHistory.map(mark => mark.label), ['已恢复', '已确认否定'])
+  assert.equal(row(ledger, 'choice:丙:Q2:A').mark, null)
+  assert.deepEqual(ledger.counts.marks, { confirmed: 1, restored: 0, unmarked: ledger.rows.length - 1 })
+})
+
+test('a mark for a row the ledger no longer has is still shown, not dropped', () => {
+  const v2 = clone(sample)
+  v2.ledgerMarks = [{
+    key: 'fact:G-9', status: 'RESTORED', note: '应当恢复', markedAt: '2026-10-25T01:00:00Z',
+    snapshot: { kind: '证据', subject: 'G-9', by: '审核搜索', verdict: '审核搜索未能核实', claim: '某个缺口' }
+  }]
+  const ledger = buildRejectedLedger(v2)
+  assert.deepEqual(ledger.orphanMarks.map(mark => [mark.key, mark.label, mark.snapshot.claim]), [['fact:G-9', '已恢复', '某个缺口']])
+})
+
 test('both exports carry every row; the CSV quotes commas, quotes and line breaks', () => {
-  const ledger = buildRejectedLedger(checked())
+  const v2 = checked()
+  v2.ledgerMarks = [{ key: 'fact:L-1', status: 'RESTORED', note: '800亿才对，应恢复', markedAt: '2026-10-25T01:00:00Z' }]
+  const ledger = buildRejectedLedger(v2)
   ledger.rows[0].detail = '含逗号, 含"引号"\n和换行'
   const csv = ledgerToCsv(ledger)
   const lines = csv.split('\r\n').filter(Boolean)
-  assert.equal(lines[0], '类型,对象,否定方式,结论,内容,说明,原文摘录,出处,涉及议员,影响的题')
+  assert.equal(lines[0], '类型,对象,否定方式,结论,内容,说明,原文摘录,出处,涉及议员,影响的题,人工核对,核对备注')
+  assert.ok(lines.some(line => line.endsWith(',已恢复,800亿才对，应恢复')))
+  assert.ok(lines.some(line => line.endsWith(',待核对,')))
+  assert.match(ledgerToMarkdown(ledger, 't'), /- 人工核对：已恢复（800亿才对，应恢复）/)
   assert.ok(csv.includes('"含逗号, 含""引号""\n和换行"'))
   const markdown = ledgerToMarkdown(ledger, '宁德时代未来三个月走势')
   assert.match(markdown, /^# 被否定账本：宁德时代未来三个月走势/)

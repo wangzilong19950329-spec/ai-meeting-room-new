@@ -43,4 +43,6 @@ public class RoundtableV2ViewVO {
     private JSONArray informedAnswers = new JSONArray();
     /** Why a review may be worth it now: a key change in a tracking item, or a price move well beyond expectation. */
     private JSONArray reviewHints = new JSONArray();
+    /** A person's marks on the rejected ledger after the meeting, oldest first; the last mark of a row is current. */
+    private JSONArray ledgerMarks = new JSONArray();
 }

@@ -67,6 +67,7 @@
           :solo-error="soloError" @request-solo="handleRequestSolo"
           :members="meeting.members || []" :intervene-loading="interveneLoading" :intervene-error="interveneError"
           :intervene-version="interveneVersion" @intervene="handleIntervene"
+          :mark-loading-key="markLoadingKey" :mark-error="markError" @ledger-mark="handleLedgerMark"
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview" />
         <el-card v-else-if="[1, 6].includes(meeting.status)" shadow="never" class="header-card">
           <span class="v2-waiting">主持人正在拟定问题卡…</span>
@@ -2017,6 +2018,23 @@ async function handleIntervene(payload) {
     interveneError.value = failure?.msg || failure?.message || '提交失败，可以再试一次'
   } finally {
     interveneLoading.value = false
+  }
+}
+
+// Which ledger row is being saved, so only that row's buttons wait.
+const markLoadingKey = ref('')
+const markError = ref(null)
+
+async function handleLedgerMark(payload) {
+  markLoadingKey.value = payload.key
+  markError.value = null
+  try {
+    await meetingApi.markRoundtableV2Ledger(meetingId, payload)
+    await loadRoundtableV2(true)
+  } catch (failure) {
+    markError.value = { key: payload.key, text: failure?.msg || failure?.message || '保存失败，可以再试一次' }
+  } finally {
+    markLoadingKey.value = ''
   }
 }
 

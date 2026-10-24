@@ -1212,6 +1212,63 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void afterTheMeetingAPersonMarksLedgerRowsConfirmedOrRestoredWithANoteAndEveryMarkIsKeptInOrder() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONObject first = controller.markRoundtableV2Ledger(meetingId, ledgerMark("fact:G-1", "RESTORED", " 这条其实查得到 ")).getData();
+        assertEquals("RESTORED", first.getString("status"));
+        controller.markRoundtableV2Ledger(meetingId, ledgerMark("fact:G-1", "CONFIRMED", ""));
+        controller.markRoundtableV2Ledger(meetingId, ledgerMark("redteam:Q1", "CONFIRMED", "红队论证确实站不住"));
+
+        JSONArray marks = controller.getRoundtableV2(meetingId).getData().getLedgerMarks();
+        assertEquals(List.of("fact:G-1", "fact:G-1", "redteam:Q1"),
+                marks.stream().map(item -> ((JSONObject) item).getString("key")).toList());
+        assertEquals("这条其实查得到", marks.getJSONObject(0).getString("note"));
+        assertEquals("CONFIRMED", marks.getJSONObject(1).getString("status"));
+        assertEquals("红队论证未被采纳", marks.getJSONObject(2).getJSONObject("snapshot").getString("verdict"));
+        assertTrue(marks.getJSONObject(0).getString("markedAt") != null, marks.toJSONString());
+    }
+
+    @Test
+    void aLedgerMarkIsRefusedBeforeTheMeetingEndsOrWithoutARowAKnownMarkOrAShortEnoughNote() {
+        Fixture fixture = new Fixture();
+        assertEquals(java.util.Optional.of("会议结束后才能核对账本"), refusal(ledgerMark("fact:G-1", "CONFIRMED", "")));
+
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.service.run(meetingId, EPOCH);
+        assertEquals(java.util.Optional.of("请指明要核对账本里的哪一行"), refusal(ledgerMark(" ", "CONFIRMED", "")));
+        assertEquals(java.util.Optional.of("只能标为“确认否定”或“恢复”"), refusal(ledgerMark("fact:G-1", "MAYBE", "")));
+        assertEquals(java.util.Optional.of("备注不能超过 1000 字"), refusal(ledgerMark("fact:G-1", "RESTORED", "长".repeat(1001))));
+        assertTrue(controller.getRoundtableV2(meetingId).getData().getLedgerMarks().isEmpty());
+    }
+
+    private java.util.Optional<String> refusal(JSONObject mark) {
+        com.aimeeting.room.common.ApiResponse<JSONObject> response = controller.markRoundtableV2Ledger(meetingId, mark);
+        return response.getCode() == 200 ? java.util.Optional.empty() : java.util.Optional.of(response.getMsg());
+    }
+
+    private static JSONObject ledgerMark(String key, String status, String note) {
+        JSONObject snapshot = new JSONObject(true);
+        snapshot.put("kind", "论点");
+        snapshot.put("subject", "红队 · Q1");
+        snapshot.put("by", "红队");
+        snapshot.put("verdict", "红队论证未被采纳");
+        snapshot.put("claim", "若下一季度需求转弱，这条结论最可能失效。");
+        JSONObject mark = new JSONObject(true);
+        mark.put("key", key);
+        mark.put("status", status);
+        mark.put("note", note);
+        mark.put("snapshot", snapshot);
+        return mark;
+    }
+
+    @Test
     void stockTopicPutsEastmoneyFactsFirstAndMembersMayCiteTheirNumbers() {
         Fixture fixture = new Fixture();
         fixture.card = CARD.replace("\"referenceClass\":null", "\"referenceClass\":null,"

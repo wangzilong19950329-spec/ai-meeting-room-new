@@ -1,13 +1,15 @@
 import { SOURCE_CHECK_LABELS, gapReasonLabel, questionIndex } from './roundtableV2View.mjs'
 
 const REJECTED_CHECKS = new Set(['CONTRADICTED', 'NOT_FOUND', 'PARTIAL'])
-const CSV_COLUMNS = ['类型', '对象', '否定方式', '结论', '内容', '说明', '原文摘录', '出处', '涉及议员', '影响的题']
+const CSV_COLUMNS = ['类型', '对象', '否定方式', '结论', '内容', '说明', '原文摘录', '出处', '涉及议员', '影响的题', '人工核对', '核对备注']
+const MARK_LABELS = { CONFIRMED: '已确认否定', RESTORED: '已恢复' }
 
 /**
  * Everything the meeting set aside, so a person can check afterwards that nothing right was thrown away: facts the
  * search or the original did not back, choices members dropped, challenges that did not land or never ran, a red-team
  * case nobody acted on, and interventions left unhandled. One row per fact or argument; each step that set it aside
- * is kept in order, and the row shows the last one.
+ * is kept in order, and the row shows the last one. A person's latest mark on a row is its review; a mark whose row
+ * the ledger no longer has is kept apart rather than dropped.
  */
 export function buildRejectedLedger(v2) {
   if (!v2?.issueCard) return null
@@ -21,10 +23,35 @@ export function buildRejectedLedger(v2) {
   }
   addEvidence(v2, questions, add)
   addArguments(v2, questions, add)
-  const list = [...rows.values()].map(row => finish(row, order))
+  const marks = marksByKey(v2.ledgerMarks)
+  const list = [...rows.values()].map(row => finish(row, order, marks.get(row.key) || []))
   const evidence = list.filter(row => row.kind === '证据')
   const argument = list.filter(row => row.kind === '论点')
-  return { rows: [...evidence, ...argument], counts: { evidence: evidence.length, argument: argument.length } }
+  const orphanMarks = [...marks.entries()].filter(([key]) => !rows.has(key))
+    .map(([key, history]) => ({ key, ...history[history.length - 1], snapshot: history[history.length - 1].snapshot || null }))
+  const marked = (status) => list.filter(row => row.mark?.status === status).length
+  return {
+    rows: [...evidence, ...argument],
+    orphanMarks,
+    counts: {
+      evidence: evidence.length,
+      argument: argument.length,
+      marks: { confirmed: marked('CONFIRMED'), restored: marked('RESTORED'), unmarked: list.filter(row => !row.mark).length }
+    }
+  }
+}
+
+function marksByKey(marks) {
+  const byKey = new Map()
+  for (const mark of marks || []) {
+    if (!mark?.key || !MARK_LABELS[mark.status]) continue
+    if (!byKey.has(mark.key)) byKey.set(mark.key, [])
+    byKey.get(mark.key).push({
+      status: mark.status, label: MARK_LABELS[mark.status], note: mark.note || '', markedAt: mark.markedAt || '',
+      snapshot: mark.snapshot
+    })
+  }
+  return byKey
 }
 
 function addEvidence(v2, questions, add) {
@@ -150,7 +177,7 @@ function choiceFields(side, member, questionId, title) {
   }
 }
 
-function finish(row, order) {
+function finish(row, order, history) {
   const last = row.steps[row.steps.length - 1]
   const detail = row.steps.length > 1
     ? row.steps.map(step => `${step.by}：${step.detail || step.verdict}`).join('；')
@@ -164,7 +191,9 @@ function finish(row, order) {
     quote: evidenceStep.quote || '',
     sourceUrl: evidenceStep.sourceUrl || '',
     publishedAt: evidenceStep.publishedAt || '',
-    questionIds: [...new Set(row.questionIds)].sort((a, b) => rank(order, a) - rank(order, b))
+    questionIds: [...new Set(row.questionIds)].sort((a, b) => rank(order, a) - rank(order, b)),
+    markHistory: history.map(({ snapshot, ...mark }) => mark),
+    mark: history.length ? (({ snapshot, ...mark }) => mark)(history[history.length - 1]) : null
   }
 }
 
@@ -210,7 +239,7 @@ export function ledgerToCsv(ledger) {
   const lines = [CSV_COLUMNS.join(',')]
   for (const row of ledger.rows) {
     lines.push([row.kind, row.subject, row.by, row.verdict, row.claim, row.detail, row.quote, row.sourceUrl, row.who,
-      row.questionIds.join(' ')].map(csvField).join(','))
+      row.questionIds.join(' '), row.mark?.label || '待核对', row.mark?.note || ''].map(csvField).join(','))
   }
   return lines.join('\r\n') + '\r\n'
 }
@@ -234,8 +263,16 @@ export function ledgerToMarkdown(ledger, topic) {
       if (row.sourceUrl) out.push(`- 出处：${row.sourceUrl}${row.publishedAt ? `（${row.publishedAt}）` : ''}`)
       if (row.who) out.push(`- 涉及议员：${row.who}`)
       if (row.questionIds.length) out.push(`- 影响的题：${row.questionIds.join('、')}`)
+      out.push(`- 人工核对：${row.mark ? row.mark.label + (row.mark.note ? `（${row.mark.note}）` : '') : '待核对'}`)
       out.push('')
     }
+  }
+  if (ledger.orphanMarks?.length) {
+    out.push(`## 账本里已没有对应行的核对记录（${ledger.orphanMarks.length}）`, '')
+    for (const mark of ledger.orphanMarks) {
+      out.push(`- ${mark.key}：${mark.label}${mark.note ? `（${mark.note}）` : ''}${mark.snapshot?.claim ? `；当时内容：${mark.snapshot.claim}` : ''}`)
+    }
+    out.push('')
   }
   return out.join('\n')
 }

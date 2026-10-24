@@ -373,6 +373,7 @@
       <div class="v2-ledger-head">
         <span class="v2-muted">
           证据 {{ ledger.counts.evidence }} 条、论点 {{ ledger.counts.argument }} 条。同一事实或论点合并为一行，按发生顺序列出每一步，最后一步为结论。
+          人工核对：已确认否定 {{ ledger.counts.marks.confirmed }}，已恢复 {{ ledger.counts.marks.restored }}，待核对 {{ ledger.counts.marks.unmarked }}<template v-if="!view.finished">（会议结束后才能核对）</template>。
         </span>
         <span class="v2-ledger-actions">
           <el-button size="small" :disabled="!ledger.rows.length" @click="exportLedger('md')">导出 Markdown</el-button>
@@ -397,6 +398,32 @@
           <div v-if="row.sourceUrl" class="v2-muted">
             出处 <a :href="row.sourceUrl" target="_blank" rel="noopener noreferrer">{{ row.sourceUrl }}</a>
           </div>
+          <div class="v2-ledger-mark">
+            <el-tag size="small" effect="plain" :type="row.mark ? (row.mark.status === 'RESTORED' ? 'warning' : 'success') : 'info'">
+              {{ row.mark ? row.mark.label : '待核对' }}
+            </el-tag>
+            <span v-if="row.mark?.note" class="v2-muted">{{ row.mark.note }}</span>
+            <span v-if="row.markHistory.length > 1" class="v2-muted">（共标记 {{ row.markHistory.length }} 次）</span>
+          </div>
+          <div v-if="view.finished" class="v2-ledger-mark">
+            <el-input v-model="markNotes[row.key]" size="small" maxlength="1000" placeholder="备注（可选）：为什么确认或恢复" class="v2-ledger-note" />
+            <el-button size="small" :loading="markLoadingKey === row.key" :disabled="Boolean(markLoadingKey) && markLoadingKey !== row.key"
+              @click="submitMark(row, 'CONFIRMED')">确认否定</el-button>
+            <el-button size="small" type="warning" plain :loading="markLoadingKey === row.key"
+              :disabled="Boolean(markLoadingKey) && markLoadingKey !== row.key" @click="submitMark(row, 'RESTORED')">恢复</el-button>
+            <span v-if="markError?.key === row.key" class="v2-solo-error">{{ markError.text }}</span>
+          </div>
+        </div>
+      </section>
+      <section v-if="ledger.orphanMarks.length" class="v2-section">
+        <div class="v2-title">账本里已没有对应行的核对记录 <span class="v2-count">{{ ledger.orphanMarks.length }}</span></div>
+        <div v-for="mark in ledger.orphanMarks" :key="mark.key" class="v2-ledger-row">
+          <div class="v2-item-head">
+            <el-tag size="small" effect="plain">{{ mark.snapshot?.subject || mark.key }}</el-tag>
+            <el-tag size="small" effect="plain" :type="mark.status === 'RESTORED' ? 'warning' : 'success'">{{ mark.label }}</el-tag>
+          </div>
+          <div v-if="mark.snapshot?.claim">当时内容：{{ mark.snapshot.claim }}</div>
+          <div v-if="mark.note" class="v2-muted">{{ mark.note }}</div>
         </div>
       </section>
     </el-tab-pane>
@@ -420,9 +447,27 @@ const props = defineProps({
   // Bumped by the parent after a successful submission, so the draft is cleared only then.
   interveneVersion: { type: Number, default: 0 },
   reviewLoading: { type: Boolean, default: false },
-  reviewError: { type: String, default: '' }
+  reviewError: { type: String, default: '' },
+  // The ledger row whose mark is being saved, and the last failure as { key, text }.
+  markLoadingKey: { type: String, default: '' },
+  markError: { type: Object, default: null }
 })
-const emit = defineEmits(['request-solo', 'intervene', 'review'])
+const emit = defineEmits(['request-solo', 'intervene', 'review', 'ledger-mark'])
+
+// A row's note draft is cleared once its mark saved without an error.
+const markNotes = reactive({})
+watch(() => props.markLoadingKey, (now, before) => {
+  if (before && !now && props.markError?.key !== before) delete markNotes[before]
+})
+
+function submitMark(row, status) {
+  emit('ledger-mark', {
+    key: row.key,
+    status,
+    note: (markNotes[row.key] || '').trim(),
+    snapshot: { kind: row.kind, subject: row.subject, by: row.by, verdict: row.verdict, claim: row.claim }
+  })
+}
 
 const activeTab = ref('result')
 const ledgerGroups = computed(() => ['证据', '论点']
@@ -536,6 +581,8 @@ const MemberReasons = defineComponent({
 .v2-ledger-actions { display: flex; gap: 8px; }
 .v2-ledger-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px dashed #eef1f6; font-size: 13px; }
 .v2-ledger-row:first-of-type { border-top: none; }
+.v2-ledger-mark { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.v2-ledger-note { flex: 1 1 220px; max-width: 420px; }
 .v2-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .v2-muted { color: #8492a6; font-size: 12px; }
 .v2-skipped { margin-bottom: 12px; }

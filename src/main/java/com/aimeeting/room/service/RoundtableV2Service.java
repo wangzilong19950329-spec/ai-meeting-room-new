@@ -68,6 +68,9 @@ public class RoundtableV2Service {
     static final String REVIEW_HINT = "REVIEW_HINT";
     static final String RESEARCH = "RESEARCH";
     static final String HUMAN = "HUMAN_";
+    static final String LEDGER_MARK = "LEDGER_MARK_";
+    private static final List<String> LEDGER_MARKS = List.of("CONFIRMED", "RESTORED");
+    private static final List<String> LEDGER_SNAPSHOT_FIELDS = List.of("kind", "subject", "by", "verdict", "claim");
     private static final String QUEUED = "QUEUED";
     private static final String APPLIED = "APPLIED";
     private static final String EXPIRED = "EXPIRED";
@@ -322,6 +325,42 @@ public class RoundtableV2Service {
             item.put("note", "会议已收尾，未及处理");
             recordMapper.updatePayload(record.getId(), JSON.toJSONString(item));
         }
+    }
+
+    /**
+     * A person's verdict on one row of the rejected ledger once the meeting is over: rightly set aside (CONFIRMED)
+     * or wrongly (RESTORED), with a note. Every mark is a new record, so a change of mind keeps its history and the
+     * page's version stamp moves. The row's own text is kept with the mark in case the ledger is built differently later.
+     */
+    public JSONObject markLedger(Long meetingId, JSONObject request) {
+        if (loadObject(meetingId, RESULT, MEETING_LEVEL) == null) throw new IllegalStateException("会议结束后才能核对账本");
+        String key = request == null ? null : request.getString("key");
+        if (blank(key) || key.trim().length() > 200) throw new IllegalStateException("请指明要核对账本里的哪一行");
+        String status = request.getString("status") == null ? "" : request.getString("status").trim().toUpperCase();
+        if (!LEDGER_MARKS.contains(status)) throw new IllegalStateException("只能标为“确认否定”或“恢复”");
+        String note = request.getString("note") == null ? "" : request.getString("note").trim();
+        if (note.length() > 1000) throw new IllegalStateException("备注不能超过 1000 字");
+        JSONObject mark = new JSONObject(true);
+        mark.put("key", key.trim());
+        mark.put("status", status);
+        mark.put("note", note);
+        JSONObject given = request.getJSONObject("snapshot");
+        if (given != null) {
+            JSONObject snapshot = new JSONObject(true);
+            for (String field : LEDGER_SNAPSHOT_FIELDS) {
+                String value = given.getString(field);
+                if (value != null) snapshot.put(field, value.length() > 500 ? value.substring(0, 500) : value);
+            }
+            mark.put("snapshot", snapshot);
+        }
+        mark.put("markedAt", java.time.Instant.now().toString());
+        AiMeetingV2Record record = new AiMeetingV2Record();
+        record.setMeetingId(meetingId);
+        record.setKind(LEDGER_MARK + UUID.randomUUID().toString().substring(0, 8));
+        record.setMemberId(MEETING_LEVEL);
+        record.setPayload(JSON.toJSONString(mark));
+        recordMapper.insert(record);
+        return mark;
     }
 
     // ---- S9a review: a child meeting that reopens chosen questions with new information ----
@@ -694,6 +733,7 @@ public class RoundtableV2Service {
             else if (SOLO.equals(record.getKind())) view.setSolo(JSON.parseObject(record.getPayload()));
             else if (RESEARCH.equals(record.getKind())) view.getResearch().add(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(HUMAN)) view.getInterventions().add(JSON.parseObject(record.getPayload()));
+            else if (record.getKind().startsWith(LEDGER_MARK)) view.getLedgerMarks().add(JSON.parseObject(record.getPayload()));
             else if (SOURCE_CHECK.equals(record.getKind())) view.setSourceCheck(JSON.parseObject(record.getPayload()));
             else if (REVIEW_SOURCE.equals(record.getKind())) view.setReview(JSON.parseObject(record.getPayload()));
             else if (REVIEW_CHILD.equals(record.getKind())) view.getReviews().add(JSON.parseObject(record.getPayload()));

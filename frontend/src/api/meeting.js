@@ -16,6 +16,8 @@ export const meetingApi = {
   getRoundtableV2Version: (id) => http.get(`/meetings/${id}/roundtable-v2/version`, { suppressErrorMessage: true }),
   startRoundtableV2Review: (id, payload) => http.post(`/meetings/${id}/roundtable-v2/review`, payload,
     { timeout: 60000, suppressErrorMessage: true }),
+  markRoundtableV2Ledger: (id, payload) => http.post(`/meetings/${id}/roundtable-v2/ledger-marks`, payload,
+    { suppressErrorMessage: true }),
   list: (creatorId) => http.get('/meetings', { params: { creatorId } }),
   listWorkflowTemplates: () => http.get('/workflow-templates'),
   listWorkflowTemplateDetails: () => http.get('/workflow-templates/detail'),

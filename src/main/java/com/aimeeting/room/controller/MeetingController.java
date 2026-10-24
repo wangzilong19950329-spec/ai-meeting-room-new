@@ -160,6 +160,17 @@ public class MeetingController {
         }
     }
 
+    /** 圆桌 v2：会后人工核对被否定账本的一行，标为确认否定 CONFIRMED 或恢复 RESTORED 并附备注；每次标记都留存 */
+    @PostMapping("/meetings/{id}/roundtable-v2/ledger-marks")
+    public ApiResponse<com.alibaba.fastjson.JSONObject> markRoundtableV2Ledger(@PathVariable Long id,
+                                                                             @RequestBody com.alibaba.fastjson.JSONObject request) {
+        try {
+            return ApiResponse.ok(roundtableV2Service.markLedger(id, request));
+        } catch (IllegalStateException refused) {
+            return ApiResponse.fail(refused.getMessage());
+        }
+    }
+
     /** 圆桌 v2：复议。带着新情况重开已结束会议的部分子问题，生成并启动子会议，返回子会议 id */
     @PostMapping("/meetings/{id}/roundtable-v2/review")
     public ApiResponse<Long> startRoundtableV2Review(@PathVariable Long id,
