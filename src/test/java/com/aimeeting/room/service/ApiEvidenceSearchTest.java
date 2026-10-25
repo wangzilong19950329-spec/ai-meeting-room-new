@@ -211,6 +211,21 @@ class ApiEvidenceSearchTest {
         assertTrue(objected.getJSONObject(0).getString("limitation").contains("盘中报价"), objected.toJSONString());
     }
 
+    @Test
+    void storedAnswersReplayThroughTheCheckAndTheReviewWithoutSearchingAgain() {
+        api.replies.put("gpt-5.6-luna", model(null, review("CONFIRM", "收盘价，日期一致", "101.811", QUOTE)));
+        List<SourceQuoteCheck.Page> pages = List.of(new SourceQuoteCheck.Page("P1", PAGE, "2026-10-24", PAGE_TEXT));
+
+        JSONObject packet = search().replay("meeting-a", QUESTION, ASOF,
+                JSON.parseObject(answer("101.811", QUOTE)), pages,
+                JSON.parseObject(answer("101.811", "美元指数当天收于101.811点")), pages, 60_000);
+
+        assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
+        assertEquals("DIRECTED_REVIEW", packet.getJSONArray("claims").getJSONObject(0).getString("agreement"));
+        assertTrue(api.queries.isEmpty() && api.fetched.isEmpty(), "a replay reads the stored pages only");
+        assertEquals("FAILED", packet.getJSONObject("audit").getJSONObject("sides").getJSONObject("B").getString("status"));
+    }
+
     private static JSONObject first(JSONArray requests, String kind) {
         for (int i = 0; i < requests.size(); i++) {
             if (kind.equals(requests.getJSONObject(i).getString("kind"))) return requests.getJSONObject(i);

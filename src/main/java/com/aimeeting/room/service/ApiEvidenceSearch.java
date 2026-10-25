@@ -148,15 +148,49 @@ public class ApiEvidenceSearch {
             if (run.searchesOk.get() == 0 && run.lastSearchError.get() != null) {
                 throw new MeetingReviewedEvidenceService.EvidenceRejected(run.lastSearchError.get());
             }
-            Review review = null;
+            return finish(requestId, run, ra, rb);
+        } finally {
+            sides.shutdownNow();
+        }
+    }
+
+    /**
+     * Runs answers already collected through the quote check, the review and the packet rules without searching
+     * again, so a change to those rules can be replayed on stored answers.
+     */
+    JSONObject replay(String requestId, String question, String asOf, JSONObject extractionA,
+                      List<SourceQuoteCheck.Page> pagesA, JSONObject extractionB, List<SourceQuoteCheck.Page> pagesB,
+                      long timeoutMs) {
+        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
+        Side a = side("A", sideA, sideAName);
+        Side b = side("B", sideB, sideBName);
+        if (keyEntry == null || blank(keyEntry.getApiKey()) || a == null || b == null) {
+            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+        }
+        Run run = new Run(question, asOf, keyEntry.getApiKey().trim(), System.currentTimeMillis() + timeoutMs);
+        return finish(requestId, run, stored(a, question, asOf, extractionA, pagesA), stored(b, question, asOf, extractionB, pagesB));
+    }
+
+    private static SideResult stored(Side side, String question, String asOf, JSONObject extraction,
+                                     List<SourceQuoteCheck.Page> pages) {
+        if (pages == null || pages.isEmpty()) return new SideResult(side, "NO_PAGES", List.of("no fetched pages"), null, null, List.of());
+        if (extraction == null) return new SideResult(side, "REPLY_INVALID", List.of("reply is not JSON"), null, null, pages);
+        SourceQuoteCheck.Result check = SourceQuoteCheck.verify(question, asOf, extraction, pages);
+        return new SideResult(side, check.status, check.problems, check.values, extraction, pages);
+    }
+
+    /** A figure only one side checked goes to the other side's review before the packet is built. */
+    private JSONObject finish(String requestId, Run run, SideResult ra, SideResult rb) {
+        Review review = null;
+        try {
             if (ra.verified() != rb.verified()) {
                 SideResult checked = ra.verified() ? ra : rb;
                 review = run.review((checked == ra ? rb : ra).side, checked);
             }
-            return packet(requestId, run, ra, rb, review);
-        } finally {
-            sides.shutdownNow();
+        } catch (BalanceExhausted empty) {
+            throw new MeetingReviewedEvidenceService.EvidenceRejected(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
         }
+        return packet(requestId, run, ra, rb, review);
     }
 
     private Side side(String name, String selector, String override) {
