@@ -86,6 +86,7 @@ function addEvidence(v2, questions, add) {
     }
   }
   for (const check of v2.sourceCheck?.checks || []) {
+    addAppeal(check, facts, cited, fields, add)
     if (!REJECTED_CHECKS.has(check.status)) continue
     const fact = facts.get(check.factId) || { id: check.factId }
     const said = check.status === 'CONTRADICTED' && check.statement ? `原文说法：${check.statement}` : ''
@@ -97,6 +98,7 @@ function addEvidence(v2, questions, add) {
       sourceUrl: /^https?:\/\//i.test(check.sourceUrl || '') ? check.sourceUrl : '',
       publishedAt: check.publishedAt || ''
     })
+    if (check.disputed) add(`fact:${check.factId}`, fields(fact), disputeStep(check))
   }
   for (const skipped of v2.sourceCheck?.notChecked || []) {
     add(`challenge:${skipped.factId}`, {
@@ -116,6 +118,40 @@ function addEvidence(v2, questions, add) {
       who: '你',
       questionIds: []
     }, { by: '你的介入', verdict: '会议结束未处理', detail: item.note || '' })
+  })
+}
+
+const RECHECK_LABEL = (appeal) => SOURCE_CHECK_LABELS[appeal.recheck?.status] || appeal.recheck?.status || '未能核对'
+
+function disputeStep(check) {
+  return {
+    by: '异议复核', verdict: '核对有争议',
+    detail: `${(check.appeal?.reasons || []).join('；')}；复核：${RECHECK_LABEL(check.appeal || {})}，与第一次不一致`,
+    who: (check.appeal?.by || []).join('、')
+  }
+}
+
+/**
+ * A disputed verdict on a fact the check did not reject is a dispute row of its own; an appeal the recheck did not
+ * support, or could not settle, is the appealing members' argument set aside.
+ */
+function addAppeal(check, facts, cited, fields, add) {
+  const appeal = check.appeal
+  if (!appeal) return
+  if (appeal.outcome === 'DISPUTED') {
+    if (!REJECTED_CHECKS.has(check.status)) add(`fact:${check.factId}`, fields(facts.get(check.factId) || { id: check.factId }), disputeStep(check))
+    return
+  }
+  add(`appeal:${check.factId}`, {
+    kind: '论点',
+    subject: `对 ${check.factId} 的异议`,
+    claim: (appeal.reasons || []).join('；'),
+    who: (appeal.by || []).join('、'),
+    questionIds: [...(cited.get(check.factId) || [])]
+  }, {
+    by: '异议复核',
+    verdict: appeal.outcome === 'UPHELD' ? '异议未成立' : '异议未能复核',
+    detail: `复核：${RECHECK_LABEL(appeal)}` + (appeal.outcome === 'UPHELD' ? '，维持原结论' : '，原结论暂且保留')
   })
 }
 

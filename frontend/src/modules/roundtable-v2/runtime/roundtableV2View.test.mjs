@@ -744,3 +744,26 @@ test('a low-confidence match shows as a lead, and asking again shows as an indep
     '独立复搜 → L-2（线索 L-1）'
   ])
 })
+
+test('a contested verdict shows who appealed and what the recheck found, and a disputed fact says so', () => {
+  const v2 = clone(sample)
+  const disputed = {
+    factId: 'L-7', status: 'CONTRADICTED', statement: '最新订单规模60亿元', quote: '订单规模为60亿元', sourceUrl: 'https://example.org/a', publishedAt: '2026-09-30',
+    disputed: true,
+    appeal: { by: ['甲', '乙'], reasons: ['甲（页面不对）：说的是另一份订单'], outcome: 'DISPUTED', recheck: { status: 'VERIFIED' } }
+  }
+  const upheld = {
+    factId: 'G-7', status: 'VERIFIED', statement: '海外关税对营收影响约5%', quote: '约5%', sourceUrl: 'https://example.org/t', publishedAt: '2026-10-09',
+    appeal: { by: ['丙'], reasons: ['丙（摘录不对应）：说的是另一期'], outcome: 'UPHELD', recheck: { status: 'VERIFIED' } }
+  }
+  v2.facts.push({ id: 'L-7', tier: 'L', question: '最新订单规模是多少？', statement: '待核验的订单规模80亿', disputed: true, sourceCheck: disputed })
+  v2.sourceCheck = { targets: ['L-7', 'G-7'], done: true, appealsDone: true, checks: [disputed, upheld] }
+  const view = buildRoundtableV2View(v2, null)
+  const fact = view.facts.find(f => f.id === 'L-7')
+  assert.deepEqual(fact.badges, ['低置信', '核对有争议'])
+  assert.equal(fact.note, '第一次核对：原文不支持；议员异议后复核：原文核实。两次结论不一致，不能单独作依据')
+  const rows = view.process.find(s => s.key === 'verify').checks
+  assert.equal(rows[0].statusLabel, '核对有争议')
+  assert.equal(rows[0].appealText, '甲、乙提出异议：甲（页面不对）：说的是另一份订单。复核：原文核实，与第一次不一致')
+  assert.equal(rows[1].appealText, '丙提出异议：丙（摘录不对应）：说的是另一期。复核：原文核实，维持原结论')
+})

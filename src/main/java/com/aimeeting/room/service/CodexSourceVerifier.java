@@ -73,11 +73,26 @@ public class CodexSourceVerifier {
             "CODEX_REPLY_INVALID", "回复不是要求的 JSON");
 
     public JSONObject check(String asOf, JSONObject fact) {
+        return verify(asOf, fact, "");
+    }
+
+    /**
+     * A member contested a verdict: Codex is told which source was used, what it concluded and what the member
+     * objected to, and asked for a more direct original; the program fetches and judges it as in a first check.
+     */
+    public JSONObject recheck(String asOf, JSONObject fact, JSONObject previous, String appeal) {
+        String told = "\n\n【异议复核】上一次核对用的出处：" + previous.getString("sourceUrl") + "（发布于 " + previous.getString("publishedAt")
+                + "），结论：" + previous.getString("status") + (previous.getString("explanation") == null ? "" : "，说明：" + previous.getString("explanation"))
+                + "。议员的异议：" + appeal + "。请重新打开原文核对；如果上一次的出处不对，换一个更直接的原始出处（公司公告、交易所披露、官方统计）。";
+        return verify(asOf, fact, told);
+    }
+
+    private JSONObject verify(String asOf, JSONObject fact, String extra) {
         ModelEntry entry = registry.getByModelId(selector);
         if (entry == null || !entry.isEnabled() || entry.getApiUrl() == null) {
             return verdict(fact, UNAVAILABLE, "SOURCE_CHECK_MODEL_MISSING");
         }
-        String input = prompt(asOf, fact);
+        String input = prompt(asOf, fact) + extra;
         JSONObject reply = ask(entry, input, asOf, fact);
         String retry = RETRY_REASONS.get(String.valueOf(reply.getString("reason")));
         if (retry != null) {

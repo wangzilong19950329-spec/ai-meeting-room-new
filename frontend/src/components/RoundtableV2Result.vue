@@ -230,6 +230,7 @@
                 {{ check.question }}
               </summary>
               <div v-if="check.triggerText" class="v2-muted">核对原因：{{ check.triggerText }}</div>
+              <div v-if="check.appealText" class="v2-muted">异议：{{ check.appealText }}</div>
               <div>{{ check.text }}</div>
               <div v-if="check.quote" class="v2-quote">原文<template v-if="check.publishedAt">（{{ check.publishedAt }}）</template>：“{{ check.quote }}”</div>
               <div v-if="check.sourceUrl" class="v2-muted">来源 <a :href="check.sourceUrl" target="_blank" rel="noopener noreferrer">{{ check.sourceText }}</a></div>
@@ -564,7 +565,7 @@ function tierType(tier) {
 }
 
 function badgeType(badge) {
-  return ({ 低置信: 'warning', 东财单源: 'info', 补证: 'primary', 参照类: 'info', 原文核实: 'success', 原文不支持: 'danger', 事件未找到: 'danger' })[badge] || 'info'
+  return ({ 低置信: 'warning', 东财单源: 'info', 补证: 'primary', 参照类: 'info', 原文核实: 'success', 原文不支持: 'danger', 事件未找到: 'danger', 核对有争议: 'warning' })[badge] || 'info'
 }
 
 // Fact ids in a reason; hovering shows the fact itself so every claim can be checked against the base.

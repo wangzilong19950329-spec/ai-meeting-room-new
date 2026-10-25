@@ -93,6 +93,27 @@ class CodexSourceVerifierTest {
         }
     }
 
+    // An appeal is checked once more: Codex is told which source was used, what it concluded and what the member
+    // objected to, and asked for a more direct original; the program then fetches and judges as usual.
+    @Test
+    void aRecheckTellsCodexThePreviousSourceVerdictAndTheAppealThenJudgesAsUsual() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "原文列明9月销量463,561辆"));
+        JSONObject previous = new JSONObject(true);
+        previous.put("status", CodexSourceVerifier.CONTRADICTED);
+        previous.put("sourceUrl", "https://example.org/old-page");
+        previous.put("publishedAt", "2023-12-31");
+        previous.put("explanation", "原文为2023年数据");
+
+        JSONObject verdict = verifier(codex.start(), DOC).recheck("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"),
+                previous, "甲：页面不对，核对用的是2023年的旧页面");
+
+        assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString());
+        String asked = JSON.parseObject(codex.searchBodies.get(0)).getString("input");
+        assertTrue(asked.contains("【异议复核】") && asked.contains("https://example.org/old-page")
+                && asked.contains("甲：页面不对，核对用的是2023年的旧页面"), asked);
+    }
+
     // An as-of date (截至) says when the claim was looked at, not when an event happened.
     @Test
     void aSourcePublishedAfterTheClaimedEventOrBeforeOnlyItsAsOfDateIsJudgedAsUsual() throws Exception {

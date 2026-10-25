@@ -60,6 +60,8 @@ public class RoundtableV2Service {
     static final String OUTCOME = "OUTCOME_Q";
     static final String SOLO = "SOLO";
     static final String SOURCE_CHECK = "SOURCE_CHECK";
+    static final String APPEAL = "APPEAL";
+    static final String DISPUTED = "DISPUTED";
     static final String REVIEW_SOURCE = "REVIEW_SOURCE";
     /** Stored on the parent, one per review, with the review meeting id as member id. */
     static final String REVIEW_CHILD = "REVIEW_CHILD";
@@ -155,19 +157,19 @@ public class RoundtableV2Service {
         String prompt = answerPrompt(card, facts);
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
-        Set<String> rejected = rejectedFactIds(facts);
+        Map<String, String> standing = factStanding(facts);
         Answer parsed;
         String rewriteReason = null;
         try {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, null, MeetingCallContext.SOLO)) {
-                parsed = parseAnswer(call(model, "单人分析", system, prompt), card, factIds, rejected, corpora);
+                parsed = parseAnswer(call(model, "单人分析", system, prompt), card, factIds, standing, corpora);
             }
             if (parsed.error != null) {
                 rewriteReason = parsed.error;
                 try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                         meetingId, 1, null, MeetingCallContext.SOLO_REWRITE)) {
                     parsed = parseAnswer(call(model, "单人分析", system,
-                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
+                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
                 }
             }
         } catch (ModelUnavailable unavailable) {
@@ -545,11 +547,11 @@ public class RoundtableV2Service {
                 + "说明是什么让你改变了刚才的判断。";
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
-        Set<String> rejected = rejectedFactIds(facts);
+        Map<String, String> standing = factStanding(facts);
         Answer parsed;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.REVIEW_INFORMED)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
+            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
         }
         if (parsed.error == null) {
             List<String> unexplained = unexplainedChanges(blind.getJSONArray("answers"), parsed.answers);
@@ -563,7 +565,7 @@ public class RoundtableV2Service {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.REVIEW_INFORMED_REWRITE)) {
                 parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
             }
         }
         // A change from the blind answer that is still unexplained is not taken: the blind answer stands there.
@@ -851,6 +853,8 @@ public class RoundtableV2Service {
             allFacts.addAll(topUp.getJSONArray("added"));
         }
         JSONObject sourceCheck = sourceCheck(meetingId, epoch, card, allFacts, finalAnswers, firstCrossExams);
+        if (sourceCheck == null) return;
+        sourceCheck = appeals(meetingId, epoch, card, allFacts, finalAnswers, sourceCheck, membersById);
         if (sourceCheck == null) return;
         allFacts = withSourceChecks(allFacts, sourceCheck);
         // Disputes whose cited facts the source settled get a second round; so does any agreed answer whose
@@ -1477,20 +1481,20 @@ public class RoundtableV2Service {
         String prompt = answerPrompt(card, facts);
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
-        Set<String> rejected = rejectedFactIds(facts);
+        Map<String, String> standing = factStanding(facts);
         Answer parsed;
         String rewriteReason = null;
         try {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
+                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
             }
             if (parsed.error != null) {
                 rewriteReason = parsed.error;
                 try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                         meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
                     parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
+                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
                 }
             }
         } catch (ModelUnavailable unavailable) {
@@ -1575,14 +1579,18 @@ public class RoundtableV2Service {
         return sb.toString();
     }
 
-    /** Facts the source rejected: still shown, but a reason may only cite them to rebut them. */
-    private static Set<String> rejectedFactIds(JSONArray facts) {
-        Set<String> ids = new HashSet<>();
+    /**
+     * Where each checked fact stands for a reason: the source rejected it (cite it only to rebut it), or two checks
+     * disagree (it may support a reason only together with another fact).
+     */
+    private static Map<String, String> factStanding(JSONArray facts) {
+        Map<String, String> standing = new HashMap<>();
         for (Object item : facts) {
             JSONObject fact = (JSONObject) item;
-            if (isRejectedBySource(sourceCheckStatus(fact))) ids.add(fact.getString("id"));
+            if (fact.getBooleanValue("disputed")) standing.put(fact.getString("id"), DISPUTED);
+            else if (isRejectedBySource(sourceCheckStatus(fact))) standing.put(fact.getString("id"), REBUT);
         }
-        return ids;
+        return standing;
     }
 
     private static String cardAndFacts(JSONObject card, JSONArray facts) {
@@ -1606,7 +1614,8 @@ public class RoundtableV2Service {
             JSONObject fact = (JSONObject) item;
             String tier = fact.getString("tier");
             String checked = sourceCheckStatus(fact);
-            sb.append(fact.getString("id")).append(" [").append(factLabel(tier, checked)).append("] ");
+            boolean disputed = fact.getBooleanValue("disputed");
+            sb.append(fact.getString("id")).append(" [").append(disputed ? "核对有争议，不能单独作依据" : factLabel(tier, checked)).append("] ");
             if ("G".equals(tier)) {
                 sb.append(fact.getString("question")).append("（未能核实）");
             } else {
@@ -1616,7 +1625,11 @@ public class RoundtableV2Service {
                     String missing = fact.getJSONObject("sourceCheck").getString("explanation");
                     if (!blank(missing)) sb.append("（部分核实：").append(missing).append("）");
                 }
-                if (isRejectedBySource(checked)) {
+                if (disputed) {
+                    JSONObject appeal = fact.getJSONObject("sourceCheck").getJSONObject("appeal");
+                    sb.append("（第一次核对：").append(checked).append("；议员异议后复核：")
+                            .append(appeal.getJSONObject("recheck").getString("status")).append("）");
+                } else if (isRejectedBySource(checked)) {
                     String why = fact.getJSONObject("sourceCheck").getString("explanation");
                     sb.append("（原文核对：").append(blank(why) ? "原文不支持这个说法" : why)
                             .append(CodexSourceVerifier.EVENT_NOT_FOUND.equals(checked) ? "；原文说的另一件事见 " : "；原文的说法见 ")
@@ -1641,7 +1654,7 @@ public class RoundtableV2Service {
         return "缺口";
     }
 
-    private static Answer parseAnswer(String reply, JSONObject card, Set<String> factIds, Set<String> rejected,
+    private static Answer parseAnswer(String reply, JSONObject card, Set<String> factIds, Map<String, String> standing,
                                       String[] corpora) {
         JSONObject root = parseObject(reply);
         if (root == null || root.getJSONArray("answers") == null) return Answer.invalid("没有 answers 数组");
@@ -1701,9 +1714,12 @@ public class RoundtableV2Service {
                 String use = REBUT.equals(String.valueOf(reason.getString("use")).trim()) ? REBUT : SUPPORT;
                 if (SUPPORT.equals(use)) {
                     for (Object id : cited) {
-                        if (rejected.contains(String.valueOf(id))) {
+                        if (REBUT.equals(standing.get(String.valueOf(id)))) {
                             problems.add("理由把不能作依据的 " + id + " 当作依据：只能在“反驳”里引用它，要用就改引原文的说法 " + id + "R");
                         }
+                    }
+                    if (!cited.isEmpty() && cited.stream().allMatch(id -> DISPUTED.equals(standing.get(String.valueOf(id))))) {
+                        problems.add("核对有争议的 " + String.join("、", cited.toJavaList(String.class)) + " 不能单独作依据：要和其他事实一起用");
                     }
                 }
                 String gated = gateNumbers(text, corpora);
@@ -1999,18 +2015,18 @@ public class RoundtableV2Service {
                 + humanNotes + "请重新作答全部子问题，格式同上；如果某题改了选项，在该题加 changeReason 说明原因。";
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
-        Set<String> rejected = rejectedFactIds(facts);
+        Map<String, String> standing = factStanding(facts);
         Answer parsed;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
+            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
         }
         String rewriteReason = parsed.error;
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE_REWRITE)) {
                 parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
             }
         }
         record.put("skipped", false);
@@ -2319,6 +2335,127 @@ public class RoundtableV2Service {
     }
 
     /**
+     * A check can be wrong, so each member who relied on or doubted a checked fact may contest its verdict once,
+     * with a stated basis. Appeals on one fact are merged and rechecked once against a more direct original. If the
+     * recheck agrees the verdict stands; if not, the fact is disputed: neither side wins, and it is left for the
+     * person reviewing the ledger. Everything is stored on the check record, so a resumed meeting goes on from there.
+     * Returns null only when the meeting stopped.
+     */
+    private JSONObject appeals(Long meetingId, Long epoch, JSONObject card, JSONArray facts, JSONArray answers,
+                               JSONObject record, Map<Long, AiMeetingMember> membersById) {
+        if (sourceVerifier == null || record == null || !record.getBooleanValue("done") || record.getBooleanValue("appealsDone")) {
+            return record;
+        }
+        AiMeetingV2Record row = recordMapper.selectOne(meetingId, SOURCE_CHECK, MEETING_LEVEL);
+        Map<String, JSONObject> checks = new LinkedHashMap<>();
+        for (Object item : record.getJSONArray("checks")) {
+            JSONObject check = (JSONObject) item;
+            if (!CodexSourceVerifier.UNAVAILABLE.equals(check.getString("status"))) checks.put(check.getString("factId"), check);
+        }
+        Map<String, JSONObject> byId = new LinkedHashMap<>();
+        for (Object item : facts) byId.put(((JSONObject) item).getString("id"), (JSONObject) item);
+        JSONArray shown = withSourceChecks(facts, record);
+        JSONObject triggers = record.getJSONObject("triggers") == null ? new JSONObject() : record.getJSONObject("triggers");
+        Map<String, List<JSONObject>> byFact = new LinkedHashMap<>();
+        for (JSONObject answer : answeredOnly(answers)) {
+            AiMeetingMember member = membersById.get(answer.getLong("memberId"));
+            if (member == null || checks.isEmpty()) continue;
+            Set<String> relevant = new LinkedHashSet<>();
+            JSONArray single = new JSONArray();
+            single.add(answer);
+            for (String id : citedFactIds(single)) if (checks.containsKey(id)) relevant.add(id);
+            for (String id : checks.keySet()) {
+                JSONArray why = triggers.getJSONArray(id);
+                for (int i = 0; why != null && i < why.size(); i++) {
+                    if (why.getString(i).startsWith(member.getMemberName() + "质疑：")) relevant.add(id);
+                }
+            }
+            if (relevant.isEmpty()) continue;
+            if (activeRoom(meetingId, epoch) == null) return null;
+            JSONObject stored = loadObject(meetingId, APPEAL, member.getId());
+            if (stored == null) stored = save(meetingId, APPEAL, member.getId(), epoch, askAppeals(meetingId, card, shown, checks, relevant, member));
+            for (Object item : stored.getJSONArray("appeals")) {
+                JSONObject appeal = (JSONObject) item;
+                byFact.computeIfAbsent(appeal.getString("factId"), id -> new ArrayList<>()).add(appeal);
+            }
+        }
+        for (Map.Entry<String, List<JSONObject>> entry : byFact.entrySet()) {
+            JSONObject check = checks.get(entry.getKey());
+            if (check.get("appeal") != null) continue;
+            if (activeRoom(meetingId, epoch) == null) return null;
+            List<String> by = new ArrayList<>();
+            List<String> reasons = new ArrayList<>();
+            for (JSONObject appeal : entry.getValue()) {
+                if (!by.contains(appeal.getString("by"))) by.add(appeal.getString("by"));
+                reasons.add(appeal.getString("by") + "（" + appeal.getString("basis") + "）：" + appeal.getString("reason"));
+            }
+            JSONObject recheck = null;
+            try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.SOURCE_CHECK)) {
+                recheck = sourceVerifier.recheck(card.getString("asOf"), byId.get(entry.getKey()), check, String.join("；", reasons));
+            }
+            String status = recheck == null ? CodexSourceVerifier.UNAVAILABLE : recheck.getString("status");
+            String outcome = CodexSourceVerifier.UNAVAILABLE.equals(status) ? "UNRESOLVED"
+                    : status.equals(check.getString("status")) ? "UPHELD" : DISPUTED;
+            JSONObject appeal = new JSONObject(true);
+            appeal.put("by", by);
+            appeal.put("reasons", reasons);
+            appeal.put("recheck", recheck);
+            appeal.put("outcome", outcome);
+            check.put("appeal", appeal);
+            if (DISPUTED.equals(outcome)) check.put("disputed", true);
+            recordMapper.updatePayload(row.getId(), record.toJSONString());
+        }
+        record.put("appealsDone", true);
+        recordMapper.updatePayload(row.getId(), record.toJSONString());
+        return record;
+    }
+
+    /** One member's appeals: only facts it relied on or doubted, each with a basis; none is the usual answer. */
+    private JSONObject askAppeals(Long meetingId, JSONObject card, JSONArray shown, Map<String, JSONObject> checks,
+                                  Set<String> relevant, AiMeetingMember member) {
+        StringBuilder prompt = new StringBuilder(cardAndFacts(card, shown)).append("\n【原文核对明细】\n");
+        for (String id : relevant) {
+            JSONObject check = checks.get(id);
+            prompt.append(id).append("：").append(check.getString("status"))
+                    .append("｜出处 ").append(check.getString("sourceUrl")).append("（").append(check.getString("publishedAt")).append("）");
+            if (!blank(check.getString("quote"))) prompt.append("｜摘录：").append(check.getString("quote"));
+            if (!blank(check.getString("explanation"))) prompt.append("｜说明：").append(check.getString("explanation"));
+            prompt.append("\n");
+        }
+        prompt.append("\n【对核对结论提出异议】核对结论由程序抓原文、另一个模型判定得出，也可能出错。如果你认为某条结论错了，可以提出异议，")
+                .append("程序会换一个出处复核一次。异议必须写明具体依据：核对用的页面不对；摘录说的是另一个指标、时间或主体；摘录本身与结论相反；")
+                .append("数值或单位换算错误；其他（写清楚）。并写明复核要看什么。没有具体依据就不要提；认为结论都对，就提交空数组。\n")
+                .append("只输出 JSON：{\"appeals\":[{\"factId\":\"F-1\",\"basis\":\"页面不对\",\"reason\":\"\",\"settle\":\"\"}]}");
+        String system = memberSystem(member) + "只输出 JSON。";
+        JSONArray appeals = new JSONArray();
+        String reply;
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, member.getId(), MeetingCallContext.SOURCE_APPEAL)) {
+            reply = call(member.getModelType(), member.getMemberName(), system, prompt.toString());
+        } catch (ModelUnavailable unavailable) {
+            reply = null;  // No appeal from a member whose model is down; the verdicts stand.
+        }
+        JSONObject root = parseObject(reply);
+        JSONArray list = root == null ? null : root.getJSONArray("appeals");
+        for (int i = 0; list != null && i < list.size(); i++) {
+            JSONObject item = list.getJSONObject(i);
+            if (item == null || !relevant.contains(item.getString("factId")) || blank(item.getString("basis"))
+                    || blank(item.getString("reason"))) continue;
+            JSONObject appeal = new JSONObject(true);
+            appeal.put("factId", item.getString("factId"));
+            appeal.put("by", member.getMemberName());
+            appeal.put("basis", item.getString("basis").trim());
+            appeal.put("reason", item.getString("reason").trim());
+            if (!blank(item.getString("settle"))) appeal.put("settle", item.getString("settle").trim());
+            appeals.add(appeal);
+        }
+        JSONObject stored = new JSONObject(true);
+        stored.put("memberId", member.getId());
+        stored.put("memberName", member.getMemberName());
+        stored.put("appeals", appeals);
+        return stored;
+    }
+
+    /**
      * What the source check opens and why: every low-confidence fact or gap a final answer cites, then every fact a
      * member doubted in cross-examination, whatever its tier. A statistic the program computed from market data has
      * no original to read, so a doubt about it is recorded as not checked rather than dropped.
@@ -2436,6 +2573,11 @@ public class RoundtableV2Service {
             copy.putAll(fact);
             copy.put("sourceCheck", check);
             String status = check.getString("status");
+            if (check.getBooleanValue("disputed")) {
+                copy.put("disputed", true);
+                checked.add(copy);
+                continue;
+            }
             if (CodexSourceVerifier.VERIFIED.equals(status)) {
                 copy.put("statement", check.getString("statement"));
                 for (String key : List.of("value", "unit", "period", "scope")) copy.remove(key);
@@ -2498,7 +2640,7 @@ public class RoundtableV2Service {
             JSONObject check = checks.getJSONObject(i);
             String id = check.getString("factId");
             String status = check.getString("status");
-            if (isRejectedBySource(status)) ids.add(id);
+            if (isRejectedBySource(status) || check.getBooleanValue("disputed")) ids.add(id);
             else if (CodexSourceVerifier.VERIFIED.equals(status) && (!materialOnly || id.startsWith("G-"))) ids.add(id);
         }
         return ids;
@@ -2534,7 +2676,11 @@ public class RoundtableV2Service {
             JSONObject fact = byId.get(id);
             String status = check.getString("status");
             if (fact == null) continue;
-            if (CodexSourceVerifier.CONTRADICTED.equals(status)) {
+            if (check.getBooleanValue("disputed")) {
+                JSONObject recheck = check.getJSONObject("appeal").getJSONObject("recheck");
+                sb.append(id).append(" 的两次核对结论不一致（第一次：").append(check.getString("status")).append("；复核：")
+                        .append(recheck.getString("status")).append("），核对有争议，不能单独作依据");
+            } else if (CodexSourceVerifier.CONTRADICTED.equals(status)) {
                 sb.append(id).append(" 的说法“").append(fact.getString("statement")).append("”与原文不符，不能再作依据；原文为：")
                         .append(check.getString("statement")).append("（见 ").append(id).append("R）");
             } else if (CodexSourceVerifier.EVENT_NOT_FOUND.equals(status)) {
@@ -2653,7 +2799,7 @@ public class RoundtableV2Service {
         for (Object item : facts) {
             JSONObject fact = (JSONObject) item;
             if ("F".equals(fact.getString("tier")) || "L".equals(fact.getString("tier"))) backed.add(fact.getString("id"));
-            if (isRejectedBySource(sourceCheckStatus(fact))) corrected.add(fact.getString("id"));
+            if (isRejectedBySource(sourceCheckStatus(fact)) || fact.getBooleanValue("disputed")) corrected.add(fact.getString("id"));
         }
         for (Object item : result.getJSONArray("conclusions")) {
             JSONObject conclusion = (JSONObject) item;

@@ -44,6 +44,7 @@ const STAGE_LABELS = {
   solo: '单人对照',
   solo_rewrite: '单人对照重写',
   source_check: '原文核验',
+  source_appeal: '核对异议',
   other: '其他'
 }
 
@@ -171,7 +172,8 @@ function factRow(fact, fromTopUp) {
   if (fact.tier === 'F' && fact.singleSource) badges.push('东财单源')
   if (fact.referenceClass) badges.push('参照类')
   if (fact.tier === 'L') badges.push('低置信')
-  if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
+  if (fact.disputed) badges.push('核对有争议')
+  else if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
   if (fact.corrects) badges.push(`原文对 ${fact.corrects} 的说法`)
   if (fromTopUp) badges.push('补证')
   if (fact.userProvided) badges.push('用户提供')
@@ -193,6 +195,10 @@ function factRow(fact, fromTopUp) {
 
 function factNote(fact) {
   const check = fact.sourceCheck
+  if (fact.disputed && check?.appeal) {
+    return `第一次核对：${SOURCE_CHECK_LABELS[check.status] || check.status}；议员异议后复核：`
+      + `${SOURCE_CHECK_LABELS[check.appeal.recheck?.status] || check.appeal.recheck?.status}。两次结论不一致，不能单独作依据`
+  }
   if (check?.status === 'VERIFIED') return `原文（${check.publishedAt}）：“${check.quote}”`
   // A rejected claim keeps its own wording; what the source says is the fact with the same id plus R.
   if (check?.status === 'CONTRADICTED') return `原文（${check.publishedAt}）：“${check.quote}”；原文的说法见 ${fact.id}R`
@@ -383,7 +389,8 @@ function sourceCheckRow(check, factById, triggers) {
     factId: check.factId,
     status: check.status,
     question: factById.get(check.factId)?.question || '',
-    statusLabel: SOURCE_CHECK_LABELS[check.status] || check.status,
+    statusLabel: check.disputed ? '核对有争议' : SOURCE_CHECK_LABELS[check.status] || check.status,
+    appealText: appealText(check.appeal),
     text: definitive ? check.statement || ''
       : check.status === 'EVENT_NOT_FOUND' ? check.explanation || '原文里找不到这件事'
       : check.status === 'PARTIAL' ? check.explanation || '原文只支持其中一部分'
@@ -397,6 +404,15 @@ function sourceCheckRow(check, factById, triggers) {
     sourceUrl: url,
     sourceText: url ? hostOf(url) : ''
   }
+}
+
+const APPEAL_OUTCOMES = { DISPUTED: '与第一次不一致', UPHELD: '维持原结论', UNRESOLVED: '复核未能完成' }
+
+// Who contested a verdict, on what basis, and what the one recheck found.
+function appealText(appeal) {
+  if (!appeal) return ''
+  const recheck = SOURCE_CHECK_LABELS[appeal.recheck?.status] || appeal.recheck?.status || '未能核对'
+  return `${(appeal.by || []).join('、')}提出异议：${(appeal.reasons || []).join('；')}。复核：${recheck}，${APPEAL_OUTCOMES[appeal.outcome] || appeal.outcome}`
 }
 
 // Why a review may be worth it now; a suggestion is settled by a review started after it, or by the expiry.

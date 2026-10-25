@@ -241,3 +241,25 @@ test('a response that accepted the challenge but kept its choice sets the respon
   assert.match(entry.claim, /订单规模80亿元/)
   assert.match(entry.detail, /甲质询：甲：请说明你的判断依据哪条事实。；乙回应：乙：承认依据不足。/)
 })
+
+test('a disputed fact, an appeal the recheck did not support and one it could not settle are all in the ledger', () => {
+  const v2 = clone(sample)
+  const appeal = (by, outcome, status) => ({ by: [by], reasons: [`${by}（页面不对）：说的是另一份订单`], outcome, recheck: { status } })
+  v2.facts.find(f => f.id === 'L-1').disputed = true
+  v2.sourceCheck = { targets: ['L-1', 'F-4', 'G-1'], done: true, appealsDone: true, checks: [
+    { factId: 'L-1', status: 'CONTRADICTED', disputed: true, appeal: appeal('甲', 'DISPUTED', 'VERIFIED') },
+    { factId: 'F-4', status: 'VERIFIED', appeal: appeal('乙', 'UPHELD', 'VERIFIED') },
+    { factId: 'G-1', status: 'NOT_FOUND', appeal: appeal('丙', 'UNRESOLVED', 'UNAVAILABLE') }
+  ] }
+  const ledger = buildRejectedLedger(v2)
+  const disputed = row(ledger, 'fact:L-1')
+  assert.equal(disputed.by, '异议复核')
+  assert.equal(disputed.verdict, '核对有争议')
+  assert.equal(disputed.steps[0].verdict, '原文不支持', 'the first verdict stays in the history')
+  const upheld = row(ledger, 'appeal:F-4')
+  assert.equal(upheld.kind, '论点')
+  assert.equal(upheld.verdict, '异议未成立')
+  assert.equal(upheld.who, '乙')
+  assert.match(upheld.claim, /说的是另一份订单/)
+  assert.equal(row(ledger, 'appeal:G-1').verdict, '异议未能复核')
+})

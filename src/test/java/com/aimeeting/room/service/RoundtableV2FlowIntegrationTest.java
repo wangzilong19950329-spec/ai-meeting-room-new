@@ -1102,6 +1102,60 @@ class RoundtableV2FlowIntegrationTest {
         return root.toJSONString();
     }
 
+    // An appeal is rechecked once per fact; a recheck that disagrees leaves the fact disputed, and a disputed fact
+    // cannot be the only support of a reason.
+    @Test
+    void aVerdictTheRecheckOverturnsIsDisputedAndCannotStandAloneAsSupport() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.CONTRADICTED, "最新订单规模60亿元", "订单规模为60亿元");
+        fixture.recheck("L-1", CodexSourceVerifier.VERIFIED, "待核验的订单规模80亿");
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "订单充足", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "F-1"));
+        String appeal = "{\"appeals\":[{\"factId\":\"L-1\",\"basis\":\"页面不对\",\"reason\":\"核对用的页面说的是另一份订单\",\"settle\":\"换公司公告\"}]}";
+        fixture.appealReplies.put("甲", new ArrayList<>(List.of(appeal)));
+        fixture.appealReplies.put("乙", new ArrayList<>(List.of(appeal)));
+        fixture.finalAnswers("甲",
+                usedAnswer("订单需求偏强", List.of("L-1"), "依据"),
+                usedAnswer("订单仍然偏强", List.of("L-1"), "依据"),
+                usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(List.of("L-1"), fixture.recheckedFactIds, "appeals on one fact are merged into one recheck");
+        assertTrue(fixture.recheckAppeals.get(0).contains("甲") && fixture.recheckAppeals.get(0).contains("乙")
+                && fixture.recheckAppeals.get(0).contains("核对用的页面说的是另一份订单"), fixture.recheckAppeals.toString());
+        assertFalse(fixture.calls.contains("source_appeal:丙"), "丙 cites no checked fact: " + fixture.calls);
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject check = view.getSourceCheck().getJSONArray("checks").getJSONObject(0);
+        assertEquals("DISPUTED", check.getJSONObject("appeal").getString("outcome"), check.toJSONString());
+        assertEquals(List.of("甲", "乙"), check.getJSONObject("appeal").getJSONArray("by").toJavaList(String.class));
+        assertTrue(factWithId(view.getFacts(), "L-1").getBooleanValue("disputed"), view.getFacts().toJSONString());
+        assertTrue(view.getFacts().stream().noneMatch(f -> "L-1R".equals(((JSONObject) f).getString("id"))), "no side wins a dispute");
+        String rewrite = lastMemberPrompt(fixture, "reestimate:甲");
+        assertTrue(rewrite.contains("L-1 [核对有争议，不能单独作依据]"), rewrite);
+        assertTrue(rewrite.contains("核对有争议的 L-1 不能单独作依据"), rewrite);
+    }
+
+    @Test
+    void anAppealTheRecheckDoesNotSupportLeavesTheVerdictStanding() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.CONTRADICTED, "最新订单规模60亿元", "订单规模为60亿元");
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "订单充足", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.appealReplies.put("甲", new ArrayList<>(List.of(
+                "{\"appeals\":[{\"factId\":\"L-1\",\"basis\":\"摘录不对应\",\"reason\":\"摘录说的是另一期\",\"settle\":\"看本期公告\"}]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONObject check = controller.getRoundtableV2(meetingId).getData().getSourceCheck().getJSONArray("checks").getJSONObject(0);
+        assertEquals("UPHELD", check.getJSONObject("appeal").getString("outcome"), check.toJSONString());
+        assertTrue(lastMemberPrompt(fixture, "reestimate:乙").contains("L-1 [原文不支持，不能作依据]"));
+    }
+
     @Test
     void aConsensusRestingOnACorrectedFactIsReestimatedAndMarked() {
         Fixture fixture = new Fixture();
@@ -2309,6 +2363,10 @@ class RoundtableV2FlowIntegrationTest {
         /** Source-check verdicts by fact id; a fact without one gets an unavailable check. */
         private final Map<String, JSONObject> sourceChecks = new HashMap<>();
         private final List<String> checkedFactIds = new ArrayList<>();
+        private final Map<String, JSONObject> rechecks = new HashMap<>();
+        private final List<String> recheckedFactIds = new ArrayList<>();
+        private final List<String> recheckAppeals = new ArrayList<>();
+        private final Map<String, List<String>> appealReplies = new HashMap<>();
         /** Runs once, during the first source check. */
         private Runnable onCheck;
         private final RoundtableV2Service service = new RoundtableV2Service();
@@ -2406,6 +2464,9 @@ class RoundtableV2FlowIntegrationTest {
                             case MeetingCallContext.CROSS_EXAM:
                                 List<String> exam = crossExamReplies.get(name);
                                 return exam != null ? next(exam) : name + "：请说明你的判断依据哪条事实。";
+                            case MeetingCallContext.SOURCE_APPEAL:
+                                List<String> appeal = appealReplies.get(name);
+                                return appeal != null ? next(appeal) : "{\"appeals\":[]}";
                             case MeetingCallContext.HUMAN_REPLY:
                                 return name + "：我的判断依据是订单数据，维持原判。";
                             case MeetingCallContext.RED_TEAM:
@@ -2444,7 +2505,26 @@ class RoundtableV2FlowIntegrationTest {
                 unavailable.put("reason", "CODEX_HTTP_500");
                 return unavailable;
             });
+            when(verifier.recheck(anyString(), any(JSONObject.class), any(JSONObject.class), anyString())).thenAnswer(invocation -> {
+                String id = ((JSONObject) invocation.getArgument(1)).getString("id");
+                recheckedFactIds.add(id);
+                recheckAppeals.add(invocation.getArgument(3));
+                JSONObject verdict = rechecks.get(id);
+                return verdict != null ? verdict : JSON.parseObject(((JSONObject) invocation.getArgument(2)).toJSONString());
+            });
             ReflectionTestUtils.setField(service, "sourceVerifier", verifier);
+        }
+
+        private void recheck(String factId, String status, String statement) {
+            JSONObject verdict = new JSONObject(true);
+            verdict.put("factId", factId);
+            verdict.put("status", status);
+            verdict.put("statement", statement);
+            verdict.put("quote", statement);
+            verdict.put("sourceUrl", "https://example.org/direct");
+            verdict.put("publishedAt", "2026-10-01");
+            verdict.put("explanation", "复核用的原文");
+            rechecks.put(factId, verdict);
         }
 
         private void sourceCheck(String factId, String status, String statement, String quote) {
