@@ -269,7 +269,7 @@
     </section>
 
     <!-- 复议：带着新情况重开已结束会议的部分子问题，生成子会议 -->
-    <section v-if="view.canReview || view.reviews.length" class="v2-section">
+    <section v-if="view.canReview || view.reviews.length" ref="reviewSection" class="v2-section">
       <div class="v2-title">复议</div>
       <div v-for="item in view.reviews" :key="item.meetingId" class="v2-muted">
         <router-link :to="`/meetings/${item.meetingId}`">会议 #{{ item.meetingId }}</router-link>：{{ item.text }}
@@ -380,6 +380,12 @@
           <el-button size="small" :disabled="!ledger.rows.length" @click="exportLedger('csv')">导出 CSV</el-button>
         </span>
       </div>
+      <el-alert v-if="view.canReview && restoredPrefill" type="warning" :closable="false" class="v2-skipped">
+        <div class="v2-ledger-head">
+          <span>已恢复 {{ restoredPrefill.count }} 条：可以带着它们发起复议，重开相关子问题。</span>
+          <el-button size="small" type="warning" plain @click="useRestored">用已恢复的 {{ restoredPrefill.count }} 条发起复议</el-button>
+        </div>
+      </el-alert>
       <div v-if="!ledger.rows.length" class="v2-muted">本场会议没有被否定的证据或论点。</div>
       <section v-for="group in ledgerGroups" :key="group.kind" class="v2-section">
         <div class="v2-title">{{ group.kind }} <span class="v2-count">{{ group.rows.length }}</span></div>
@@ -432,9 +438,9 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, reactive, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, reactive, ref, watch } from 'vue'
 import { ElTooltip } from 'element-plus'
-import { ledgerToCsv, ledgerToMarkdown } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
+import { ledgerToCsv, ledgerToMarkdown, reviewPrefill } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const props = defineProps({
   view: { type: Object, required: true },
@@ -498,6 +504,22 @@ const canSubmitReview = computed(() => reviewDraft.facts.trim() && reviewDraft.q
 
 function useHint(hint) {
   reviewDraft.facts = reviewDraft.facts.trim() ? `${reviewDraft.facts.trim()}\n${hint.text}` : hint.text
+}
+
+const reviewSection = ref(null)
+const restoredPrefill = computed(() => reviewPrefill(props.ledger, (props.view.reviewOptions || []).map(option => option.id)))
+
+// Fills the review form from the restored rows (lines already there are not added twice), then shows the form;
+// starting the review is still the person's click.
+async function useRestored() {
+  const prefill = restoredPrefill.value
+  const lines = reviewDraft.facts.split('\n').map(line => line.trim()).filter(Boolean)
+  reviewDraft.facts = [...lines, ...prefill.facts.filter(line => !lines.includes(line))].join('\n')
+  if (prefill.questionIds.length) reviewDraft.questionIds = prefill.questionIds
+  if (!reviewDraft.source.trim()) reviewDraft.source = prefill.source
+  activeTab.value = 'result'
+  await nextTick()
+  reviewSection.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 function submitReview() {

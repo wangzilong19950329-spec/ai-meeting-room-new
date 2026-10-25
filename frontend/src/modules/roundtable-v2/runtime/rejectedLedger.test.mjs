@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
-import { buildRejectedLedger, ledgerToCsv, ledgerToMarkdown } from './rejectedLedger.mjs'
+import { buildRejectedLedger, ledgerToCsv, ledgerToMarkdown, reviewPrefill } from './rejectedLedger.mjs'
 
 const sample = JSON.parse(readFileSync(
   new URL('../../../../scripts/fixtures/roundtable-v2-sample.json', import.meta.url), 'utf8'))
@@ -159,4 +159,30 @@ test('both exports carry every row; the CSV quotes commas, quotes and line break
   assert.match(markdown, /^# 被否定账本：宁德时代未来三个月走势/)
   for (const item of ledger.rows) assert.ok(markdown.includes(item.verdict))
   assert.equal((markdown.match(/^### /gm) || []).length, ledger.rows.length)
+})
+
+test('restored rows prefill a review: each becomes a line of new information and their questions are chosen', () => {
+  const v2 = checked()
+  v2.ledgerMarks = [
+    { key: 'fact:L-1', status: 'RESTORED', note: '原文其实是80亿', markedAt: '2026-10-25T01:00:00Z' },
+    { key: 'redteam:Q1', status: 'RESTORED', note: '', markedAt: '2026-10-25T01:01:00Z' },
+    { key: 'fact:G-1', status: 'RESTORED', note: '', markedAt: '2026-10-25T01:02:00Z' },
+    { key: 'fact:G-1', status: 'CONFIRMED', note: '复查后确实查不到', markedAt: '2026-10-25T01:03:00Z' }
+  ]
+  const prefill = reviewPrefill(buildRejectedLedger(v2), ['Q1', 'Q2'])
+  assert.deepEqual(prefill.questionIds, ['Q1', 'Q2'])
+  assert.deepEqual(prefill.facts, [
+    '会后人工核对恢复（L-1）：待核验的订单规模80亿（理由：原文其实是80亿）',
+    '会后人工核对恢复（红队 · Q1）：若下一季度需求转弱，这条结论最可能失效。'
+  ])
+  assert.equal(prefill.source, '会后人工核对')
+  assert.equal(prefill.count, 2)
+})
+
+test('nothing to prefill when no row is currently restored; questions outside the review options are left out', () => {
+  assert.equal(reviewPrefill(buildRejectedLedger(clone(sample)), ['Q1', 'Q2']), null)
+  const v2 = checked()
+  v2.ledgerMarks = [{ key: 'fact:G-1', status: 'RESTORED', note: '', markedAt: '2026-10-25T01:00:00Z' }]
+  v2.answers[0].answers.find(item => item.questionId === 'OUTCOME').reasons[0].factIds.push('G-1')
+  assert.deepEqual(reviewPrefill(buildRejectedLedger(v2), ['Q1', 'Q2']).questionIds, [])
 })

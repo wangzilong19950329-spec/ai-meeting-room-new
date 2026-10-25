@@ -276,3 +276,21 @@ export function ledgerToMarkdown(ledger, topic) {
   }
   return out.join('\n')
 }
+
+/**
+ * What a review starts from when a person restored rows of the ledger: each currently restored row becomes a line
+ * of new information, with the person's reason, and the review reopens the questions those rows bore on. Only
+ * questions a review can reopen are chosen; null when nothing is restored.
+ */
+export function reviewPrefill(ledger, optionIds) {
+  const restored = (ledger?.rows || []).filter(row => row.mark?.status === 'RESTORED')
+  if (!restored.length) return null
+  const touched = new Set(restored.flatMap(row => row.questionIds))
+  return {
+    questionIds: optionIds.filter(id => touched.has(id)),
+    facts: restored.map(row => `会后人工核对恢复（${row.subject}）：${row.claim}`
+      + (row.mark.note ? `（理由：${row.mark.note}）` : '')),
+    source: '会后人工核对',
+    count: restored.length
+  }
+}
