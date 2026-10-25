@@ -131,6 +131,84 @@ class MeetingReviewedEvidenceServiceTest {
                 () -> MeetingReviewedEvidenceService.acceptPacket(fakeFact, "meeting-a")).getMessage());
     }
 
+    private static JSONObject apiPacket(String status) {
+        return JSON.parseObject("{\"schemaVersion\":\"general.evidence-search.v1\","
+                + "\"requestId\":\"meeting-a\",\"question\":\"美国9月CPI同比\",\"asOf\":\"2026-10-25\","
+                + "\"status\":\"" + status + "\",\"provisionalClaims\":[],"
+                + "\"audit\":{\"method\":\"API_TWO_MODEL_SOURCE_QUOTES\",\"searchCalls\":4,\"fetchCalls\":6},"
+                + "\"claims\":[{\"id\":\"C1\",\"statement\":\"2026年9月CPI同比上涨3.7%\",\"value\":\"3.7\","
+                + "\"unit\":\"%\",\"period\":\"2026-09\",\"reviewMethod\":\"TWO_MODEL_SOURCE_QUOTES\","
+                + "\"sourceUrls\":[\"https://bls.gov/cpi\"],\"reviewLinks\":[\"https://stcn.com/cpi\"],"
+                + "\"quotes\":[{\"side\":\"A\",\"url\":\"https://bls.gov/cpi\",\"text\":\"rose 3.7 percent\"},"
+                + "{\"side\":\"B\",\"url\":\"https://stcn.com/cpi\",\"text\":\"9月CPI同比上涨3.7%\"}]}]}");
+    }
+
+    private static JSONObject apiLead() {
+        return JSON.parseObject("{\"schemaVersion\":\"general.evidence-search.v1\","
+                + "\"requestId\":\"meeting-a\",\"question\":\"VIX收盘\",\"asOf\":\"2026-10-25\","
+                + "\"status\":\"UNVERIFIED\",\"claims\":[],"
+                + "\"audit\":{\"method\":\"API_TWO_MODEL_SOURCE_QUOTES\",\"searchCalls\":4,\"fetchCalls\":6},"
+                + "\"provisionalClaims\":[{\"id\":\"L1\",\"statement\":\"10-23 VIX收于19.45\",\"value\":\"19.45\","
+                + "\"reviewMethod\":\"SINGLE_MODEL_SOURCE_QUOTES\",\"sourceUrls\":[\"https://pap.pl/vix\"],"
+                + "\"quotes\":[{\"side\":\"A\",\"url\":\"https://pap.pl/vix\",\"text\":\"do 19,45 pkt\"}],"
+                + "\"reviewVerdict\":\"UNKNOWN\",\"confidenceBand\":\"LOW\",\"confidenceScore\":0.25,"
+                + "\"confidenceBasis\":\"UNCALIBRATED_POLICY_SCORE\",\"limitation\":\"只有一个模型从原文核实\"}]}");
+    }
+
+    private static String rejection(JSONObject packet) {
+        return assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
+                () -> MeetingReviewedEvidenceService.acceptPacket(packet, "meeting-a")).getMessage();
+    }
+
+    @Test
+    void anApiFactNeedsQuotesFromBothModelsAndOneModelsQuoteIsOnlyALead() {
+        MeetingReviewedEvidenceService.ReviewedEvidence fact =
+                MeetingReviewedEvidenceService.acceptPacket(apiPacket("CROSS_CHECKED"), "meeting-a", "美国9月CPI同比");
+        assertEquals(1, fact.results.size());
+        assertEquals("api-two-model-reviewed", fact.results.get(0).provider);
+        assertEquals("https://bls.gov/cpi", fact.results.get(0).url);
+        assertEquals("1", fact.confidenceScore.toPlainString());
+        org.junit.jupiter.api.Assertions.assertFalse(fact.results.get(0).snippet.contains("未读取链接原文"),
+                fact.results.get(0).snippet);
+
+        JSONObject oneSided = apiPacket("CROSS_CHECKED");
+        oneSided.getJSONArray("claims").getJSONObject(0).getJSONArray("quotes").remove(1);
+        assertEquals("API_CLAIM_PROOF_INVALID", rejection(oneSided));
+        JSONObject strayQuote = apiPacket("CROSS_CHECKED");
+        strayQuote.getJSONArray("claims").getJSONObject(0).getJSONArray("quotes").getJSONObject(1)
+                .put("url", "https://elsewhere.com/x");
+        assertEquals("API_CLAIM_PROOF_INVALID", rejection(strayQuote));
+        JSONObject n8nMethod = apiPacket("CROSS_CHECKED");
+        n8nMethod.getJSONArray("claims").getJSONObject(0).put("reviewMethod", "TWO_ISOLATED_DEEPSEEK_SEARCHES");
+        assertEquals("API_CLAIM_PROOF_INVALID", rejection(n8nMethod));
+        // PARTIAL claims would become facts, so an API packet may never be PARTIAL.
+        assertEquals("API_PACKET_STATUS_INVALID", rejection(apiPacket("PARTIAL")));
+
+        MeetingReviewedEvidenceService.ReviewedEvidence lead =
+                MeetingReviewedEvidenceService.acceptPacket(apiLead(), "meeting-a", "VIX收盘");
+        assertEquals(1, lead.results.size());
+        assertEquals("api-single-model-provisional", lead.results.get(0).provider);
+        assertEquals("0.25", lead.confidenceScore.toPlainString());
+        org.junit.jupiter.api.Assertions.assertTrue(lead.results.get(0).snippet.startsWith("【待核验"),
+                lead.results.get(0).snippet);
+        JSONObject confident = apiLead();
+        confident.getJSONArray("provisionalClaims").getJSONObject(0).put("confidenceScore", 0.8);
+        assertEquals("API_PROVISIONAL_PROOF_INVALID", rejection(confident));
+        JSONObject unquoted = apiLead();
+        unquoted.getJSONArray("provisionalClaims").getJSONObject(0).remove("quotes");
+        assertEquals("API_PROVISIONAL_PROOF_INVALID", rejection(unquoted));
+        JSONObject leadAsFact = apiLead();
+        leadAsFact.put("claims", leadAsFact.getJSONArray("provisionalClaims"));
+        leadAsFact.put("provisionalClaims", new JSONArray());
+        assertEquals("API_PACKET_PROOF_MISSING", rejection(leadAsFact));
+
+        JSONObject nothingFound = apiLead();
+        nothingFound.put("provisionalClaims", new JSONArray());
+        assertEquals(0, MeetingReviewedEvidenceService.acceptPacket(nothingFound, "meeting-a").results.size());
+        nothingFound.getJSONObject("audit").put("searchCalls", 0);
+        assertEquals("API_PACKET_PROOF_MISSING", rejection(nothingFound));
+    }
+
     @Test
     void webhookCarriesTokenAndAcceptsOnlyItsOwnReviewedRequest() throws Exception {
         AtomicReference<String> token = new AtomicReference<>();

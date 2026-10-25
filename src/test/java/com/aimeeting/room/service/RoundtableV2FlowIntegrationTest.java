@@ -711,6 +711,85 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void anEmptyApiBalancePausesAtOnceAndNeverTurnsTheQuestionIntoAGap() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        int[] attempts = {0};
+        boolean[] empty = {true};
+        org.mockito.Mockito.doAnswer(invocation -> {
+            attempts[0]++;
+            if (empty[0]) throw new MeetingReviewedEvidenceService.EvidenceRejected(
+                    MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), "2025年营收：100亿元");
+        }).when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("营收"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        assertEquals(1, attempts[0], "waiting does not refill a balance, so it is not retried");
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
+        assertTrue(reason.getValue().contains("余额") && reason.getValue().contains("营收"), reason.getValue());
+
+        // A resume before topping up pauses again instead of giving the question up.
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        assertTrue(controller.getRoundtableV2(meetingId).getData().getFacts().isEmpty());
+
+        empty[0] = false;
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        assertEquals("F", factWhoseQuestionContains(view, "营收").getString("tier"), view.getFacts().toJSONString());
+        assertTrue(view.getResult() != null);
+    }
+
+    @Test
+    void anApiSearchOutageIsRetriedLikeAGen10One() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        int[] attempts = {0};
+        org.mockito.Mockito.doAnswer(invocation -> {
+            if (attempts[0]++ == 0) throw new MeetingReviewedEvidenceService.EvidenceRejected("API_HTTP_503");
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2), "2025年营收：100亿元");
+        }).when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("营收"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        assertEquals("F", factWhoseQuestionContains(view, "营收").getString("tier"), view.getFacts().toJSONString());
+        assertEquals(2, attempts[0]);
+    }
+
+    @Test
+    void oneModelsVerifiedQuoteFromTheApiEntersAsALowConfidenceLead() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        org.mockito.Mockito.doAnswer(invocation -> apiLead(invocation.getArgument(0), invocation.getArgument(1),
+                invocation.getArgument(2), "在手订单约80亿元"))
+                .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("订单"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONObject lead = factWhoseQuestionContains(controller.getRoundtableV2(meetingId).getData(), "订单");
+        assertEquals("L", lead.getString("tier"), lead.toJSONString());
+        assertEquals("https://example.org/one-model", lead.getString("source"));
+    }
+
+    @Test
     void resumeReusesStoredIssueCardFactsAndAnswers() {
         Fixture fixture = new Fixture();
         fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
@@ -2637,6 +2716,24 @@ class RoundtableV2FlowIntegrationTest {
                 + "\"ids\":[\"candidate\"],\"links\":[\"https://example.org/candidate\"]},"
                 + "{\"phase\":\"review\",\"id\":\"candidate\",\"verdict\":\"UNKNOWN\","
                 + "\"reviewerVerdict\":\"UNKNOWN\",\"searchCount\":1}]}}");
+        packet.getJSONArray("provisionalClaims").getJSONObject(0).put("statement", statement);
+        packet.put("requestId", requestId);
+        packet.put("question", question);
+        packet.put("asOf", asOf);
+        return MeetingReviewedEvidenceService.acceptPacket(packet, requestId, question);
+    }
+
+    /** An API search packet where only one model's quote checked out against the original page. */
+    private static MeetingReviewedEvidenceService.ReviewedEvidence apiLead(
+            String requestId, String question, String asOf, String statement) {
+        JSONObject packet = JSON.parseObject("{\"schemaVersion\":\"general.evidence-search.v1\","
+                + "\"status\":\"UNVERIFIED\",\"claims\":[],"
+                + "\"audit\":{\"method\":\"API_TWO_MODEL_SOURCE_QUOTES\",\"searchCalls\":2,\"fetchCalls\":4},"
+                + "\"provisionalClaims\":[{\"id\":\"L1\",\"reviewMethod\":\"SINGLE_MODEL_SOURCE_QUOTES\","
+                + "\"sourceUrls\":[\"https://example.org/one-model\"],"
+                + "\"quotes\":[{\"side\":\"B\",\"url\":\"https://example.org/one-model\",\"text\":\"订单约80亿元\"}],"
+                + "\"reviewVerdict\":\"UNKNOWN\",\"confidenceBand\":\"LOW\",\"confidenceScore\":0.25,"
+                + "\"confidenceBasis\":\"UNCALIBRATED_POLICY_SCORE\",\"limitation\":\"只有一个模型从原文核实\"}]}");
         packet.getJSONArray("provisionalClaims").getJSONObject(0).put("statement", statement);
         packet.put("requestId", requestId);
         packet.put("question", question);

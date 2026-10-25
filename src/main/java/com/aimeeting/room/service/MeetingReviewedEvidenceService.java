@@ -18,6 +18,7 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -26,6 +27,12 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class MeetingReviewedEvidenceService {
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
+    /** The API account has no balance left (HTTP 402): nothing was searched, and waiting will not fix it. */
+    public static final String API_BALANCE_EXHAUSTED = "API_BALANCE_EXHAUSTED";
+    /** A packet from the API search, where two models each read the original pages and the program matched quotes. */
+    static final String API_METHOD = "API_TWO_MODEL_SOURCE_QUOTES";
+    static final String API_TWO_MODELS = "TWO_MODEL_SOURCE_QUOTES";
+    static final String API_ONE_MODEL = "SINGLE_MODEL_SOURCE_QUOTES";
     private final boolean enabled;
     private final String endpoint;
     private final String token;
@@ -140,6 +147,8 @@ public class MeetingReviewedEvidenceService {
                 || (question != null && !question.equals(packet.getString("question")))) {
             throw new EvidenceRejected("N8N_PACKET_IDENTITY_INVALID");
         }
+        JSONObject apiAudit = packet.getJSONObject("audit");
+        if (apiAudit != null && API_METHOD.equals(apiAudit.getString("method"))) return acceptApiPacket(packet, apiAudit);
         String status = packet.getString("status");
         boolean crossChecked = "CROSS_CHECKED".equals(status);
         boolean limited = "PARTIAL".equals(status) || "UNVERIFIED".equals(status);
@@ -234,6 +243,102 @@ public class MeetingReviewedEvidenceService {
             results.add(result);
         }
         return new ReviewedEvidence(packet, results, confidenceScore);
+    }
+
+    /**
+     * Only a claim both models quoted from their own original pages is a fact. One model's checked quote is a
+     * provisional lead, and the packet is never PARTIAL, whose claims would enter the fact base as facts.
+     */
+    private static ReviewedEvidence acceptApiPacket(JSONObject packet, JSONObject audit) {
+        String status = packet.getString("status");
+        boolean crossChecked = "CROSS_CHECKED".equals(status);
+        if (!crossChecked && !"UNVERIFIED".equals(status)) throw new EvidenceRejected("API_PACKET_STATUS_INVALID");
+        JSONArray claims = packet.getJSONArray("claims");
+        JSONArray provisional = packet.getJSONArray("provisionalClaims");
+        if (claims == null) claims = new JSONArray();
+        if (provisional == null) provisional = new JSONArray();
+        if (claims.size() > 3 || provisional.size() > 3 || audit.getIntValue("searchCalls") < 1
+                || (crossChecked && (claims.isEmpty() || !provisional.isEmpty()))
+                || (!crossChecked && !claims.isEmpty())) {
+            throw new EvidenceRejected("API_PACKET_PROOF_MISSING");
+        }
+        List<WebSearchService.SearchResult> results = new ArrayList<>();
+        Set<String> seenIds = new HashSet<>();
+        for (int i = 0; i < claims.size(); i++) {
+            JSONObject claim = claims.getJSONObject(i);
+            if (claim == null || blank(claim.getString("id")) || blank(claim.getString("statement"))
+                    || !seenIds.add(claim.getString("id"))
+                    || !API_TWO_MODELS.equals(claim.getString("reviewMethod"))
+                    || !validUrls(claim.getJSONArray("sourceUrls")) || !validUrls(claim.getJSONArray("reviewLinks"))
+                    || !quotesBack(claim, Map.of("A", claim.getJSONArray("sourceUrls"),
+                            "B", claim.getJSONArray("reviewLinks")))) {
+                throw new EvidenceRejected("API_CLAIM_PROOF_INVALID");
+            }
+            WebSearchService.SearchResult result = new WebSearchService.SearchResult();
+            result.source = "API 双模型原文核对：" + claim.getString("id");
+            result.snippet = claim.getString("statement") + "；范围=" + claim.getString("scope")
+                    + "；期间=" + claim.getString("period") + "；数值=" + claim.getString("value")
+                    + "；单位=" + claim.getString("unit")
+                    + "。审核方式：两个模型各自检索并读取原文，程序逐字核对了双方的引文。复核原文："
+                    + claim.getJSONArray("reviewLinks").toJSONString();
+            result.url = claim.getJSONArray("sourceUrls").getString(0);
+            result.withTrace("api-two-model-reviewed", "CROSS_CHECKED_SEARCH", packet.getString("question"), claim.toJSONString());
+            results.add(result);
+        }
+        BigDecimal confidenceScore = crossChecked ? BigDecimal.ONE : BigDecimal.ZERO;
+        for (int i = 0; i < provisional.size(); i++) {
+            JSONObject claim = provisional.getJSONObject(i);
+            BigDecimal score = claim == null ? null : claim.getBigDecimal("confidenceScore");
+            String side = claim == null ? null : quotedSide(claim);
+            if (claim == null || blank(claim.getString("id")) || blank(claim.getString("statement"))
+                    || !seenIds.add(claim.getString("id"))
+                    || !API_ONE_MODEL.equals(claim.getString("reviewMethod"))
+                    || !"UNKNOWN".equals(claim.getString("reviewVerdict"))
+                    || !"LOW".equals(claim.getString("confidenceBand"))
+                    || !"UNCALIBRATED_POLICY_SCORE".equals(claim.getString("confidenceBasis"))
+                    || blank(claim.getString("limitation")) || !validUrls(claim.getJSONArray("sourceUrls"))
+                    || score == null || score.compareTo(BigDecimal.ZERO) <= 0
+                    || score.compareTo(new BigDecimal("0.50")) > 0
+                    || (!"A".equals(side) && !"B".equals(side))
+                    || !quotesBack(claim, Map.of(side, claim.getJSONArray("sourceUrls")))) {
+                throw new EvidenceRejected("API_PROVISIONAL_PROOF_INVALID");
+            }
+            confidenceScore = confidenceScore.compareTo(BigDecimal.ZERO) == 0 ? score : confidenceScore.min(score);
+            WebSearchService.SearchResult result = new WebSearchService.SearchResult();
+            result.source = "API 单模型原文核对：" + claim.getString("id")
+                    + "（证据评分 " + score + "，非事实概率）";
+            result.snippet = "【待核验，只有一个模型从原文核实，不能当作已证实事实】" + claim.getString("statement")
+                    + "；范围=" + claim.getString("scope") + "；期间=" + claim.getString("period")
+                    + "；数值=" + claim.getString("value") + "；单位=" + claim.getString("unit")
+                    + "；未核验原因=" + claim.getString("limitation");
+            result.url = claim.getJSONArray("sourceUrls").getString(0);
+            result.withTrace("api-single-model-provisional", "LOW_CONFIDENCE_SEARCH",
+                    packet.getString("question"), claim.toJSONString());
+            results.add(result);
+        }
+        return new ReviewedEvidence(packet, results, confidenceScore);
+    }
+
+    /** Every quote has text and comes from one of its own side's pages, and every listed side is quoted. */
+    private static boolean quotesBack(JSONObject claim, Map<String, JSONArray> pagesBySide) {
+        JSONArray quotes = claim.getJSONArray("quotes");
+        if (quotes == null || quotes.isEmpty()) return false;
+        Set<String> quoted = new HashSet<>();
+        for (Object item : quotes) {
+            if (!(item instanceof JSONObject)) return false;
+            JSONObject quote = (JSONObject) item;
+            String side = quote.getString("side");
+            JSONArray pages = side == null ? null : pagesBySide.get(side);
+            if (pages == null || blank(quote.getString("text")) || !pages.contains(quote.getString("url"))) return false;
+            quoted.add(side);
+        }
+        return quoted.equals(pagesBySide.keySet());
+    }
+
+    private static String quotedSide(JSONObject claim) {
+        JSONArray quotes = claim.getJSONArray("quotes");
+        if (quotes == null || quotes.isEmpty() || !(quotes.get(0) instanceof JSONObject)) return null;
+        return quotes.getJSONObject(0).getString("side");
     }
 
     private static boolean hasCompletedSearch(JSONObject audit) {

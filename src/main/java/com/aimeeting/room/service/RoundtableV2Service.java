@@ -1094,6 +1094,10 @@ public class RoundtableV2Service {
                 if ("REVIEWED_SEARCH_DISABLED".equals(code) || "REVIEWED_SEARCH_TOKEN_MISSING".equals(code)) {
                     throw new Blocked("审核搜索没有启用或配置不全（" + code + "），会议暂停");
                 }
+                // Waiting does not refill an account, and the question stays queued for the resume.
+                if (MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED.equals(code)) {
+                    throw new Blocked("检索 API 余额不足（" + code + "），会议暂停；充值后恢复会重新查询「" + question + "」");
+                }
                 if (!isSearchOutage(code)) throw rejected;
                 if (attempt < evidenceRetryWaitsMs.length) {
                     pauseQuietly(evidenceRetryWaitsMs[attempt]);
@@ -1115,7 +1119,9 @@ public class RoundtableV2Service {
 
     private static boolean isSearchOutage(String code) {
         return code != null && (code.equals("N8N_REVIEW_ERROR") || code.equals("N8N_OUTCOME_UNKNOWN")
-                || code.equals("PROVIDER_OUTCOME_UNKNOWN") || code.startsWith("N8N_HTTP_"));
+                || code.equals("PROVIDER_OUTCOME_UNKNOWN") || code.startsWith("N8N_HTTP_")
+                || code.equals(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED)
+                || code.equals("API_OUTCOME_UNKNOWN") || code.startsWith("API_HTTP_"));
     }
 
     private static void pauseQuietly(long millis) {
