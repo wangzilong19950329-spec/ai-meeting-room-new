@@ -72,6 +72,43 @@ class CodexSourceVerifierTest {
         assertEquals("原文为463,561辆，不是约48万辆", verdict.getString("explanation"));
     }
 
+    // A source published before the event a claim describes cannot confirm or correct that event: it is about
+    // something else, so the event is reported as not found (a fake 2026 announcement once matched a real 2024 one).
+    @Test
+    void aSourcePublishedBeforeTheClaimedEventReportsTheEventNotFoundWhateverTheReadingSays() throws Exception {
+        for (String claim : List.of("2026-10-20比亚迪公告：9月新能源汽车销量463,561辆",
+                "比亚迪于2026年10月20日公告9月新能源汽车销量463,561辆")) {
+            stop();
+            server = null;
+            FakeCodex codex = new FakeCodex(codexSays("CONTRADICTED", SOURCE));
+            codex.readings = List.of(reading("SUPPORTED", QUOTE, "销量一致"));
+
+            JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-25", claim(claim));
+
+            assertEquals(CodexSourceVerifier.EVENT_NOT_FOUND, verdict.getString("status"), verdict.toJSONString());
+            assertEquals("SOURCE_PREDATES_EVENT", verdict.getString("reason"));
+            assertTrue(verdict.getString("explanation").contains("2026-10-08") && verdict.getString("explanation").contains("2026-10-20"),
+                    verdict.toJSONString());
+            assertEquals(QUOTE, verdict.getString("statement"), "what the source does say is kept for the record");
+        }
+    }
+
+    // An as-of date (截至) says when the claim was looked at, not when an event happened.
+    @Test
+    void aSourcePublishedAfterTheClaimedEventOrBeforeOnlyItsAsOfDateIsJudgedAsUsual() throws Exception {
+        for (String claim : List.of("2026-09-30止，比亚迪9月新能源汽车销量为463,561辆",
+                "截至2026-10-20，比亚迪9月新能源汽车销量为463,561辆")) {
+            stop();
+            server = null;
+            FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+            codex.readings = List.of(reading("SUPPORTED", QUOTE, "原文列明9月销量463,561辆"));
+
+            JSONObject verdict = verifier(codex.start(), DOC).check("2026-10-25", claim(claim));
+
+            assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), claim + " → " + verdict.toJSONString());
+        }
+    }
+
     @Test
     void anAmountTenTimesOffIsCorrectedEvenWhenTheReadingMissesIt() throws Exception {
         FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));

@@ -456,9 +456,12 @@ test('a gap left after repeated search outages says so', () => {
 
 const checkedFacts = () => [
   {
-    id: 'L-7', tier: 'F', question: '最新订单规模是多少？', statement: '最新订单规模60亿元',
-    originalStatement: '待核验的订单规模80亿', source: 'https://www.cninfo.com.cn/a.pdf',
+    id: 'L-7', tier: 'L', question: '最新订单规模是多少？', statement: '待核验的订单规模80亿', source: 'https://example.org/candidate',
     sourceCheck: { factId: 'L-7', status: 'CONTRADICTED', statement: '最新订单规模60亿元', quote: '订单规模为60亿元', sourceUrl: 'https://www.cninfo.com.cn/a.pdf', publishedAt: '2026-09-30' }
+  },
+  {
+    id: 'L-7R', tier: 'F', question: '最新订单规模是多少？', statement: '最新订单规模60亿元', source: 'https://www.cninfo.com.cn/a.pdf', corrects: 'L-7',
+    sourceCheck: { factId: 'L-7R', status: 'VERIFIED', statement: '最新订单规模60亿元', quote: '订单规模为60亿元', sourceUrl: 'https://www.cninfo.com.cn/a.pdf', publishedAt: '2026-09-30' }
   },
   {
     id: 'G-7', tier: 'F', question: '海外关税影响多大？', statement: '海外关税对营收影响约5%', source: 'https://example.org/tariff',
@@ -478,11 +481,15 @@ test('facts checked against the original source say what the check found', () =>
   const v2 = clone(sample)
   v2.facts.push(...checkedFacts())
   const view = buildRoundtableV2View(v2, null)
-  const corrected = view.facts.find(f => f.id === 'L-7')
-  assert.equal(corrected.tierLabel, '已核实')
-  assert.deepEqual(corrected.badges, ['原文更正'])
-  assert.equal(corrected.note, '原文（2026-09-30）：“订单规模为60亿元”；此前的低置信说法“待核验的订单规模80亿”与原文不符')
-  assert.equal(corrected.sourceUrl, 'https://www.cninfo.com.cn/a.pdf')
+  const rejected = view.facts.find(f => f.id === 'L-7')
+  assert.equal(rejected.tierLabel, '低置信')
+  assert.equal(rejected.text, '待核验的订单规模80亿')
+  assert.deepEqual(rejected.badges, ['低置信', '原文不支持'])
+  assert.equal(rejected.note, '原文（2026-09-30）：“订单规模为60亿元”；原文的说法见 L-7R')
+  const original = view.facts.find(f => f.id === 'L-7R')
+  assert.deepEqual(original.badges, ['原文核实', '原文对 L-7 的说法'])
+  assert.equal(original.note, '原文（2026-09-30）：“订单规模为60亿元”')
+  assert.equal(original.sourceUrl, 'https://www.cninfo.com.cn/a.pdf')
   const filled = view.facts.find(f => f.id === 'G-7')
   assert.deepEqual(filled.badges, ['原文核实'])
   assert.equal(filled.note, '原文（2026-10-09）：“关税对营收影响约5%”')
@@ -497,16 +504,16 @@ test('facts checked against the original source say what the check found', () =>
 test('the source check is a stage of the process that lists each fact and what the source said', () => {
   const v2 = clone(sample)
   v2.facts.push(...checkedFacts())
-  v2.sourceCheck = { targets: ['L-7', 'G-7', 'L-8', 'G-8'], done: true, checks: checkedFacts().map(f => f.sourceCheck) }
+  v2.sourceCheck = { targets: ['L-7', 'G-7', 'L-8', 'G-8'], done: true, checks: checkedFacts().filter(f => !f.corrects).map(f => f.sourceCheck) }
   const view = buildRoundtableV2View(v2, null)
   assert.deepEqual(view.process.map(step => step.key),
     ['card', 'facts', 'research', 'answers', 'debate', 'reestimate', 'verify', 'summary'])
   const step = view.process.find(s => s.key === 'verify')
   assert.equal(step.title, '原文核验')
   assert.equal(step.done, true)
-  assert.equal(step.summaryText, '核对 4 条低置信资料和缺口：原文核实 1 · 原文更正 1 · 原文未找到 1 · 未能核对 1')
+  assert.equal(step.summaryText, '核对 4 条低置信资料和缺口：原文核实 1 · 原文不支持 1 · 原文未找到 1 · 未能核对 1')
   assert.deepEqual(step.checks.map(c => [c.factId, c.question, c.statusLabel, c.text]), [
-    ['L-7', '最新订单规模是多少？', '原文更正', '最新订单规模60亿元'],
+    ['L-7', '最新订单规模是多少？', '原文不支持', '最新订单规模60亿元'],
     ['G-7', '海外关税影响多大？', '原文核实', '海外关税对营收影响约5%'],
     ['L-8', '库存周期在哪个阶段？', '未能核对', 'Codex 调用失败'],
     ['G-8', '半年报存货是多少？', '原文未找到', '原文晚于会议截至日，未采信']
@@ -572,7 +579,7 @@ test('a conclusion that rested on a corrected fact says it was re-estimated afte
   const v2 = clone(sample)
   v2.result.conclusions[0].correctedFactIds = ['L-1']
   const flagged = buildRoundtableV2View(v2, null).conclusions[0]
-  assert.equal(flagged.correctedText, '所引 L-1 经原文更正，已据此重新评估')
+  assert.equal(flagged.correctedText, '所引 L-1 经原文核对不成立，已据此重新评估')
   assert.equal(buildRoundtableV2View(sample, null).conclusions[0].correctedText, '')
 })
 
@@ -691,4 +698,23 @@ test('suggestions to review are listed until a review is started after them', ()
   const judged = clone(v2)
   judged.outcomeJudgement = judgement
   assert.deepEqual(buildRoundtableV2View(judged, null).reviewHints, [])
+})
+
+test('a claim whose event the source does not hold says so and points to what the source does say', () => {
+  const v2 = clone(sample)
+  const check = {
+    factId: 'L-12', status: 'EVENT_NOT_FOUND', reason: 'SOURCE_PREDATES_EVENT', statement: 'boosted its repurchase program by $25 billion',
+    quote: 'boosted its repurchase program by $25 billion', explanation: '原文发布于 2024-02-07，早于说法里的 2026-10-09：找到的是另一件事，没有找到说法里的事件',
+    sourceUrl: 'https://example.org/2024', publishedAt: '2024-02-07'
+  }
+  v2.facts.push({ id: 'L-12', tier: 'L', question: '是否新增回购？', statement: '2026-10-09公告新增250亿美元回购', sourceCheck: check })
+  v2.sourceCheck = { targets: ['L-12'], done: true, checks: [check] }
+  const view = buildRoundtableV2View(v2, null)
+  const fact = view.facts.find(f => f.id === 'L-12')
+  assert.deepEqual(fact.badges, ['低置信', '事件未找到'])
+  assert.equal(fact.note, '原文发布于 2024-02-07，早于说法里的 2026-10-09：找到的是另一件事，没有找到说法里的事件；原文说的另一件事见 L-12R')
+  const row = view.process.find(s => s.key === 'verify').checks[0]
+  assert.equal(row.statusLabel, '事件未找到')
+  assert.equal(row.text, check.explanation)
+  assert.equal(row.quote, 'boosted its repurchase program by $25 billion')
 })

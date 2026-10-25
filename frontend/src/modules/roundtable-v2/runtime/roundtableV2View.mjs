@@ -47,7 +47,9 @@ const STAGE_LABELS = {
   other: '其他'
 }
 
-export const SOURCE_CHECK_LABELS = { VERIFIED: '原文核实', CONTRADICTED: '原文更正', PARTIAL: '部分核实', NOT_FOUND: '原文未找到', UNAVAILABLE: '未能核对' }
+export const SOURCE_CHECK_LABELS = {
+  VERIFIED: '原文核实', CONTRADICTED: '原文不支持', EVENT_NOT_FOUND: '事件未找到', PARTIAL: '部分核实', NOT_FOUND: '原文未找到', UNAVAILABLE: '未能核对'
+}
 const SOURCE_CHECK_REASONS = {
   SOURCE_NOT_FOUND: '没有找到原文',
   SOURCE_NOT_CITED: '给出的链接不在搜索结果里，未采信',
@@ -170,6 +172,7 @@ function factRow(fact, fromTopUp) {
   if (fact.referenceClass) badges.push('参照类')
   if (fact.tier === 'L') badges.push('低置信')
   if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
+  if (fact.corrects) badges.push(`原文对 ${fact.corrects} 的说法`)
   if (fromTopUp) badges.push('补证')
   if (fact.userProvided) badges.push('用户提供')
   else if (fact.askedBy) badges.push(fact.askedBy === '你' ? '你提出' : `${fact.askedBy}查询`)
@@ -190,10 +193,10 @@ function factRow(fact, fromTopUp) {
 
 function factNote(fact) {
   const check = fact.sourceCheck
-  if (check && (check.status === 'VERIFIED' || check.status === 'CONTRADICTED')) {
-    const quoted = `原文（${check.publishedAt}）：“${check.quote}”`
-    return fact.originalStatement ? `${quoted}；此前的低置信说法“${fact.originalStatement}”与原文不符` : quoted
-  }
+  if (check?.status === 'VERIFIED') return `原文（${check.publishedAt}）：“${check.quote}”`
+  // A rejected claim keeps its own wording; what the source says is the fact with the same id plus R.
+  if (check?.status === 'CONTRADICTED') return `原文（${check.publishedAt}）：“${check.quote}”；原文的说法见 ${fact.id}R`
+  if (check?.status === 'EVENT_NOT_FOUND') return `${check.explanation || '原文里找不到这件事'}；原文说的另一件事见 ${fact.id}R`
   if (check?.status === 'PARTIAL') {
     const quoted = check.quote ? `原文（${check.publishedAt}）：“${check.quote}”；` : ''
     return `${quoted}部分核实：${check.explanation || '原文只支持其中一部分'}`
@@ -357,7 +360,7 @@ function verifyStep(v2) {
   if (record?.done) {
     const count = (status) => checks.filter(check => check.status === status).length
     summaryText = targets.length
-      ? `核对 ${targets.length} 条低置信资料和缺口：` + ['VERIFIED', 'CONTRADICTED', 'PARTIAL', 'NOT_FOUND', 'UNAVAILABLE']
+      ? `核对 ${targets.length} 条低置信资料和缺口：` + ['VERIFIED', 'CONTRADICTED', 'EVENT_NOT_FOUND', 'PARTIAL', 'NOT_FOUND', 'UNAVAILABLE']
         .filter(status => count(status) > 0).map(status => `${SOURCE_CHECK_LABELS[status]} ${count(status)}`).join(' · ')
       : '成员没有引用低置信资料或缺口，无需核对'
   } else if (record) {
@@ -376,11 +379,12 @@ function sourceCheckRow(check, factById) {
     question: factById.get(check.factId)?.question || '',
     statusLabel: SOURCE_CHECK_LABELS[check.status] || check.status,
     text: definitive ? check.statement || ''
+      : check.status === 'EVENT_NOT_FOUND' ? check.explanation || '原文里找不到这件事'
       : check.status === 'PARTIAL' ? check.explanation || '原文只支持其中一部分'
         : reason === 'QUOTE_DOES_NOT_SUPPORT' ? `原文摘录读不出这个说法（缺少：${check.missing || '未说明'}），未采信`
           : reason === 'NOT_ADDRESSED' && check.explanation ? `${SOURCE_CHECK_REASONS.NOT_ADDRESSED}：${check.explanation}`
             : SOURCE_CHECK_REASONS[reason] || (reason.startsWith('CODEX_') ? 'Codex 调用失败' : reason),
-    quote: definitive || check.status === 'PARTIAL' ? check.quote || '' : '',
+    quote: definitive || check.status === 'PARTIAL' || check.status === 'EVENT_NOT_FOUND' ? check.quote || '' : '',
     publishedAt: check.publishedAt || '',
     sourceUrl: url,
     sourceText: url ? hostOf(url) : ''
@@ -599,7 +603,7 @@ function conclusion(line) {
     resolvedAfterDispute: resolved,
     evidenceThin: Boolean(line.evidenceThin),
     evidenceThinText: line.evidenceThin ? '证据不足的共识：多数理由只引用了资料缺口，一致不代表被证实' : '',
-    correctedText: line.correctedFactIds?.length ? `所引 ${line.correctedFactIds.join('、')} 经原文更正，已据此重新评估` : '',
+    correctedText: line.correctedFactIds?.length ? `所引 ${line.correctedFactIds.join('、')} 经原文核对不成立，已据此重新评估` : '',
     typeLabel: resolved && line.type ? (DISPUTE_TYPES[line.type] || [line.type])[0] : '',
     crux: line.crux || '',
     members: memberRows(line.members)

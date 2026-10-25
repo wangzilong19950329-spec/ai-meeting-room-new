@@ -1,6 +1,6 @@
 import { SOURCE_CHECK_LABELS, gapReasonLabel, questionIndex } from './roundtableV2View.mjs'
 
-const REJECTED_CHECKS = new Set(['CONTRADICTED', 'NOT_FOUND', 'PARTIAL'])
+const REJECTED_CHECKS = new Set(['CONTRADICTED', 'EVENT_NOT_FOUND', 'NOT_FOUND', 'PARTIAL'])
 const CSV_COLUMNS = ['类型', '对象', '否定方式', '结论', '内容', '说明', '原文摘录', '出处', '涉及议员', '影响的题', '人工核对', '核对备注']
 const MARK_LABELS = { CONFIRMED: '已确认否定', RESTORED: '已恢复' }
 

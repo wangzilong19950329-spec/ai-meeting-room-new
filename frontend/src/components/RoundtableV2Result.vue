@@ -563,7 +563,7 @@ function tierType(tier) {
 }
 
 function badgeType(badge) {
-  return ({ 低置信: 'warning', 东财单源: 'info', 补证: 'primary', 参照类: 'info', 原文核实: 'success', 原文更正: 'danger' })[badge] || 'info'
+  return ({ 低置信: 'warning', 东财单源: 'info', 补证: 'primary', 参照类: 'info', 原文核实: 'success', 原文不支持: 'danger', 事件未找到: 'danger' })[badge] || 'info'
 }
 
 // Fact ids in a reason; hovering shows the fact itself so every claim can be checked against the base.

@@ -36,6 +36,11 @@ public class CodexSourceVerifier {
     public static final String NOT_FOUND = "NOT_FOUND";
     public static final String UNAVAILABLE = "UNAVAILABLE";
     public static final String PARTIAL = "PARTIAL";
+    /** The source found is older than the event the claim describes, so it is about something else. */
+    public static final String EVENT_NOT_FOUND = "EVENT_NOT_FOUND";
+    /** Dates in a claim, as 2026-10-20 or 2026年10月20日; one right after 截至/截止 is an as-of date, not an event. */
+    private static final java.util.regex.Pattern CLAIM_DATE = java.util.regex.Pattern.compile(
+            "(截至|截止)?\\s*(\\d{4})(?:-|年)(\\d{1,2})(?:-|月)(\\d{1,2})日?");
 
     private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final String INSTRUCTIONS = "你是事实核查员。用网络搜索找到并打开最原始的出处：公司公告、交易所披露、"
@@ -125,8 +130,32 @@ public class CodexSourceVerifier {
         } else {
             verdict = verdict(fact, PARTIAL, "PARTLY_IN_SOURCE");
         }
+        String published = reply.getString("publishedAt");
+        String event = gap ? null : earliestEventDate(claim);
+        if (published != null && event != null && published.compareTo(event) < 0) {
+            verdict = verdict(fact, EVENT_NOT_FOUND, "SOURCE_PREDATES_EVENT");
+            verdict.put("statement", firstNonBlank(quote, explanation));
+            explanation = "原文发布于 " + published + "，早于说法里的 " + event + "：找到的是另一件事，没有找到说法里的事件";
+        }
         if (explanation != null) verdict.put("explanation", explanation);
         return withSource(verdict, reply, quote);
+    }
+
+    /** The earliest event date in a claim, as yyyy-MM-dd; as-of dates do not count. */
+    static String earliestEventDate(String claim) {
+        if (claim == null) return null;
+        String earliest = null;
+        java.util.regex.Matcher m = CLAIM_DATE.matcher(claim);
+        while (m.find()) {
+            if (m.group(1) != null) continue;
+            try {
+                String date = LocalDate.of(Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3)), Integer.parseInt(m.group(4))).toString();
+                if (earliest == null || date.compareTo(earliest) < 0) earliest = date;
+            } catch (java.time.DateTimeException notADate) {
+                // e.g. 2026-13-40 is not a date
+            }
+        }
+        return earliest;
     }
 
     private JSONObject read(ModelEntry entry, String asOf, JSONObject fact, String claim, String url, String text) {

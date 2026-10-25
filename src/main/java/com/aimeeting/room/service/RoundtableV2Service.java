@@ -1575,8 +1575,11 @@ public class RoundtableV2Service {
                     String missing = fact.getJSONObject("sourceCheck").getString("explanation");
                     if (!blank(missing)) sb.append("（部分核实：").append(missing).append("）");
                 }
-                if (!blank(fact.getString("originalStatement"))) {
-                    sb.append("（此前的低置信说法“").append(fact.getString("originalStatement")).append("”与原文不符）");
+                if (isRejectedBySource(checked)) {
+                    String why = fact.getJSONObject("sourceCheck").getString("explanation");
+                    sb.append("（原文核对：").append(blank(why) ? "原文不支持这个说法" : why)
+                            .append(CodexSourceVerifier.EVENT_NOT_FOUND.equals(checked) ? "；原文说的另一件事见 " : "；原文的说法见 ")
+                            .append(fact.getString("id")).append("R）");
                 }
             }
             sb.append("\n");
@@ -1586,10 +1589,9 @@ public class RoundtableV2Service {
 
     /** A checked fact says what the source check found; a low-confidence fact it could not settle keeps its tier. */
     private static String factLabel(String tier, String checked) {
-        if ("F".equals(tier)) {
-            return CodexSourceVerifier.CONTRADICTED.equals(checked) ? "原文更正"
-                    : CodexSourceVerifier.VERIFIED.equals(checked) ? "原文核实" : "已核实";
-        }
+        if (CodexSourceVerifier.CONTRADICTED.equals(checked)) return "原文不支持，不能作依据";
+        if (CodexSourceVerifier.EVENT_NOT_FOUND.equals(checked)) return "事件未找到，不能作依据";
+        if ("F".equals(tier)) return CodexSourceVerifier.VERIFIED.equals(checked) ? "原文核实" : "已核实";
         if ("L".equals(tier)) {
             return CodexSourceVerifier.PARTIAL.equals(checked) ? "部分核实"
                     : CodexSourceVerifier.NOT_FOUND.equals(checked) ? "原文未找到"
@@ -2285,9 +2287,10 @@ public class RoundtableV2Service {
 
     /**
      * Facts as members see them after the source check: a confirmed fact or a gap the source answered becomes
-     * verified in the source's own wording (the wording that passed the number check and the support reading),
-     * a contradicted claim is replaced by what the source says (the old claim is kept beside it), and a fact
-     * the check could not settle stays as it was, carrying the check so the page can say so.
+     * verified in the source's own wording (the wording that passed the number check and the support reading); a
+     * claim the source contradicts, or whose event the source does not hold, stays as it was, marked so members do
+     * not rely on it, with what the source says beside it as its own fact; a fact the check could not settle stays
+     * as it was, carrying the check so the page can say so.
      */
     static JSONArray withSourceChecks(JSONArray facts, JSONObject record) {
         Map<String, JSONObject> checks = new HashMap<>();
@@ -2308,9 +2311,7 @@ public class RoundtableV2Service {
             copy.putAll(fact);
             copy.put("sourceCheck", check);
             String status = check.getString("status");
-            boolean contradicted = CodexSourceVerifier.CONTRADICTED.equals(status);
-            if (contradicted || CodexSourceVerifier.VERIFIED.equals(status)) {
-                if (contradicted) copy.put("originalStatement", fact.getString("statement"));
+            if (CodexSourceVerifier.VERIFIED.equals(status)) {
                 copy.put("statement", check.getString("statement"));
                 for (String key : List.of("value", "unit", "period", "scope")) copy.remove(key);
                 copy.remove("confidenceScore");
@@ -2319,8 +2320,41 @@ public class RoundtableV2Service {
                 copy.put("source", check.getString("sourceUrl"));
             }
             checked.add(copy);
+            if (isRejectedBySource(status)) checked.add(sourceVersion(fact, check));
         }
         return checked;
+    }
+
+    /** The source contradicted the claim, or holds no such event: the claim stays visible but cannot be relied on. */
+    static boolean isRejectedBySource(String status) {
+        return CodexSourceVerifier.CONTRADICTED.equals(status) || CodexSourceVerifier.EVENT_NOT_FOUND.equals(status);
+    }
+
+    /**
+     * What the source itself says, as a verified fact of its own beside the rejected claim (id + "R"), so the
+     * claim is never silently rewritten. When the source is about another event, the statement says so.
+     */
+    private static JSONObject sourceVersion(JSONObject fact, JSONObject check) {
+        String id = fact.getString("id") + "R";
+        boolean otherEvent = CodexSourceVerifier.EVENT_NOT_FOUND.equals(check.getString("status"));
+        String statement = (otherEvent ? "另一件事（原文发布于 " + check.getString("publishedAt") + "）：" : "")
+                + check.getString("statement");
+        JSONObject verified = new JSONObject(true);
+        verified.put("factId", id);
+        verified.put("status", CodexSourceVerifier.VERIFIED);
+        verified.put("statement", statement);
+        verified.put("quote", check.getString("quote"));
+        verified.put("sourceUrl", check.getString("sourceUrl"));
+        verified.put("publishedAt", check.getString("publishedAt"));
+        JSONObject version = new JSONObject(true);
+        version.put("id", id);
+        version.put("tier", "F");
+        version.put("question", fact.getString("question"));
+        version.put("statement", statement);
+        version.put("source", check.getString("sourceUrl"));
+        version.put("corrects", fact.getString("id"));
+        version.put("sourceCheck", verified);
+        return version;
     }
 
     private static String sourceCheckStatus(JSONObject fact) {
@@ -2339,7 +2373,7 @@ public class RoundtableV2Service {
             JSONObject check = checks.getJSONObject(i);
             String id = check.getString("factId");
             String status = check.getString("status");
-            if (CodexSourceVerifier.CONTRADICTED.equals(status)) ids.add(id);
+            if (isRejectedBySource(status)) ids.add(id);
             else if (CodexSourceVerifier.VERIFIED.equals(status) && (!materialOnly || id.startsWith("G-"))) ids.add(id);
         }
         return ids;
@@ -2376,8 +2410,11 @@ public class RoundtableV2Service {
             String status = check.getString("status");
             if (fact == null) continue;
             if (CodexSourceVerifier.CONTRADICTED.equals(status)) {
-                sb.append(id).append(" 此前的低置信说法“").append(fact.getString("originalStatement"))
-                        .append("”与原文不符，原文为：").append(check.getString("statement"));
+                sb.append(id).append(" 的说法“").append(fact.getString("statement")).append("”与原文不符，不能再作依据；原文为：")
+                        .append(check.getString("statement")).append("（见 ").append(id).append("R）");
+            } else if (CodexSourceVerifier.EVENT_NOT_FOUND.equals(status)) {
+                sb.append(id).append(" 的说法“").append(fact.getString("statement")).append("”在原文里找不到，不能再作依据：")
+                        .append(check.getString("explanation")).append("（原文说的另一件事见 ").append(id).append("R）");
             } else if (CodexSourceVerifier.VERIFIED.equals(status) && id.startsWith("G-")) {
                 sb.append(id).append(" 原本是缺口，原文给出：").append(check.getString("statement"));
             } else if (CodexSourceVerifier.VERIFIED.equals(status)) {
@@ -2491,7 +2528,7 @@ public class RoundtableV2Service {
         for (Object item : facts) {
             JSONObject fact = (JSONObject) item;
             if ("F".equals(fact.getString("tier")) || "L".equals(fact.getString("tier"))) backed.add(fact.getString("id"));
-            if (CodexSourceVerifier.CONTRADICTED.equals(sourceCheckStatus(fact))) corrected.add(fact.getString("id"));
+            if (isRejectedBySource(sourceCheckStatus(fact))) corrected.add(fact.getString("id"));
         }
         for (Object item : result.getJSONArray("conclusions")) {
             JSONObject conclusion = (JSONObject) item;

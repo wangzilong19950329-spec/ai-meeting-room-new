@@ -902,12 +902,18 @@ class RoundtableV2FlowIntegrationTest {
         JSONObject check = view.getSourceCheck();
         assertTrue(check.getBooleanValue("done"), check.toJSONString());
         assertEquals(List.of("G-1", "L-1"), check.getJSONArray("targets").toJavaList(String.class));
-        JSONObject corrected = factWithId(view.getFacts(), "L-1");
-        assertEquals("F", corrected.getString("tier"), corrected.toJSONString());
-        assertEquals("最新订单规模60亿元", corrected.getString("statement"));
-        assertEquals("待核验的订单规模80亿", corrected.getString("originalStatement"));
-        assertEquals(CodexSourceVerifier.CONTRADICTED, corrected.getJSONObject("sourceCheck").getString("status"));
-        assertEquals("https://example.org/original", corrected.getString("source"));
+        // The contradicted claim stays as it was, marked as not to be relied on; what the source says is its own fact.
+        JSONObject rejected = factWithId(view.getFacts(), "L-1");
+        assertEquals("L", rejected.getString("tier"), rejected.toJSONString());
+        assertEquals("待核验的订单规模80亿", rejected.getString("statement"));
+        assertTrue(rejected.get("originalStatement") == null, rejected.toJSONString());
+        assertEquals(CodexSourceVerifier.CONTRADICTED, rejected.getJSONObject("sourceCheck").getString("status"));
+        JSONObject original = factWithId(view.getFacts(), "L-1R");
+        assertEquals("F", original.getString("tier"), original.toJSONString());
+        assertEquals("最新订单规模60亿元", original.getString("statement"));
+        assertEquals("L-1", original.getString("corrects"));
+        assertEquals("https://example.org/original", original.getString("source"));
+        assertEquals(CodexSourceVerifier.VERIFIED, original.getJSONObject("sourceCheck").getString("status"));
         JSONObject filled = factWithId(view.getFacts(), "G-1");
         assertEquals("F", filled.getString("tier"), filled.toJSONString());
         assertEquals("海外关税对营收的影响约5%", filled.getString("statement"));
@@ -915,13 +921,37 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals(3, view.getSecondFinalAnswers().size());
         assertEquals(2, view.getResult().getIntValue("loops"));
         String secondRound = lastMemberPrompt(fixture, "reestimate:甲");
-        assertTrue(secondRound.contains("L-1 [原文更正] 最新订单规模60亿元"), secondRound);
+        assertTrue(secondRound.contains("L-1 [原文不支持，不能作依据] 待核验的订单规模80亿"), secondRound);
+        assertTrue(secondRound.contains("原文的说法见 L-1R"), secondRound);
+        assertTrue(secondRound.contains("L-1R [原文核实] 最新订单规模60亿元"), secondRound);
         assertTrue(secondRound.contains("【原文核验】"), secondRound);
         assertFalse(view.getResult().getJSONArray("openQuestions").contains("海外关税影响多大？"),
                 view.getResult().toJSONString());
         JSONObject fundamentals = view.getResult().getJSONArray("conclusions").getJSONObject(0);
         assertEquals("Q1", fundamentals.getString("questionId"));
         assertFalse(fundamentals.getBooleanValue("evidenceThin"), "the gap it rested on was filled from the source");
+    }
+
+    @Test
+    void anEventTheSourceDoesNotContainIsNotReliedOnAndTheQuestionsCitingItAreAnsweredAgain() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.EVENT_NOT_FOUND, "2024年2月回购计划增加250亿美元", "boosted its share repurchase program by an additional $25 billion");
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "订单充足", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject rejected = factWithId(view.getFacts(), "L-1");
+        assertEquals("待核验的订单规模80亿", rejected.getString("statement"), rejected.toJSONString());
+        JSONObject other = factWithId(view.getFacts(), "L-1R");
+        assertEquals("L-1", other.getString("corrects"), other.toJSONString());
+        assertTrue(other.getString("statement").contains("另一件事"), other.toJSONString());
+        assertEquals(3, view.getSecondFinalAnswers().size());
+        String secondRound = lastMemberPrompt(fixture, "reestimate:甲");
+        assertTrue(secondRound.contains("L-1 [事件未找到，不能作依据] 待核验的订单规模80亿"), secondRound);
     }
 
     @Test

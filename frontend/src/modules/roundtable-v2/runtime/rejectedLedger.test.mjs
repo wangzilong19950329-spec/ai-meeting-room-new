@@ -16,7 +16,12 @@ function checked() {
     factId: 'L-1', status: 'CONTRADICTED', statement: '订单规模800亿元', quote: '订单总额约人民币800亿元',
     sourceUrl: 'https://example.org/filing.pdf', publishedAt: '2026-10-10', explanation: '原文是800亿元，不是80亿'
   }
-  Object.assign(l1, { originalStatement: l1.statement, statement: correction.statement, tier: 'F', sourceCheck: correction })
+  // The rejected claim stays as it was; what the source says is a fact of its own.
+  l1.sourceCheck = correction
+  v2.facts.push({
+    id: 'L-1R', tier: 'F', question: l1.question, statement: correction.statement, source: correction.sourceUrl, corrects: 'L-1',
+    sourceCheck: { ...correction, factId: 'L-1R', status: 'VERIFIED' }
+  })
   const notFound = { factId: 'G-1', status: 'NOT_FOUND', reason: 'NOT_ADDRESSED', explanation: '原文没有谈关税' }
   v2.facts.find(fact => fact.id === 'G-1').sourceCheck = notFound
   v2.sourceCheck = { targets: ['L-1', 'G-1'], checks: [correction, notFound], done: true }
@@ -37,7 +42,7 @@ test('nothing to list until the moderator has written the issue card', () => {
 test('a fact the original corrected is one evidence row with the old claim, the original and the questions citing it', () => {
   const entry = row(buildRejectedLedger(checked()), 'fact:L-1')
   assert.equal(entry.kind, '证据')
-  assert.equal(entry.verdict, '原文更正')
+  assert.equal(entry.verdict, '原文不支持')
   assert.equal(entry.claim, '待核验的订单规模80亿')
   assert.match(entry.detail, /原文是800亿元/)
   assert.equal(entry.quote, '订单总额约人民币800亿元')
@@ -185,4 +190,15 @@ test('nothing to prefill when no row is currently restored; questions outside th
   v2.ledgerMarks = [{ key: 'fact:G-1', status: 'RESTORED', note: '', markedAt: '2026-10-25T01:00:00Z' }]
   v2.answers[0].answers.find(item => item.questionId === 'OUTCOME').reasons[0].factIds.push('G-1')
   assert.deepEqual(reviewPrefill(buildRejectedLedger(v2), ['Q1', 'Q2']).questionIds, [])
+})
+
+test('a claim whose event the source does not hold is a rejected evidence row; the source version beside it is not', () => {
+  const v2 = clone(sample)
+  const check = { factId: 'L-1', status: 'EVENT_NOT_FOUND', reason: 'SOURCE_PREDATES_EVENT', explanation: '原文发布于 2024-02-07，早于说法里的 2026-10-09', publishedAt: '2024-02-07' }
+  v2.facts.find(fact => fact.id === 'L-1').sourceCheck = check
+  v2.facts.push({ id: 'L-1R', tier: 'F', statement: '另一件事', corrects: 'L-1', sourceCheck: { factId: 'L-1R', status: 'VERIFIED' } })
+  v2.sourceCheck = { targets: ['L-1'], done: true, checks: [check] }
+  const ledger = buildRejectedLedger(v2)
+  assert.equal(row(ledger, 'fact:L-1').verdict, '事件未找到')
+  assert.equal(row(ledger, 'fact:L-1R'), undefined)
 })
