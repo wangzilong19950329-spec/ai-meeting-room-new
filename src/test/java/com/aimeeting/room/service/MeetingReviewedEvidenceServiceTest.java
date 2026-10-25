@@ -210,6 +210,22 @@ class MeetingReviewedEvidenceServiceTest {
     }
 
     @Test
+    void theApiProviderSearchesWithoutAnN8nTokenAndAcceptsOnlyItsOwnRequest() {
+        ApiEvidenceSearch api = org.mockito.Mockito.mock(ApiEvidenceSearch.class);
+        org.mockito.Mockito.when(api.search(org.mockito.ArgumentMatchers.eq("meeting-a"),
+                org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.eq("2026-10-25"),
+                org.mockito.ArgumentMatchers.anyLong())).thenReturn(apiPacket("CROSS_CHECKED"));
+        MeetingReviewedEvidenceService service = new MeetingReviewedEvidenceService(true, "http://127.0.0.1:1/unused", "");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "provider", "api");
+        org.springframework.test.util.ReflectionTestUtils.setField(service, "apiSearch", api);
+
+        assertEquals("api-two-model-reviewed",
+                service.search("meeting-a", "美国9月CPI同比", "2026-10-25").results.get(0).provider);
+        assertEquals("N8N_PACKET_IDENTITY_INVALID", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
+                () -> service.search("meeting-a", "另一个问题", "2026-10-25")).getMessage());
+    }
+
+    @Test
     void webhookCarriesTokenAndAcceptsOnlyItsOwnReviewedRequest() throws Exception {
         AtomicReference<String> token = new AtomicReference<>();
         AtomicReference<String> question = new AtomicReference<>();

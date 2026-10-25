@@ -40,6 +40,10 @@ public class MeetingReviewedEvidenceService {
 
     @Autowired(required = false)
     private MeetingCallLogService callLog;
+    @Value("${AI_MEETING_REVIEWED_SEARCH_PROVIDER:n8n}")
+    private String provider = "n8n";
+    @Autowired(required = false)
+    private ApiEvidenceSearch apiSearch;
 
     public MeetingReviewedEvidenceService(
             @Value("${AI_MEETING_REVIEWED_SEARCH_ENABLED:false}") boolean enabled,
@@ -78,8 +82,13 @@ public class MeetingReviewedEvidenceService {
             status = rejected.getMessage();
             throw rejected;
         } finally {
-            recordSearch(started, status);
+            // The API search records each of its own requests; GEN-10 is recorded as one call.
+            if (!usesApi()) recordSearch(started, status);
         }
+    }
+
+    private boolean usesApi() {
+        return "api".equalsIgnoreCase(provider == null ? "" : provider.trim());
     }
 
     /** GEN-10 runs on the web account pool, so only time and outcome are recorded, never tokens. */
@@ -96,7 +105,7 @@ public class MeetingReviewedEvidenceService {
 
     private ReviewedEvidence searchOnce(String requestId, String question, String asOf, long timeoutMs) {
         if (!enabled) throw new EvidenceRejected("REVIEWED_SEARCH_DISABLED");
-        if (token == null || token.isBlank()) throw new EvidenceRejected("REVIEWED_SEARCH_TOKEN_MISSING");
+        if (!usesApi() && (token == null || token.isBlank())) throw new EvidenceRejected("REVIEWED_SEARCH_TOKEN_MISSING");
         if (requestId == null || !requestId.matches("meeting-[A-Za-z0-9-]{1,80}")) {
             throw new EvidenceRejected("REVIEWED_SEARCH_REQUEST_ID_INVALID");
         }
@@ -110,6 +119,10 @@ public class MeetingReviewedEvidenceService {
         }
         if (timeoutMs < 1000 || timeoutMs > TimeUnit.MINUTES.toMillis(13)) {
             throw new EvidenceRejected("REVIEWED_SEARCH_TIMEOUT_INVALID");
+        }
+        if (usesApi()) {
+            if (apiSearch == null) throw new EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            return acceptPacket(apiSearch.search(requestId, question, asOf, timeoutMs), requestId, question);
         }
         JSONObject body = new JSONObject();
         body.put("requestId", requestId);

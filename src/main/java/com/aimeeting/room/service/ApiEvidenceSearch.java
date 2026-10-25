@@ -1,0 +1,683 @@
+package com.aimeeting.room.service;
+
+import com.aimeeting.room.config.ModelEntry;
+import com.aimeeting.room.config.ModelRegistryStore;
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import lombok.extern.slf4j.Slf4j;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Reviewed search without web accounts. Two models of different families each write their own queries; the program
+ * searches DeepSeek's search API as of the meeting date and fetches the pages itself; each model answers only from
+ * its own pages, quoting them; {@link SourceQuoteCheck} checks every quote, figure and date. Both models checked and
+ * agreeing is a fact, one checked is a lead, and two checked figures that disagree are two leads. Every request is
+ * summarised in the packet's audit, which the ledger keeps, so what each search returned can be read later.
+ */
+@Slf4j
+@Service
+public class ApiEvidenceSearch {
+    private static final MediaType JSON_TYPE = MediaType.get("application/json; charset=utf-8");
+    private static final ZoneId BEIJING = ZoneId.of("Asia/Shanghai");
+    private static final Pattern OBJECT = Pattern.compile("\\{.*\\}", Pattern.DOTALL);
+    private static final int SEARCH_RESULTS = 8;
+    private static final int PAGES = 5;
+    private static final int FOLLOW_UP_PAGES = 3;
+    /** Long data tables run oldest first, so a long page keeps its head and its latest rows. */
+    private static final int PAGE_CHARS = 30000;
+    private static final int QUERY_CHARS = 128;
+    private static final long MODEL_CALL_MS = TimeUnit.MINUTES.toMillis(5);
+    private static final long SEARCH_CALL_MS = TimeUnit.SECONDS.toMillis(60);
+    private static final long FETCH_CALL_MS = TimeUnit.SECONDS.toMillis(90);
+    private static final long RETRY_WAIT_MS = 1000;
+    private static final BigDecimal LEAD_SCORE = new BigDecimal("0.25");
+
+    static final String PLAN_PROMPT = "你在为下面的问题找可核对的公开数据。截至日 {asof}。\n问题：{question}\n"
+            + "写 1–3 条搜索词（每条不超过 60 字，中文或英文都行，不要写日期运算符）。只输出 JSON：{\"queries\":[\"...\"]}";
+    static final String EXTRACT_PROMPT = "只依据下面抓到的原文回答问题，不要用你自己的记忆。截至日 {asof}：只能用截至日当天或之前已发布的信息。\n"
+            + "问题：{question}\n\n{pages}\n\n只输出 JSON：\n"
+            + "{\"answer\": {\"value\": \"数值，只写数字（区间写 3.75-4.00）\", \"unit\": \"单位，如 %、基点、点、吨、美元/盎司\", "
+            + "\"period\": \"数据对应的日期或期间，写 YYYY-MM-DD 或 YYYY-MM\", \"statement\": \"一句话结论\"},\n"
+            + " \"quotes\": [{\"page\": \"P1\", \"text\": \"从原文逐字复制的一段，必须包含答案里的数字\"}],\n"
+            + " \"components\": [{\"label\": \"如 2026-10-23 收盘\", \"value\": \"数字\", \"date\": \"YYYY-MM-DD\", \"page\": \"P2\", "
+            + "\"quote\": \"从原文逐字复制，含这个数字\"}],\n"
+            + " \"operation\": \"none\",\n \"note\": \"口径说明\"}\n"
+            + "需要用两个数据算出答案时（比如变化幅度），把两个数据按时间先后放进 components，operation 写 difference（后减前，单位不变）、"
+            + "difference_bp（两个百分比相减后换算成基点）或 percent_change（(后/前-1)×100）；直接有答案时 components 留空、operation 写 none。\n"
+            + "引文必须从原文逐字复制，不要改写、翻译或补全。\n"
+            + "每条引文都要能看出数据对应的日期：表格要连同那一行的日期一起复制；正文里没写日期的，只能用发布日期就是那一天的页面。\n"
+            + "原文里找不到能回答的数据，就只输出 {\"answer\": null, \"reason\": \"…\"{missing}}。";
+    private static final String MISSING_HINT = "，\"missing\": \"还缺哪项数据\", \"queries\": [\"最多 2 条能找到缺的数据的检索词\"]";
+
+    private final ModelRegistryStore registry;
+    private final String base;
+    private final String keyModel;
+    private final String sideA;
+    private final String sideAName;
+    private final String sideB;
+    private final String sideBName;
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .build();
+
+    @Autowired(required = false)
+    private MeetingCallLogService callLog;
+
+    public ApiEvidenceSearch(ModelRegistryStore registry,
+                             @Value("${AI_MEETING_API_SEARCH_BASE:https://api.deepseek.com}") String base,
+                             @Value("${AI_MEETING_API_SEARCH_KEY_MODEL:deepseek-v4-pro}") String keyModel,
+                             @Value("${AI_MEETING_API_SEARCH_SIDE_A:deepseek-v4-pro}") String sideA,
+                             @Value("${AI_MEETING_API_SEARCH_SIDE_A_NAME:}") String sideAName,
+                             @Value("${AI_MEETING_API_SEARCH_SIDE_B:gpt-5.6-luna}") String sideB,
+                             @Value("${AI_MEETING_API_SEARCH_SIDE_B_NAME:}") String sideBName) {
+        this.registry = registry;
+        this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        this.keyModel = keyModel;
+        this.sideA = sideA;
+        this.sideAName = sideAName;
+        this.sideB = sideB;
+        this.sideBName = sideBName;
+    }
+
+    /**
+     * Returns a general.evidence-search.v1 packet. An empty balance, a model that fails twice, every search failing
+     * or the deadline passing are reported as rejections, never as a packet that found nothing.
+     */
+    public JSONObject search(String requestId, String question, String asOf, long timeoutMs) {
+        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
+        Side a = side("A", sideA, sideAName);
+        Side b = side("B", sideB, sideBName);
+        if (keyEntry == null || blank(keyEntry.getApiKey()) || a == null || b == null) {
+            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+        }
+        Run run = new Run(question, asOf, keyEntry.getApiKey().trim(), System.currentTimeMillis() + timeoutMs);
+        MeetingCallContext.Frame frame = MeetingCallContext.current();
+        ExecutorService sides = Executors.newFixedThreadPool(2);
+        try {
+            Future<SideResult> first = sides.submit(inContext(frame, () -> run.side(a)));
+            Future<SideResult> second = sides.submit(inContext(frame, () -> run.side(b)));
+            SideResult ra = run.join(first);
+            SideResult rb = run.join(second);
+            if (run.searchesOk.get() == 0 && run.lastSearchError.get() != null) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected(run.lastSearchError.get());
+            }
+            return packet(requestId, run, ra, rb);
+        } finally {
+            sides.shutdownNow();
+        }
+    }
+
+    private Side side(String name, String selector, String override) {
+        ModelEntry entry = usable(registry.getByModelId(selector));
+        return entry == null ? null : new Side(name, entry, blank(override) ? entry.getModelId() : override.trim());
+    }
+
+    private static ModelEntry usable(ModelEntry entry) {
+        return entry != null && entry.isEnabled() && !blank(entry.getApiUrl()) ? entry : null;
+    }
+
+    private static <T> Callable<T> inContext(MeetingCallContext.Frame frame, Callable<T> work) {
+        if (frame == null) return work;
+        return () -> {
+            try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(frame.meetingId, frame.round,
+                    frame.memberId, frame.stage)) {
+                return work.call();
+            }
+        };
+    }
+
+    private JSONObject packet(String requestId, Run run, SideResult a, SideResult b) {
+        JSONObject packet = new JSONObject(true);
+        packet.put("schemaVersion", "general.evidence-search.v1");
+        packet.put("requestId", requestId);
+        packet.put("question", run.question);
+        packet.put("asOf", run.asOf);
+        JSONArray claims = new JSONArray();
+        JSONArray leads = new JSONArray();
+        String status = "UNVERIFIED";
+        if (a.verified() && b.verified()) {
+            if (SourceQuoteCheck.agree(a.values, a.unit(), b.values, b.unit())) {
+                status = "CROSS_CHECKED";
+                claims.add(fact(a, b));
+            } else {
+                String conflict = "两个模型从原文读到的数值不一致：A=" + a.describeValue() + "，B=" + b.describeValue();
+                leads.add(lead(a, "L1", conflict));
+                leads.add(lead(b, "L2", conflict));
+            }
+        } else if (a.verified() || b.verified()) {
+            SideResult checked = a.verified() ? a : b;
+            SideResult other = checked == a ? b : a;
+            leads.add(lead(checked, "L1", "只有一个模型从原文核实；另一个模型" + other.why()));
+        }
+        packet.put("status", status);
+        packet.put("claims", claims);
+        packet.put("provisionalClaims", leads);
+        JSONObject audit = new JSONObject(true);
+        audit.put("method", MeetingReviewedEvidenceService.API_METHOD);
+        audit.put("searchCalls", run.searchesOk.get());
+        audit.put("fetchCalls", run.fetchesOk.get());
+        JSONObject sides = new JSONObject(true);
+        sides.put("A", a.summary());
+        sides.put("B", b.summary());
+        audit.put("sides", sides);
+        synchronized (run.requests) {
+            audit.put("requests", new JSONArray(new ArrayList<>(run.requests)));
+        }
+        packet.put("audit", audit);
+        return packet;
+    }
+
+    private static JSONObject fact(SideResult a, SideResult b) {
+        JSONObject claim = claimOf(a, "C1");
+        claim.put("reviewValue", b.answer().getString("value"));
+        claim.put("reviewMethod", MeetingReviewedEvidenceService.API_TWO_MODELS);
+        claim.put("sourceUrls", a.quotedUrls());
+        claim.put("reviewLinks", b.quotedUrls());
+        JSONArray quotes = new JSONArray();
+        quotes.addAll(a.quotes());
+        quotes.addAll(b.quotes());
+        claim.put("quotes", quotes);
+        return claim;
+    }
+
+    private static JSONObject lead(SideResult side, String id, String limitation) {
+        JSONObject claim = claimOf(side, id);
+        claim.put("reviewMethod", MeetingReviewedEvidenceService.API_ONE_MODEL);
+        claim.put("sourceUrls", side.quotedUrls());
+        claim.put("quotes", side.quotes());
+        claim.put("reviewVerdict", "UNKNOWN");
+        claim.put("confidenceBand", "LOW");
+        claim.put("confidenceScore", LEAD_SCORE);
+        claim.put("confidenceBasis", "UNCALIBRATED_POLICY_SCORE");
+        claim.put("limitation", limitation);
+        return claim;
+    }
+
+    private static JSONObject claimOf(SideResult side, String id) {
+        JSONObject answer = side.answer();
+        JSONObject claim = new JSONObject(true);
+        claim.put("id", id);
+        claim.put("statement", answer.getString("statement"));
+        claim.put("value", answer.getString("value"));
+        claim.put("unit", answer.getString("unit"));
+        claim.put("period", answer.getString("period"));
+        claim.put("side", side.side.name);
+        claim.put("model", side.side.model);
+        return claim;
+    }
+
+    private static String beijingDate(String stamp) {
+        if (blank(stamp)) return null;
+        try {
+            return OffsetDateTime.parse(stamp).atZoneSameInstant(BEIJING).toLocalDate().toString();
+        } catch (DateTimeParseException unreadable) {
+            return null;
+        }
+    }
+
+    private static JSONObject parseObject(String text) {
+        Matcher m = OBJECT.matcher(text == null ? "" : text);
+        if (!m.find()) return null;
+        try {
+            return JSON.parseObject(m.group());
+        } catch (RuntimeException invalid) {
+            return null;
+        }
+    }
+
+    private static List<String> strings(JSONObject object, String key, int limit) {
+        List<String> values = new ArrayList<>();
+        JSONArray array = object == null ? null : object.getJSONArray(key);
+        for (int i = 0; array != null && i < array.size() && values.size() < limit; i++) {
+            Object item = array.get(i);
+            if (item instanceof String && !((String) item).isBlank()) values.add(((String) item).trim());
+        }
+        return values;
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static final class Side {
+        final String name;
+        final ModelEntry entry;
+        final String model;
+
+        Side(String name, ModelEntry entry, String model) {
+            this.name = name;
+            this.entry = entry;
+            this.model = model;
+        }
+    }
+
+    /** No balance left on the account: nothing more can be searched until it is topped up. */
+    private static final class BalanceExhausted extends RuntimeException {
+        BalanceExhausted() {
+            super(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
+        }
+    }
+
+    /** A model call or the deadline failed, so the outcome of this question is unknown. */
+    private static final class SideFailed extends RuntimeException {
+        SideFailed(String reason) {
+            super(reason);
+        }
+    }
+
+    private static final class SideResult {
+        final Side side;
+        final String status;
+        final List<String> problems;
+        final List<Double> values;
+        final JSONObject extraction;
+        final List<SourceQuoteCheck.Page> pages;
+
+        SideResult(Side side, String status, List<String> problems, List<Double> values, JSONObject extraction,
+                   List<SourceQuoteCheck.Page> pages) {
+            this.side = side;
+            this.status = status;
+            this.problems = problems;
+            this.values = values;
+            this.extraction = extraction;
+            this.pages = pages;
+        }
+
+        boolean verified() {
+            return SourceQuoteCheck.VERIFIED.equals(status);
+        }
+
+        JSONObject answer() {
+            return extraction.getJSONObject("answer");
+        }
+
+        String unit() {
+            return answer().getString("unit");
+        }
+
+        String describeValue() {
+            return answer().getString("value") + (answer().getString("unit") == null ? "" : answer().getString("unit"))
+                    + "（" + answer().getString("period") + "）";
+        }
+
+        String why() {
+            switch (status) {
+                case SourceQuoteCheck.NO_ANSWER: return "在原文里没有找到能回答的数据";
+                case SourceQuoteCheck.NEAR_DATE: return "只找到了其他日期的数据";
+                case SourceQuoteCheck.FAILED: return "的引文没有通过程序核对（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
+                case "NO_PAGES": return "没有抓到可用的页面";
+                default: return "的回复无法解析";
+            }
+        }
+
+        /** The quotes the program checked: the components' for a computed answer, otherwise the answer's. */
+        JSONArray quotes() {
+            JSONArray quotes = new JSONArray();
+            String operation = extraction.getString("operation") == null ? "none" : extraction.getString("operation").trim();
+            JSONArray components = extraction.getJSONArray("components");
+            boolean computed = !"none".equals(operation) && components != null && !components.isEmpty();
+            JSONArray items = computed ? components : extraction.getJSONArray("quotes");
+            for (int i = 0; items != null && i < items.size(); i++) {
+                JSONObject item = items.getJSONObject(i);
+                JSONObject quote = new JSONObject(true);
+                quote.put("side", side.name);
+                quote.put("url", urlOf(item.getString("page")));
+                quote.put("text", computed ? item.getString("quote") : item.getString("text"));
+                if (computed) quote.put("date", item.getString("date"));
+                quotes.add(quote);
+            }
+            return quotes;
+        }
+
+        JSONArray quotedUrls() {
+            Set<String> urls = new LinkedHashSet<>();
+            for (Object quote : quotes()) urls.add(((JSONObject) quote).getString("url"));
+            return new JSONArray(new ArrayList<>(urls));
+        }
+
+        private String urlOf(String pageId) {
+            for (SourceQuoteCheck.Page page : pages) {
+                if (page.id.equals(pageId == null ? null : pageId.trim())) return page.url;
+            }
+            return null;
+        }
+
+        JSONObject summary() {
+            JSONObject summary = new JSONObject(true);
+            summary.put("model", side.model);
+            summary.put("status", status);
+            summary.put("problems", problems);
+            summary.put("values", values);
+            return summary;
+        }
+    }
+
+    /** One question: both sides share its counters and request log. */
+    private final class Run {
+        final String question;
+        final String asOf;
+        final String toolKey;
+        final long deadline;
+        final List<JSONObject> requests = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger searchesOk = new AtomicInteger();
+        final AtomicInteger fetchesOk = new AtomicInteger();
+        final AtomicReference<String> lastSearchError = new AtomicReference<>();
+
+        Run(String question, String asOf, String toolKey, long deadline) {
+            this.question = question;
+            this.asOf = asOf;
+            this.toolKey = toolKey;
+            this.deadline = deadline;
+        }
+
+        SideResult join(Future<SideResult> future) {
+            try {
+                return future.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            } catch (ExecutionException failed) {
+                Throwable cause = failed.getCause();
+                if (cause instanceof BalanceExhausted) {
+                    throw new MeetingReviewedEvidenceService.EvidenceRejected(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
+                }
+                if (cause instanceof MeetingReviewedEvidenceService.EvidenceRejected) {
+                    throw (MeetingReviewedEvidenceService.EvidenceRejected) cause;
+                }
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_OUTCOME_UNKNOWN", cause);
+            } catch (TimeoutException late) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_OUTCOME_UNKNOWN", late);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_OUTCOME_UNKNOWN", interrupted);
+            }
+        }
+
+        SideResult side(Side side) {
+            JSONObject plan = ask(side, "plan", PLAN_PROMPT.replace("{asof}", asOf).replace("{question}", question));
+            List<String> queries = strings(plan, "queries", 3);
+            Set<String> seen = new HashSet<>();
+            List<SourceQuoteCheck.Page> pages = new ArrayList<>();
+            List<SourceQuoteCheck.Page> fresh = gather(side, queries, seen, PAGES);
+            JSONObject extraction = null;
+            for (int round = 1; round <= 2; round++) {
+                for (SourceQuoteCheck.Page page : fresh) {
+                    pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
+                }
+                if (pages.isEmpty()) break;
+                extraction = ask(side, "extract", EXTRACT_PROMPT.replace("{asof}", asOf).replace("{question}", question)
+                        .replace("{pages}", pageBlock(pages)).replace("{missing}", round == 1 ? MISSING_HINT : ""));
+                if (extraction == null || extraction.getJSONObject("answer") != null || round == 2) break;
+                List<String> more = strings(extraction, "queries", 2);
+                if (more.isEmpty()) break;
+                fresh = gather(side, more, seen, FOLLOW_UP_PAGES);
+                if (fresh.isEmpty()) break;
+            }
+            if (pages.isEmpty()) return new SideResult(side, "NO_PAGES", List.of("no fetched pages"), null, null, pages);
+            if (extraction == null) return new SideResult(side, "REPLY_INVALID", List.of("reply is not JSON"), null, null, pages);
+            SourceQuoteCheck.Result check = SourceQuoteCheck.verify(question, asOf, extraction, pages);
+            return new SideResult(side, check.status, check.problems, check.values, extraction, pages);
+        }
+
+        private String pageBlock(List<SourceQuoteCheck.Page> pages) {
+            StringBuilder block = new StringBuilder();
+            for (SourceQuoteCheck.Page page : pages) {
+                if (block.length() > 0) block.append("\n\n");
+                block.append('[').append(page.id).append("] 网址：").append(page.url)
+                        .append("\n发布日期：").append(page.date == null ? "未知" : page.date)
+                        .append("\n内容：\n").append(page.content);
+            }
+            return block.toString();
+        }
+
+        /** Searches as of the meeting date and fetches the best new pages; a page published later is never read. */
+        private List<SourceQuoteCheck.Page> gather(Side side, List<String> queries, Set<String> seen, int limit) {
+            List<JSONObject> hits = new ArrayList<>();
+            Set<String> listed = new HashSet<>();
+            for (String query : queries) {
+                JSONArray results = search(side, query);
+                for (int i = 0; results != null && i < results.size(); i++) {
+                    JSONObject result = results.getJSONObject(i);
+                    String date = beijingDate(result.getString("date"));
+                    String url = result.getString("url");
+                    if ((date != null && date.compareTo(asOf) > 0) || blank(url) || seen.contains(url) || !listed.add(url)) continue;
+                    JSONObject hit = new JSONObject(true);
+                    hit.put("url", url);
+                    hit.put("date", date);
+                    hit.put("rerank", result.getDoubleValue("rerank_score"));
+                    hits.add(hit);
+                }
+            }
+            hits.sort((x, y) -> Double.compare(y.getDoubleValue("rerank"), x.getDoubleValue("rerank")));
+            List<JSONObject> chosen = hits.subList(0, Math.min(limit, hits.size()));
+            List<SourceQuoteCheck.Page> pages = new ArrayList<>();
+            if (chosen.isEmpty()) return pages;
+            ExecutorService fetchers = Executors.newFixedThreadPool(chosen.size());
+            try {
+                List<Future<JSONObject>> fetches = new ArrayList<>();
+                for (JSONObject hit : chosen) {
+                    seen.add(hit.getString("url"));
+                    fetches.add(fetchers.submit(() -> fetch(hit.getString("url"))));
+                }
+                for (int i = 0; i < chosen.size(); i++) {
+                    JSONObject done = fetched(fetches.get(i));
+                    done.put("side", side.name);
+                    requests.add(done);
+                    record("deepseek-fetch", done);
+                    if (done.getString("content") != null) {
+                        pages.add(new SourceQuoteCheck.Page("", chosen.get(i).getString("url"),
+                                chosen.get(i).getString("date"), (String) done.remove("content")));
+                    }
+                }
+            } finally {
+                fetchers.shutdownNow();
+            }
+            return pages;
+        }
+
+        private JSONObject fetched(Future<JSONObject> fetch) {
+            try {
+                return fetch.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+            } catch (ExecutionException failed) {
+                if (failed.getCause() instanceof BalanceExhausted) throw (BalanceExhausted) failed.getCause();
+                throw new SideFailed("fetch failed: " + failed.getCause());
+            } catch (TimeoutException | InterruptedException late) {
+                throw new SideFailed("deadline passed while fetching");
+            }
+        }
+
+        private JSONArray search(Side side, String query) {
+            String suffix = " before:" + asOf;
+            String text = query.length() > QUERY_CHARS - suffix.length() ? query.substring(0, QUERY_CHARS - suffix.length()) : query;
+            JSONObject body = new JSONObject(true);
+            body.put("query", text + suffix);
+            body.put("count", SEARCH_RESULTS);
+            body.put("ori_question", question);
+            body.put("need_content", false);
+            JSONObject summary = new JSONObject(true);
+            summary.put("side", side.name);
+            summary.put("kind", "search");
+            summary.put("query", text + suffix);
+            Reply reply = post(base + "/v1/tools/search", toolKey, body, SEARCH_CALL_MS, true);
+            summary.put("status", reply.status);
+            summary.put("ms", reply.ms);
+            JSONArray results = null;
+            if (reply.ok()) {
+                JSONObject parsed = parseObject(reply.text);
+                results = parsed == null ? null : parsed.getJSONArray("results");
+            }
+            if (results == null) {
+                lastSearchError.set("API_HTTP_" + reply.status);
+            } else {
+                searchesOk.incrementAndGet();
+                summary.put("count", results.size());
+                JSONArray top = new JSONArray();
+                for (int i = 0; i < Math.min(5, results.size()); i++) {
+                    JSONObject result = results.getJSONObject(i);
+                    JSONObject brief = new JSONObject(true);
+                    brief.put("title", result.getString("title"));
+                    brief.put("url", result.getString("url"));
+                    brief.put("date", beijingDate(result.getString("date")));
+                    brief.put("rerank", result.get("rerank_score"));
+                    top.add(brief);
+                }
+                summary.put("results", top);
+            }
+            requests.add(summary);
+            record("deepseek-search", summary);
+            return results;
+        }
+
+        private JSONObject fetch(String url) {
+            JSONObject body = new JSONObject(true);
+            body.put("url", url);
+            Reply reply = post(base + "/v1/tools/fetch", toolKey, body, FETCH_CALL_MS, true);
+            JSONObject summary = new JSONObject(true);
+            summary.put("kind", "fetch");
+            summary.put("url", url);
+            summary.put("status", reply.status);
+            summary.put("ms", reply.ms);
+            JSONObject parsed = reply.ok() ? parseObject(reply.text) : null;
+            String content = parsed == null ? null : parsed.getString("content");
+            if (!blank(content)) {
+                fetchesOk.incrementAndGet();
+                summary.put("chars", content.length());
+                if (content.length() > PAGE_CHARS) {
+                    int half = PAGE_CHARS / 2;
+                    content = content.substring(0, half) + "\n…（中间省略）…\n" + content.substring(content.length() - half);
+                }
+                summary.put("content", content);
+            }
+            return summary;
+        }
+
+        /** One model call; two failures in a row, or the deadline, end the question as an unknown outcome. */
+        private JSONObject ask(Side side, String kind, String prompt) {
+            JSONObject body = new JSONObject(true);
+            body.put("model", side.model);
+            body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+            Reply reply = null;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                reply = post(side.entry.getApiUrl(), side.entry.getApiKey(), body, MODEL_CALL_MS, false);
+                if (callLog != null) {
+                    callLog.recordApiCall(side.model, reply.ms, reply.ok() ? "ok" : "http_" + reply.status, body, reply.text);
+                }
+                if (reply.ok()) break;
+                if (attempt == 0) pause();
+            }
+            JSONObject summary = new JSONObject(true);
+            summary.put("side", side.name);
+            summary.put("kind", kind);
+            summary.put("model", side.model);
+            summary.put("status", reply.status);
+            summary.put("ms", reply.ms);
+            if (!reply.ok()) {
+                requests.add(summary);
+                throw new SideFailed(side.model + " failed: " + reply.status);
+            }
+            JSONObject response = parseObject(reply.text);
+            JSONObject usage = response == null ? null : response.getJSONObject("usage");
+            if (usage != null) {
+                summary.put("promptTokens", usage.getInteger("prompt_tokens"));
+                summary.put("completionTokens", usage.getInteger("completion_tokens"));
+            }
+            requests.add(summary);
+            try {
+                String content = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                return parseObject(content);
+            } catch (RuntimeException unreadable) {
+                return null;
+            }
+        }
+
+        /** A balance error stops everything at once; other failures are retried once when {@code retry} is set. */
+        private Reply post(String url, String key, JSONObject body, long callMs, boolean retry) {
+            Reply reply = null;
+            for (int attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) throw new SideFailed("deadline passed");
+                Request.Builder request = new Request.Builder().url(url)
+                        .post(RequestBody.create(body.toJSONString(), JSON_TYPE));
+                if (!blank(key)) request.header("Authorization", "Bearer " + key.trim());
+                long started = System.currentTimeMillis();
+                OkHttpClient bounded = client.newBuilder().callTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS)
+                        .readTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS).build();
+                try (Response response = bounded.newCall(request.build()).execute()) {
+                    String text = response.body() == null ? null : response.body().string();
+                    reply = new Reply(String.valueOf(response.code()), System.currentTimeMillis() - started, text);
+                } catch (Exception failure) {
+                    reply = new Reply("error", System.currentTimeMillis() - started, null);
+                }
+                if ("402".equals(reply.status)) throw new BalanceExhausted();
+                if (reply.ok() || reply.status.startsWith("4")) break;
+                if (attempt == 0 && retry) pause();
+            }
+            return reply;
+        }
+
+        private void record(String model, JSONObject summary) {
+            if (callLog == null) return;
+            try {
+                callLog.record(MeetingCallLogService.CHANNEL_API_SEARCH, model, summary.getLongValue("ms"),
+                        "200".equals(summary.getString("status")) ? "ok" : "http_" + summary.getString("status"),
+                        null, null, null, null, null);
+            } catch (RuntimeException accountingFailure) {
+                // Usage accounting must never change a search outcome.
+            }
+        }
+
+        private void pause() {
+            try {
+                Thread.sleep(RETRY_WAIT_MS);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new SideFailed("interrupted");
+            }
+        }
+    }
+
+    private static final class Reply {
+        final String status;
+        final long ms;
+        final String text;
+
+        Reply(String status, long ms, String text) {
+            this.status = status;
+            this.ms = ms;
+            this.text = text;
+        }
+
+        boolean ok() {
+            return status.startsWith("2") && text != null;
+        }
+    }
+}

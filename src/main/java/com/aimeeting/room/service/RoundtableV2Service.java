@@ -1091,7 +1091,8 @@ public class RoundtableV2Service {
                 return resolveEvidenceOnce(meetingId, asOf, question);
             } catch (MeetingReviewedEvidenceService.EvidenceRejected rejected) {
                 String code = rejected.getMessage();
-                if ("REVIEWED_SEARCH_DISABLED".equals(code) || "REVIEWED_SEARCH_TOKEN_MISSING".equals(code)) {
+                if ("REVIEWED_SEARCH_DISABLED".equals(code) || "REVIEWED_SEARCH_TOKEN_MISSING".equals(code)
+                        || "API_SEARCH_MODEL_MISSING".equals(code)) {
                     throw new Blocked("审核搜索没有启用或配置不全（" + code + "），会议暂停");
                 }
                 // Waiting does not refill an account, and the question stays queued for the resume.

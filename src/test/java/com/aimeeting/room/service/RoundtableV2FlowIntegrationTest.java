@@ -752,6 +752,20 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void anUnconfiguredApiSearchPausesTheMeetingLikeAMissingToken() {
+        Fixture fixture = new Fixture();
+        org.mockito.Mockito.doThrow(new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING"))
+                .when(fixture.reviewed).search(anyString(), anyString(), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
+        assertTrue(reason.getValue().contains("配置不全"), reason.getValue());
+    }
+
+    @Test
     void anApiSearchOutageIsRetriedLikeAGen10One() {
         Fixture fixture = new Fixture();
         String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");

@@ -1,0 +1,252 @@
+package com.aimeeting.room.service;
+
+import com.aimeeting.room.config.ModelEntry;
+import com.aimeeting.room.config.ModelRegistryStore;
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONArray;
+import com.alibaba.fastjson.JSONObject;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ApiEvidenceSearchTest {
+    private static final String QUESTION = "截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
+    private static final String ASOF = "2026-10-25";
+    private static final String PAGE = "https://news.example/dxy";
+    private static final String LATE = "https://news.example/late";
+    private static final String PAGE_TEXT = "# 美元指数23日上涨\n\n新华社纽约10月23日电 美元指数23日上涨。衡量美元对六种主要货币的美元指数"
+            + "当天上涨0\\.2%，在汇市尾市收于101\\.811。\n\n另据报道，美元指数23日尾盘报98\\.0。";
+    private static final String QUOTE = "美元指数23日上涨。衡量美元对六种主要货币的美元指数当天上涨0.2%，在汇市尾市收于101.811。";
+
+    private final FakeApi api = new FakeApi();
+
+    @AfterEach
+    void stop() {
+        api.server.stop(0);
+    }
+
+    private static String plan() {
+        return "{\"queries\":[\"美元指数 10月23日 收盘\"]}";
+    }
+
+    private static String answer(String value, String quote) {
+        JSONObject extraction = new JSONObject(true);
+        JSONObject answer = new JSONObject(true);
+        answer.put("value", value);
+        answer.put("unit", "点");
+        answer.put("period", "2026-10-23");
+        answer.put("statement", "10月23日美元指数收于" + value);
+        extraction.put("answer", answer);
+        JSONObject cited = new JSONObject(true);
+        cited.put("page", "P1");
+        cited.put("text", quote);
+        extraction.put("quotes", List.of(cited));
+        extraction.put("components", List.of());
+        extraction.put("operation", "none");
+        return extraction.toJSONString();
+    }
+
+    private ApiEvidenceSearch search() {
+        ModelEntry deepseek = entry("b6465a2d", "deepseek-v4-pro", "ds-key");
+        ModelEntry luna = entry("406a987f", "gpt-5.6-luna", "luna-key");
+        ModelRegistryStore registry = mock(ModelRegistryStore.class);
+        when(registry.getByModelId("deepseek-v4-pro")).thenReturn(deepseek);
+        when(registry.getByModelId("gpt-5.6-luna")).thenReturn(luna);
+        return new ApiEvidenceSearch(registry, api.base(), "deepseek-v4-pro",
+                "deepseek-v4-pro", "deepseek-flash", "gpt-5.6-luna", "");
+    }
+
+    private ModelEntry entry(String id, String model, String key) {
+        ModelEntry entry = new ModelEntry();
+        entry.setId(id);
+        entry.setModelId(model);
+        entry.setApiUrl(api.base() + "/v1/chat/completions");
+        entry.setApiKey(key);
+        entry.setApiFormat("openai");
+        entry.setEnabled(true);
+        return entry;
+    }
+
+    @Test
+    void twoModelsQuotingTheSameFigureFromTheirOwnPagesMakeAFactAndEveryRequestIsSummarised() {
+        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+
+        JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
+
+        assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
+        MeetingReviewedEvidenceService.ReviewedEvidence accepted =
+                MeetingReviewedEvidenceService.acceptPacket(packet, "meeting-a", QUESTION);
+        assertEquals("api-two-model-reviewed", accepted.results.get(0).provider);
+        assertEquals(PAGE, accepted.results.get(0).url);
+        assertTrue(api.queries.stream().allMatch(query -> query.endsWith(" before:" + ASOF)), api.queries.toString());
+        assertTrue(api.fetched.contains(PAGE));
+        assertFalse(api.fetched.contains(LATE), "a page published after the as-of date is never read");
+        assertTrue(api.toolKeys.stream().allMatch("Bearer ds-key"::equals), api.toolKeys.toString());
+        assertTrue(api.models.contains("deepseek-flash") && api.models.contains("gpt-5.6-luna"), api.models.toString());
+
+        JSONObject audit = packet.getJSONObject("audit");
+        assertEquals("deepseek-flash", audit.getJSONObject("sides").getJSONObject("A").getString("model"));
+        JSONArray requests = audit.getJSONArray("requests");
+        JSONObject searchRequest = first(requests, "search");
+        assertTrue(searchRequest.getString("query").endsWith(" before:" + ASOF));
+        assertEquals("美元指数23日上涨", searchRequest.getJSONArray("results").getJSONObject(0).getString("title"));
+        assertTrue(first(requests, "fetch").getIntValue("chars") > 0);
+        assertEquals(100, first(requests, "extract").getIntValue("promptTokens"));
+    }
+
+    @Test
+    void oneModelsCheckedQuoteIsOnlyALeadAndTwoCheckedFiguresThatDisagreeAreTwoLeads() {
+        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan()
+                : answer("101.811", "美元指数当天收于101.811点"));
+
+        JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
+
+        assertEquals("UNVERIFIED", packet.getString("status"), packet.toJSONString());
+        JSONArray leads = packet.getJSONArray("provisionalClaims");
+        assertEquals(1, leads.size());
+        assertTrue(leads.getJSONObject(0).getString("limitation").contains("另一个模型"), leads.toJSONString());
+        assertEquals("api-single-model-provisional", MeetingReviewedEvidenceService.acceptPacket(packet,
+                "meeting-a", QUESTION).results.get(0).provider);
+
+        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("98.0", "美元指数23日尾盘报98.0"));
+        JSONObject conflict = search().search("meeting-a", QUESTION, ASOF, 60_000);
+
+        assertEquals("UNVERIFIED", conflict.getString("status"), conflict.toJSONString());
+        JSONArray both = conflict.getJSONArray("provisionalClaims");
+        assertEquals(2, both.size(), both.toJSONString());
+        assertTrue(both.getJSONObject(1).getString("limitation").contains("不一致"), both.toJSONString());
+        assertEquals(2, MeetingReviewedEvidenceService.acceptPacket(conflict, "meeting-a", QUESTION).results.size());
+    }
+
+    @Test
+    void anEmptyBalanceAFailedModelAndAMissingModelAreReportedNotTurnedIntoGaps() {
+        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.searchStatus = 402;
+        assertEquals(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED, assertThrows(
+                MeetingReviewedEvidenceService.EvidenceRejected.class,
+                () -> search().search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+
+        api.searchStatus = 200;
+        api.chatStatus.put("gpt-5.6-luna", 500);
+        assertEquals("API_OUTCOME_UNKNOWN", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
+                () -> search().search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+
+        ModelRegistryStore empty = mock(ModelRegistryStore.class);
+        assertEquals("API_SEARCH_MODEL_MISSING", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
+                () -> new ApiEvidenceSearch(empty, api.base(), "deepseek-v4-pro", "deepseek-v4-pro", "",
+                        "gpt-5.6-luna", "").search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+    }
+
+    private static JSONObject first(JSONArray requests, String kind) {
+        for (int i = 0; i < requests.size(); i++) {
+            if (kind.equals(requests.getJSONObject(i).getString("kind"))) return requests.getJSONObject(i);
+        }
+        throw new AssertionError("no " + kind + " request in " + requests.toJSONString());
+    }
+
+    /** A local stand-in for DeepSeek's search and fetch API and for both models' chat endpoint. */
+    private static final class FakeApi {
+        private final HttpServer server;
+        private final Map<String, Function<String, String>> replies = new HashMap<>();
+        private final Map<String, Integer> chatStatus = new HashMap<>();
+        private int searchStatus = 200;
+        private final List<String> queries = new ArrayList<>();
+        private final List<String> fetched = new ArrayList<>();
+        private final List<String> toolKeys = new ArrayList<>();
+        private final List<String> models = new ArrayList<>();
+
+        private FakeApi() {
+            try {
+                server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            } catch (IOException e) {
+                throw new IllegalStateException(e);
+            }
+            server.createContext("/v1/tools/search", exchange -> {
+                JSONObject body = body(exchange);
+                synchronized (this) {
+                    queries.add(body.getString("query"));
+                    toolKeys.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                }
+                if (searchStatus != 200) {
+                    send(exchange, searchStatus, "{\"error\":{\"message\":\"Insufficient Balance\"}}");
+                    return;
+                }
+                send(exchange, 200, "{\"results\":["
+                        + "{\"title\":\"美元指数23日上涨\",\"url\":\"" + PAGE + "\",\"date\":\"2026-10-23T16:00:00+00:00\","
+                        + "\"rerank_score\":2.5,\"authority\":3},"
+                        + "{\"title\":\"后来的报道\",\"url\":\"" + LATE + "\",\"date\":\"2026-10-26T16:00:00+00:00\","
+                        + "\"rerank_score\":2.9,\"authority\":3}]}");
+            });
+            server.createContext("/v1/tools/fetch", exchange -> {
+                JSONObject body = body(exchange);
+                synchronized (this) {
+                    fetched.add(body.getString("url"));
+                    toolKeys.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                }
+                if (!PAGE.equals(body.getString("url"))) {
+                    send(exchange, 404, "{}");
+                    return;
+                }
+                JSONObject page = new JSONObject(true);
+                page.put("title", "美元指数23日上涨");
+                page.put("content", PAGE_TEXT);
+                send(exchange, 200, page.toJSONString());
+            });
+            server.createContext("/v1/chat/completions", exchange -> {
+                JSONObject body = body(exchange);
+                String model = body.getString("model");
+                synchronized (this) {
+                    models.add(model);
+                }
+                int status = chatStatus.getOrDefault(model, 200);
+                if (status != 200) {
+                    send(exchange, status, "{}");
+                    return;
+                }
+                String prompt = body.getJSONArray("messages").getJSONObject(0).getString("content");
+                JSONObject reply = JSON.parseObject("{\"choices\":[{\"message\":{}}],"
+                        + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}");
+                reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+                        .put("content", replies.get(model).apply(prompt));
+                send(exchange, 200, reply.toJSONString());
+            });
+            server.start();
+        }
+
+        private String base() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private static JSONObject body(HttpExchange exchange) throws IOException {
+            return JSON.parseObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        }
+
+        private static void send(HttpExchange exchange, int status, String text) throws IOException {
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        }
+    }
+}

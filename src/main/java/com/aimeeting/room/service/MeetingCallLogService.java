@@ -26,6 +26,8 @@ public class MeetingCallLogService {
     public static final String CHANNEL_API = "api";
     public static final String CHANNEL_WEB_BRIDGE = "web_bridge";
     public static final String CHANNEL_GEN10 = "gen10";
+    /** DeepSeek's search and fetch API, billed per successful request rather than per token. */
+    public static final String CHANNEL_API_SEARCH = "api_search";
 
     @Autowired private AiMeetingCallLogMapper mapper;
 
