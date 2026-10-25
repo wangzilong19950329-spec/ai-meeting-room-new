@@ -65,8 +65,8 @@ public class ApiEvidenceSearch {
 
     static final String PLAN_PROMPT = "你在为下面的问题找可核对的公开数据。截至日 {asof}。\n问题：{question}\n"
             + "写 1–3 条搜索词（每条不超过 60 字，中文或英文都行，不要写日期运算符）。只输出 JSON：{\"queries\":[\"...\"]}";
-    static final String EXTRACT_PROMPT = "只依据下面抓到的原文回答问题，不要用你自己的记忆。截至日 {asof}：只能用截至日当天或之前已发布的信息。\n"
-            + "问题：{question}\n\n{pages}\n\n只输出 JSON：\n"
+    /** How a model gives a figure: its value, period and quotes copied word for word, or the components it computes from. */
+    private static final String ANSWER_FORMAT = "只输出 JSON：\n"
             + "{\"answer\": {\"value\": \"数值，只写数字（区间写 3.75-4.00）\", \"unit\": \"单位，如 %、基点、点、吨、美元/盎司\", "
             + "\"period\": \"数据对应的日期或期间，写 YYYY-MM-DD 或 YYYY-MM\", \"statement\": \"一句话结论\"},\n"
             + " \"quotes\": [{\"page\": \"P1\", \"text\": \"从原文逐字复制的一段，必须包含答案里的数字\"}],\n"
@@ -76,8 +76,23 @@ public class ApiEvidenceSearch {
             + "需要用两个数据算出答案时（比如变化幅度），把两个数据按时间先后放进 components，operation 写 difference（后减前，单位不变）、"
             + "difference_bp（两个百分比相减后换算成基点）或 percent_change（(后/前-1)×100）；直接有答案时 components 留空、operation 写 none。\n"
             + "引文必须从原文逐字复制，不要改写、翻译或补全。\n"
-            + "每条引文都要能看出数据对应的日期：表格要连同那一行的日期一起复制；正文里没写日期的，只能用发布日期就是那一天的页面。\n"
+            + "每条引文都要能看出数据对应的日期：表格要连同那一行的日期一起复制；正文里没写日期的，只能用发布日期就是那一天的页面。\n";
+    static final String EXTRACT_PROMPT = "只依据下面抓到的原文回答问题，不要用你自己的记忆。截至日 {asof}：只能用截至日当天或之前已发布的信息。\n"
+            + "问题：{question}\n\n{pages}\n\n" + ANSWER_FORMAT
             + "原文里找不到能回答的数据，就只输出 {\"answer\": null, \"reason\": \"…\"{missing}}。";
+    static final String REVIEW_PLAN_PROMPT = "另一个模型从原文读到下面这条资料，你来复核它是不是真的回答了问题要的口径。截至日 {asof}。\n"
+            + "问题：{question}\n资料：{claim}\n它引用的原文：\n{quotes}\n"
+            + "写 0–2 条检索词，用来找一手来源或更新的一期（不需要就返回空数组）。只输出 JSON：{\"queries\":[]}";
+    /** The checklist covers the errors one model's checked quote let through in the 2026-10-25 trial. */
+    static final String REVIEW_PROMPT = "复核另一个模型从原文读到的资料，只依据下面的原文判断，不要用你自己的记忆。"
+            + "截至日 {asof}：只能用截至日当天或之前已发布的信息。\n问题：{question}\n资料：{claim}\n它引用的原文：\n{quotes}\n\n{pages}\n\n"
+            + "逐项检查：1 序列和口径是不是问题问的那个（例如 10 年期恒定期限收益率而不是某一只债券，核心而不是整体，全球而不是某个地区）；"
+            + "2 问最新一期时，原文里有没有更新的一期；3 问收盘时，数据是不是收盘价，而不是盘中、盘前或某个时刻的报价；"
+            + "4 数据对应的日期是不是题目要的那一天，而不是发布日（例如早上发布的往往是前一天的数据）；5 数值本身是否一致。\n"
+            + "verdict 写 CONFIRM（五项都没有问题，并在 answer 里给出同一个数值和你自己从原文逐字复制的引文）、"
+            + "CONTRADICT（有一项不对，在 reason 写明是哪一项；找到了正确的数值就在 answer 里给出并附引文，没找到 answer 写 null）"
+            + "或 UNSURE（原文不足以判断，answer 写 null）。\n"
+            + "在下面的格式里再加两个字段：\"verdict\" 和 \"reason\"（不超过 100 字）。\n" + ANSWER_FORMAT;
     private static final String MISSING_HINT = "，\"missing\": \"还缺哪项数据\", \"queries\": [\"最多 2 条能找到缺的数据的检索词\"]";
 
     private final ModelRegistryStore registry;
@@ -133,7 +148,12 @@ public class ApiEvidenceSearch {
             if (run.searchesOk.get() == 0 && run.lastSearchError.get() != null) {
                 throw new MeetingReviewedEvidenceService.EvidenceRejected(run.lastSearchError.get());
             }
-            return packet(requestId, run, ra, rb);
+            Review review = null;
+            if (ra.verified() != rb.verified()) {
+                SideResult checked = ra.verified() ? ra : rb;
+                review = run.review((checked == ra ? rb : ra).side, checked);
+            }
+            return packet(requestId, run, ra, rb, review);
         } finally {
             sides.shutdownNow();
         }
@@ -158,7 +178,7 @@ public class ApiEvidenceSearch {
         };
     }
 
-    private JSONObject packet(String requestId, Run run, SideResult a, SideResult b) {
+    private JSONObject packet(String requestId, Run run, SideResult a, SideResult b, Review review) {
         JSONObject packet = new JSONObject(true);
         packet.put("schemaVersion", "general.evidence-search.v1");
         packet.put("requestId", requestId);
@@ -170,7 +190,7 @@ public class ApiEvidenceSearch {
         if (a.verified() && b.verified()) {
             if (SourceQuoteCheck.agree(a.values, a.unit(), b.values, b.unit())) {
                 status = "CROSS_CHECKED";
-                claims.add(fact(a, b));
+                claims.add(fact(a, b, "INDEPENDENT"));
             } else {
                 String conflict = "两个模型从原文读到的数值不一致：A=" + a.describeValue() + "，B=" + b.describeValue();
                 leads.add(lead(a, "L1", conflict));
@@ -179,7 +199,17 @@ public class ApiEvidenceSearch {
         } else if (a.verified() || b.verified()) {
             SideResult checked = a.verified() ? a : b;
             SideResult other = checked == a ? b : a;
-            leads.add(lead(checked, "L1", "只有一个模型从原文核实；另一个模型" + other.why()));
+            if (review.confirms(checked)) {
+                status = "CROSS_CHECKED";
+                claims.add(fact(checked, review.result, "DIRECTED_REVIEW"));
+            } else if (review.contradicts(checked)) {
+                String conflict = "复核模型从原文读到不同的数值：" + checked.describeValue() + " 与 "
+                        + review.result.describeValue() + "；复核理由：" + review.reason;
+                leads.add(lead(checked, "L1", conflict));
+                leads.add(lead(review.result, "L2", conflict));
+            } else {
+                leads.add(lead(checked, "L1", "只有一个模型从原文核实；另一个模型" + other.why() + "；" + review.describe()));
+            }
         }
         packet.put("status", status);
         packet.put("claims", claims);
@@ -191,6 +221,7 @@ public class ApiEvidenceSearch {
         JSONObject sides = new JSONObject(true);
         sides.put("A", a.summary());
         sides.put("B", b.summary());
+        if (review != null) sides.getJSONObject(review.reviewer.name).put("review", review.summary());
         audit.put("sides", sides);
         synchronized (run.requests) {
             audit.put("requests", new JSONArray(new ArrayList<>(run.requests)));
@@ -199,9 +230,13 @@ public class ApiEvidenceSearch {
         return packet;
     }
 
-    private static JSONObject fact(SideResult a, SideResult b) {
-        JSONObject claim = claimOf(a, "C1");
-        claim.put("reviewValue", b.answer().getString("value"));
+    /** The first side's statement; side A's pages are the sources and side B's the review links, as the packet check reads them. */
+    private static JSONObject fact(SideResult first, SideResult second, String agreement) {
+        SideResult a = "A".equals(first.side.name) ? first : second;
+        SideResult b = a == first ? second : first;
+        JSONObject claim = claimOf(first, "C1");
+        claim.put("reviewValue", second.answer().getString("value"));
+        claim.put("agreement", agreement);
         claim.put("reviewMethod", MeetingReviewedEvidenceService.API_TWO_MODELS);
         claim.put("sourceUrls", a.quotedUrls());
         claim.put("reviewLinks", b.quotedUrls());
@@ -294,6 +329,54 @@ public class ApiEvidenceSearch {
     private static final class SideFailed extends RuntimeException {
         SideFailed(String reason) {
             super(reason);
+        }
+    }
+
+    /** The other model's review of a figure only one model checked; its own answer is held to the same quote check. */
+    private static final class Review {
+        final Side reviewer;
+        final String verdict;
+        final String reason;
+        final SideResult result;
+
+        Review(Side reviewer, String verdict, String reason, SideResult result) {
+            this.reviewer = reviewer;
+            this.verdict = verdict;
+            this.reason = reason == null ? "" : reason;
+            this.result = result;
+        }
+
+        private boolean checkedAgreement(SideResult checked) {
+            return result != null && result.verified()
+                    && SourceQuoteCheck.agree(checked.values, checked.unit(), result.values, result.unit());
+        }
+
+        boolean confirms(SideResult checked) {
+            return "CONFIRM".equals(verdict) && checkedAgreement(checked);
+        }
+
+        boolean contradicts(SideResult checked) {
+            return "CONTRADICT".equals(verdict) && result != null && result.verified() && !checkedAgreement(checked);
+        }
+
+        String describe() {
+            if ("CONTRADICT".equals(verdict)) return "复核模型认为口径不符：" + reason;
+            if ("CONFIRM".equals(verdict)) return "复核模型说一致，但它自己的引文没有通过程序核对";
+            if ("UNSURE".equals(verdict)) return "复核模型未能确认：" + reason;
+            return "复核没有完成：" + reason;
+        }
+
+        JSONObject summary() {
+            JSONObject summary = new JSONObject(true);
+            summary.put("model", reviewer.model);
+            summary.put("verdict", verdict);
+            summary.put("reason", reason);
+            if (result != null) {
+                summary.put("status", result.status);
+                summary.put("problems", result.problems);
+                summary.put("values", result.values);
+            }
+            return summary;
         }
     }
 
@@ -446,6 +529,43 @@ public class ApiEvidenceSearch {
             if (extraction == null) return new SideResult(side, "REPLY_INVALID", List.of("reply is not JSON"), null, null, pages);
             SourceQuoteCheck.Result check = SourceQuoteCheck.verify(question, asOf, extraction, pages);
             return new SideResult(side, check.status, check.problems, check.values, extraction, pages);
+        }
+
+        /**
+         * The model that did not check the figure reads the pages it was quoted from, may search for a primary
+         * source or a newer release, and goes through the checklist. A failed call leaves the lead as it was.
+         */
+        Review review(Side reviewer, SideResult checked) {
+            String claim = checked.describeValue() + "：" + checked.answer().getString("statement");
+            StringBuilder quotes = new StringBuilder();
+            for (Object item : checked.quotes()) {
+                JSONObject quote = (JSONObject) item;
+                quotes.append("- ").append(quote.getString("url")).append("：").append(quote.getString("text")).append('\n');
+            }
+            try {
+                JSONObject plan = ask(reviewer, "review_plan", REVIEW_PLAN_PROMPT.replace("{asof}", asOf)
+                        .replace("{question}", question).replace("{claim}", claim).replace("{quotes}", quotes.toString()));
+                Set<String> cited = new HashSet<>();
+                for (Object url : checked.quotedUrls()) cited.add((String) url);
+                List<SourceQuoteCheck.Page> pages = new ArrayList<>();
+                for (SourceQuoteCheck.Page page : checked.pages) {
+                    if (cited.contains(page.url)) pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
+                }
+                for (SourceQuoteCheck.Page page : gather(reviewer, strings(plan, "queries", 2), new HashSet<>(cited), FOLLOW_UP_PAGES)) {
+                    pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
+                }
+                JSONObject reply = ask(reviewer, "review", REVIEW_PROMPT.replace("{asof}", asOf).replace("{question}", question)
+                        .replace("{claim}", claim).replace("{quotes}", quotes.toString()).replace("{pages}", pageBlock(pages)));
+                if (reply == null) return new Review(reviewer, null, "回复无法解析", null);
+                SideResult result = null;
+                if (reply.getJSONObject("answer") != null) {
+                    SourceQuoteCheck.Result check = SourceQuoteCheck.verify(question, asOf, reply, pages);
+                    result = new SideResult(reviewer, check.status, check.problems, check.values, reply, pages);
+                }
+                return new Review(reviewer, reply.getString("verdict"), reply.getString("reason"), result);
+            } catch (SideFailed failed) {
+                return new Review(reviewer, null, "调用失败", null);
+            }
         }
 
         private String pageBlock(List<SourceQuoteCheck.Page> pages) {

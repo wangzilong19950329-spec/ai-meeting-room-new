@@ -46,6 +46,24 @@ class ApiEvidenceSearchTest {
         return "{\"queries\":[\"美元指数 10月23日 收盘\"]}";
     }
 
+    /** A model that plans, extracts, and when asked to review another model's claim, gives {@code review}. */
+    private static Function<String, String> model(String extraction, String review) {
+        return prompt -> {
+            if (prompt.contains("写 1–3 条搜索词")) return plan();
+            if (prompt.contains("用来找一手来源或更新的一期")) return "{\"queries\":[]}";
+            if (prompt.contains("逐项检查")) return review;
+            return extraction;
+        };
+    }
+
+    private static String review(String verdict, String reason, String value, String quote) {
+        JSONObject reply = value == null ? new JSONObject(true) : JSON.parseObject(answer(value, quote));
+        if (value == null) reply.put("answer", null);
+        reply.put("verdict", verdict);
+        reply.put("reason", reason);
+        return reply.toJSONString();
+    }
+
     private static String answer(String value, String quote) {
         JSONObject extraction = new JSONObject(true);
         JSONObject answer = new JSONObject(true);
@@ -86,12 +104,13 @@ class ApiEvidenceSearchTest {
 
     @Test
     void twoModelsQuotingTheSameFigureFromTheirOwnPagesMakeAFactAndEveryRequestIsSummarised() {
-        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
-        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE), null));
 
         JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
         assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
+        assertEquals("INDEPENDENT", packet.getJSONArray("claims").getJSONObject(0).getString("agreement"));
         MeetingReviewedEvidenceService.ReviewedEvidence accepted =
                 MeetingReviewedEvidenceService.acceptPacket(packet, "meeting-a", QUESTION);
         assertEquals("api-two-model-reviewed", accepted.results.get(0).provider);
@@ -114,20 +133,21 @@ class ApiEvidenceSearchTest {
 
     @Test
     void oneModelsCheckedQuoteIsOnlyALeadAndTwoCheckedFiguresThatDisagreeAreTwoLeads() {
-        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
-        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan()
-                : answer("101.811", "美元指数当天收于101.811点"));
+        String madeUp = answer("101.811", "美元指数当天收于101.811点");
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(madeUp, review("UNSURE", "看不出是不是收盘价", null, null)));
 
         JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
         assertEquals("UNVERIFIED", packet.getString("status"), packet.toJSONString());
         JSONArray leads = packet.getJSONArray("provisionalClaims");
         assertEquals(1, leads.size());
-        assertTrue(leads.getJSONObject(0).getString("limitation").contains("另一个模型"), leads.toJSONString());
+        String limitation = leads.getJSONObject(0).getString("limitation");
+        assertTrue(limitation.contains("另一个模型") && limitation.contains("看不出是不是收盘价"), leads.toJSONString());
         assertEquals("api-single-model-provisional", MeetingReviewedEvidenceService.acceptPacket(packet,
                 "meeting-a", QUESTION).results.get(0).provider);
 
-        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("98.0", "美元指数23日尾盘报98.0"));
+        api.replies.put("gpt-5.6-luna", model(answer("98.0", "美元指数23日尾盘报98.0"), null));
         JSONObject conflict = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
         assertEquals("UNVERIFIED", conflict.getString("status"), conflict.toJSONString());
@@ -139,8 +159,8 @@ class ApiEvidenceSearchTest {
 
     @Test
     void anEmptyBalanceAFailedModelAndAMissingModelAreReportedNotTurnedIntoGaps() {
-        api.replies.put("deepseek-flash", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
-        api.replies.put("gpt-5.6-luna", prompt -> prompt.contains("搜索词") ? plan() : answer("101.811", QUOTE));
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE), null));
         api.searchStatus = 402;
         assertEquals(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED, assertThrows(
                 MeetingReviewedEvidenceService.EvidenceRejected.class,
@@ -155,6 +175,40 @@ class ApiEvidenceSearchTest {
         assertEquals("API_SEARCH_MODEL_MISSING", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
                 () -> new ApiEvidenceSearch(empty, api.base(), "deepseek-v4-pro", "deepseek-v4-pro", "",
                         "gpt-5.6-luna", "").search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+    }
+
+    @Test
+    void theOtherModelReviewsALoneCheckedFigureAndOnlyItsOwnCheckedQuoteMakesItAFact() {
+        String madeUp = answer("101.811", "美元指数当天收于101.811点");
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(madeUp, review("CONFIRM", "收盘价，日期一致", "101.811", QUOTE)));
+
+        JSONObject confirmed = search().search("meeting-a", QUESTION, ASOF, 60_000);
+
+        assertEquals("CROSS_CHECKED", confirmed.getString("status"), confirmed.toJSONString());
+        JSONObject fact = confirmed.getJSONArray("claims").getJSONObject(0);
+        assertEquals("DIRECTED_REVIEW", fact.getString("agreement"));
+        assertEquals("api-two-model-reviewed", MeetingReviewedEvidenceService.acceptPacket(confirmed,
+                "meeting-a", QUESTION).results.get(0).provider);
+        String reviewPrompt = api.prompts.get("gpt-5.6-luna").stream().filter(p -> p.contains("逐项检查")).findFirst().orElseThrow();
+        assertTrue(reviewPrompt.contains("收盘") && reviewPrompt.contains("101.811") && reviewPrompt.contains(PAGE), reviewPrompt);
+        assertTrue(first(confirmed.getJSONObject("audit").getJSONArray("requests"), "review").getString("model")
+                .equals("gpt-5.6-luna"));
+
+        api.replies.put("gpt-5.6-luna", model(madeUp, review("CONFIRM", "一致", "101.811", "美元指数当天收于101.811点")));
+        assertEquals("UNVERIFIED", search().search("meeting-a", QUESTION, ASOF, 60_000).getString("status"),
+                "a confirmation whose own quote fails the program check confirms nothing");
+
+        api.replies.put("gpt-5.6-luna", model(madeUp, review("CONTRADICT", "这是盘中报价，不是收盘价", "98.0", "美元指数23日尾盘报98.0")));
+        JSONObject contradicted = search().search("meeting-a", QUESTION, ASOF, 60_000);
+        JSONArray two = contradicted.getJSONArray("provisionalClaims");
+        assertEquals(2, two.size(), contradicted.toJSONString());
+        assertTrue(two.getJSONObject(0).getString("limitation").contains("复核"), two.toJSONString());
+
+        api.replies.put("gpt-5.6-luna", model(madeUp, review("CONTRADICT", "这是盘中报价，不是收盘价", null, null)));
+        JSONArray objected = search().search("meeting-a", QUESTION, ASOF, 60_000).getJSONArray("provisionalClaims");
+        assertEquals(1, objected.size());
+        assertTrue(objected.getJSONObject(0).getString("limitation").contains("盘中报价"), objected.toJSONString());
     }
 
     private static JSONObject first(JSONArray requests, String kind) {
@@ -174,6 +228,7 @@ class ApiEvidenceSearchTest {
         private final List<String> fetched = new ArrayList<>();
         private final List<String> toolKeys = new ArrayList<>();
         private final List<String> models = new ArrayList<>();
+        private final Map<String, List<String>> prompts = new HashMap<>();
 
         private FakeApi() {
             try {
@@ -224,6 +279,9 @@ class ApiEvidenceSearchTest {
                     return;
                 }
                 String prompt = body.getJSONArray("messages").getJSONObject(0).getString("content");
+                synchronized (this) {
+                    prompts.computeIfAbsent(model, key -> new ArrayList<>()).add(prompt);
+                }
                 JSONObject reply = JSON.parseObject("{\"choices\":[{\"message\":{}}],"
                         + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}");
                 reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
