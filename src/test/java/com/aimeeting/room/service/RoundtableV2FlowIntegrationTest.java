@@ -752,6 +752,23 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void evidenceAndResearchQuestionsAreAskedToNameTheirType() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+
+        fixture.service.run(meetingId, EPOCH);
+
+        String card = fixture.moderatorPrompts.get(0);
+        assertTrue(card.contains("【当日】") && card.contains("【区间】") && card.contains("【最新】") && card.contains("【预测】"), card);
+        String research = fixture.memberPrompts.stream()
+                .filter(prompt -> prompt.startsWith(MeetingCallContext.RESEARCH_PLAN + ":")).findFirst().orElseThrow();
+        assertTrue(research.contains("【当日】") && research.contains("【最新】"), research);
+    }
+
+    @Test
     void anUnconfiguredApiSearchPausesTheMeetingLikeAMissingToken() {
         Fixture fixture = new Fixture();
         org.mockito.Mockito.doThrow(new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING"))

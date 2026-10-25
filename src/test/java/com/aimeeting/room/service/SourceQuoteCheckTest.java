@@ -131,6 +131,31 @@ class SourceQuoteCheckTest {
     }
 
     @Test
+    void theQuestionsTypeDecidesWhetherTheAnswerMustBeDatedOnTheAsOfDay() {
+        SourceQuoteCheck.Page wgc = page("P1", "2026-09-06", "8月，全球投资者加大对黄金ETF的配置力度，净买入180亿美元。");
+        JSONObject august = direct("180", "亿美元", "2026-08", "P1", "8月，全球投资者加大对黄金ETF的配置力度，净买入180亿美元。");
+        assertEquals(SourceQuoteCheck.VERIFIED, SourceQuoteCheck.verify(
+                "【最新】截至2026-10-23已公布的最新月度全球黄金ETF净流量是多少？", ASOF, august, List.of(wgc)).status,
+                "the latest published figure is for an earlier month");
+        assertEquals(SourceQuoteCheck.NEAR_DATE, SourceQuoteCheck.verify(
+                "截至2026-10-23已公布的最新月度全球黄金ETF净流量是多少？", ASOF, august, List.of(wgc)).status,
+                "an untagged question keeps the strict rule");
+
+        SourceQuoteCheck.Page sep = page("P2", "2026-09-16", "Federal funds rate 4.1 4.1 3.9 3.6 3.2");
+        JSONObject projection = direct("4.1", "%", "2027-12-31", "P2", "Federal funds rate 4.1 4.1 3.9 3.6 3.2");
+        assertEquals(SourceQuoteCheck.VERIFIED, SourceQuoteCheck.verify(
+                "【预测】截至2026-10-25，美联储最近一期经济预测对2027年底联邦基金利率中位数的预测是多少？", ASOF,
+                projection, List.of(sep)).status);
+
+        SourceQuoteCheck.Page fred = page("P3", "1990-01-02", "2026\\-10\\-22 | 19\\.03");
+        assertEquals(SourceQuoteCheck.NEAR_DATE, SourceQuoteCheck.verify("【当日】截至2026-10-23收盘，VIX是多少点？", ASOF,
+                direct("19.03", "点", "2026-10-22", "P3", "2026-10-22 | 19.03"), List.of(fred)).status);
+        assertEquals(SourceQuoteCheck.FAILED, SourceQuoteCheck.verify("【最新】截至2026-10-23已公布的最新VIX收盘是多少点？", ASOF,
+                direct("19.03", "点", "2026-10-27", "P3", "2026-10-22 | 19.03"), List.of(fred)).status,
+                "the latest published figure cannot be dated after the as-of date");
+    }
+
+    @Test
     void aPageFromAfterTheAsOfDateOrAQuoteNotInThePageFails() {
         SourceQuoteCheck.Page late = page("P1", "2026-10-26", "10月23日，VIX收于19.45点");
         assertEquals(SourceQuoteCheck.FAILED, SourceQuoteCheck.verify("截至2026-10-23收盘，VIX是多少点？", ASOF,

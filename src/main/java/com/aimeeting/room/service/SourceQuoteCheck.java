@@ -40,6 +40,10 @@ final class SourceQuoteCheck {
             "(?<![\\d.])(\\d+)[- ](\\d)/(\\d)(?![\\d/])|(?<![\\d.])(\\d+)\\s?(\\d)⁄(\\d)");
     private static final Pattern FIELD_DATE = Pattern.compile("(\\d{4})[-/年.](\\d{1,2})[-/月.](\\d{1,2})");
     private static final Pattern TARGET = Pattern.compile("截至(\\d{4}-\\d{2}-\\d{2})");
+    /** The type the question was asked as; 截至 means "on that day" only for a day's level or a change. */
+    private static final Pattern TYPE = Pattern.compile("^\\s*【(当日|区间|最新|预测)】");
+    static final String LATEST = "最新";
+    static final String FORECAST = "预测";
     private static final String MONTH = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)";
     private static final List<String> MONTHS = List.of("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
             "oct", "nov", "dec");
@@ -156,7 +160,15 @@ final class SourceQuoteCheck {
             // The data's date is the date field; a label like "截至10-23可得的最新" says nothing about it.
             answerDates = fieldDates(components.getJSONObject(components.size() - 1).getString("date"));
         }
+        String type = questionType(question);
+        if (LATEST.equals(type)) {
+            for (String date : answerDates) {
+                if (date.compareTo(asOf) > 0) problems.add("the latest published figure is dated " + date + ", after " + asOf);
+            }
+        }
         if (!problems.isEmpty()) return new Result(FAILED, problems, values);
+        // The latest published figure or a named forecast is for its own period, not for the 截至 day.
+        if (LATEST.equals(type) || FORECAST.equals(type)) return new Result(VERIFIED, List.of(), values);
         if (target != null && !answerDates.contains(target)) {
             return new Result(NEAR_DATE, List.of("asked " + target + ", answer dated " + answerDates), values);
         }
@@ -329,6 +341,11 @@ final class SourceQuoteCheck {
             if (date != null) dates.add(date);
         }
         return dates;
+    }
+
+    static String questionType(String question) {
+        Matcher m = TYPE.matcher(question == null ? "" : question);
+        return m.find() ? m.group(1) : null;
     }
 
     static String targetDate(String question) {

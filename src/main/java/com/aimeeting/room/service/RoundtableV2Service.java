@@ -111,6 +111,9 @@ public class RoundtableV2Service {
     private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(13);
     /** Pre-meeting facts live in round 0 of the reviewed-search ledger. */
     private static final int FACT_BASE_ROUND = 0;
+    /** The search checks a figure's date by the question's type, so each evidence question names it. */
+    static final String QUESTION_TYPES = "每道题开头标明题型：【当日】某一天的数值（写明哪一天，如“截至2026-10-23收盘”）；"
+            + "【区间】两天之间的变化（写明起止日）；【最新】截至日期前已公布的最新一期数据；【预测】某一期发布的预测或指引（写明哪一期）。";
     private static final long MEETING_LEVEL = 0L;
 
     @Autowired private AiMeetingRoomMapper roomMapper;
@@ -971,7 +974,8 @@ public class RoundtableV2Service {
                 .append("选项要能让议员明确选边。不要设置“信息不足”“难以判断”之类的选项：")
                 .append("证据不足时由议员在理由里说明，程序会标出证据不足的共识。\n");
         sb.append("再列出不超过 8 道需要联网核实的取证题，每题只问一个可以核实的事实，多空两方面都要覆盖；")
-                .append("只问截至日期前已经公开的信息，不要问尚未发布的数据（例如还没披露的财报）。\n");
+                .append("只问截至日期前已经公开的信息，不要问尚未发布的数据（例如还没披露的财报）。\n")
+                .append(QUESTION_TYPES).append("\n");
         sb.append("如果有合适的参照类（过去的类似情况），写在 referenceClass，否则写 null。\n");
         sb.append(domainHints);
         sb.append("把展望期折算成交易日数写在 horizonTradingDays（20–250，三个月约 60）。\n");
@@ -1367,6 +1371,7 @@ public class RoundtableV2Service {
         }
         prompt.append("\n【查资料】从你的分析视角出发，为了回答上面的子问题，你还需要查哪些资料？需要多少就列多少；")
                 .append("每题只问一个可以核实的事实，只问截至日期前已经公开的信息，不要重复上面已有的资料和你查过的问题。")
+                .append(QUESTION_TYPES)
                 .append("已经足够就返回空数组。只输出 JSON：{\"questions\":[\"\"]}");
         String reply;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
