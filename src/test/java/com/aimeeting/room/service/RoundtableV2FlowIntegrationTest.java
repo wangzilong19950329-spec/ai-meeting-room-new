@@ -1036,6 +1036,72 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(secondRound.contains("L-1 [事件未找到，不能作依据] 待核验的订单规模80亿"), secondRound);
     }
 
+    // A fact the source rejected may only be cited to rebut it; leaning on it is sent back once, like an unsourced number.
+    @Test
+    void aReasonLeaningOnAFactTheSourceRejectedIsSentBackAndOnlyARebuttalMayCiteIt() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.CONTRADICTED, "最新订单规模60亿元", "订单规模为60亿元");
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "订单充足", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        // Round one re-estimates too (the red team challenges the consensus); the check comes after it.
+        fixture.finalAnswers("甲",
+                usedAnswer("订单需求偏强", List.of("L-1"), "依据"),
+                usedAnswer("订单仍然偏强", List.of("L-1"), "依据"),
+                usedAnswer("原文订单规模支撑判断", List.of("L-1R"), "依据", "此前说法与原文不符，不采信", List.of("L-1"), "反驳"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertTrue(memberPrompt(fixture, "divergence:甲").contains("\"use\":\"依据\""), memberPrompt(fixture, "divergence:甲"));
+        String rewrite = lastMemberPrompt(fixture, "reestimate:甲");
+        assertTrue(rewrite.contains("把不能作依据的 L-1 当作依据"), rewrite);
+        JSONObject final甲 = null;
+        for (Object item : controller.getRoundtableV2(meetingId).getData().getSecondFinalAnswers()) {
+            if ("甲".equals(((JSONObject) item).getString("memberName"))) final甲 = (JSONObject) item;
+        }
+        JSONArray reasons = final甲.getJSONArray("answers").getJSONObject(1).getJSONArray("reasons");
+        assertEquals(List.of("依据", "反驳"), reasons.stream().map(r -> ((JSONObject) r).getString("use")).toList(), reasons.toJSONString());
+    }
+
+    @Test
+    void aResponseToCrossExaminationStatesItsStance() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.crossExam("乙", "【反驳】增速放缓有资料支撑，维持原判。");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONObject exam = controller.getRoundtableV2(meetingId).getData().getCrossExams().getJSONObject(0);
+        assertEquals("反驳", exam.getString("stance"), exam.toJSONString());
+        assertTrue(memberPrompt(fixture, "cross_exam:乙").contains("【接受】、【部分接受】或【反驳】"), memberPrompt(fixture, "cross_exam:乙"));
+    }
+
+    /** One answer per sub-question; Q2 carries the given reasons, each with its use. */
+    private static String usedAnswer(Object... reasonParts) {
+        JSONArray answers = new JSONArray();
+        answers.add(answerItem("Q1", "A", "营收稳健", "F-1"));
+        JSONObject q2 = new JSONObject(true);
+        q2.put("questionId", "Q2");
+        q2.put("optionId", "A");
+        JSONArray reasons = new JSONArray();
+        for (int i = 0; i < reasonParts.length; i += 3) {
+            JSONObject reason = new JSONObject(true);
+            reason.put("text", reasonParts[i]);
+            reason.put("factIds", reasonParts[i + 1]);
+            reason.put("use", reasonParts[i + 2]);
+            reasons.add(reason);
+        }
+        q2.put("reasons", reasons);
+        q2.put("falsifier", "若下一季度需求明显转弱则判断失效");
+        answers.add(q2);
+        JSONObject root = new JSONObject();
+        root.put("answers", answers);
+        return root.toJSONString();
+    }
+
     @Test
     void aConsensusRestingOnACorrectedFactIsReestimatedAndMarked() {
         Fixture fixture = new Fixture();

@@ -69,6 +69,10 @@ public class RoundtableV2Service {
     static final String RESEARCH = "RESEARCH";
     static final String HUMAN = "HUMAN_";
     static final String LEDGER_MARK = "LEDGER_MARK_";
+    static final String SUPPORT = "依据";
+    static final String REBUT = "反驳";
+    /** How a cross-examination response opens: 【接受】, 【部分接受】 or 【反驳】. */
+    private static final java.util.regex.Pattern STANCE = java.util.regex.Pattern.compile("^\\s*【(接受|部分接受|反驳)】");
     private static final List<String> LEDGER_MARKS = List.of("CONFIRMED", "RESTORED");
     private static final List<String> LEDGER_SNAPSHOT_FIELDS = List.of("kind", "subject", "by", "verdict", "claim");
     /** A line in a cross-examination question that doubts a fact itself: 【事实质疑】F-3、L-2：what looks wrong. */
@@ -151,19 +155,19 @@ public class RoundtableV2Service {
         String prompt = answerPrompt(card, facts);
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
+        Set<String> rejected = rejectedFactIds(facts);
         Answer parsed;
         String rewriteReason = null;
         try {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, null, MeetingCallContext.SOLO)) {
-                parsed = parseAnswer(call(model, "单人分析", system, prompt), card, factIds, corpora);
+                parsed = parseAnswer(call(model, "单人分析", system, prompt), card, factIds, rejected, corpora);
             }
             if (parsed.error != null) {
                 rewriteReason = parsed.error;
                 try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                         meetingId, 1, null, MeetingCallContext.SOLO_REWRITE)) {
                     parsed = parseAnswer(call(model, "单人分析", system,
-                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"),
-                            card, factIds, corpora);
+                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
                 }
             }
         } catch (ModelUnavailable unavailable) {
@@ -541,10 +545,11 @@ public class RoundtableV2Service {
                 + "说明是什么让你改变了刚才的判断。";
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
+        Set<String> rejected = rejectedFactIds(facts);
         Answer parsed;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.REVIEW_INFORMED)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, corpora);
+            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
         }
         if (parsed.error == null) {
             List<String> unexplained = unexplainedChanges(blind.getJSONArray("answers"), parsed.answers);
@@ -558,8 +563,7 @@ public class RoundtableV2Service {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.REVIEW_INFORMED_REWRITE)) {
                 parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"),
-                        card, factIds, corpora);
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
             }
         }
         // A change from the blind answer that is still unexplained is not taken: the blind answer stands there.
@@ -1473,21 +1477,20 @@ public class RoundtableV2Service {
         String prompt = answerPrompt(card, facts);
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
+        Set<String> rejected = rejectedFactIds(facts);
         Answer parsed;
         String rewriteReason = null;
         try {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt),
-                        card, factIds, corpora);
+                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
             }
             if (parsed.error != null) {
                 rewriteReason = parsed.error;
                 try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                         meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
                     parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"),
-                            card, factIds, corpora);
+                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
                 }
             }
         } catch (ModelUnavailable unavailable) {
@@ -1565,10 +1568,21 @@ public class RoundtableV2Service {
         }
         sb.append("\n【作答要求】对每个子问题各选一个选项；每个选择给 1–3 条理由，每条理由注明引用的事实编号；")
                 .append("再写一个会推翻你判断的信号（falsifier）。理由里的数字只能来自上面的事实，")
-                .append("低置信事实可以用，但它没有经过交叉核实。\n");
+                .append("低置信事实可以用，但它没有经过交叉核实。每条理由写明用法 use：“依据”表示你拿所引事实支撑判断，")
+                .append("“反驳”表示你指出它不可信、不采信它；标为“不能作依据”的事实只能写在“反驳”里。\n");
         sb.append("只输出 JSON：{\"answers\":[{\"questionId\":\"Q1\",\"optionId\":\"A\",")
-                .append("\"reasons\":[{\"text\":\"\",\"factIds\":[\"F-1\"]}],\"falsifier\":\"\"}]}");
+                .append("\"reasons\":[{\"text\":\"\",\"factIds\":[\"F-1\"],\"use\":\"依据\"}],\"falsifier\":\"\"}]}");
         return sb.toString();
+    }
+
+    /** Facts the source rejected: still shown, but a reason may only cite them to rebut them. */
+    private static Set<String> rejectedFactIds(JSONArray facts) {
+        Set<String> ids = new HashSet<>();
+        for (Object item : facts) {
+            JSONObject fact = (JSONObject) item;
+            if (isRejectedBySource(sourceCheckStatus(fact))) ids.add(fact.getString("id"));
+        }
+        return ids;
     }
 
     private static String cardAndFacts(JSONObject card, JSONArray facts) {
@@ -1627,7 +1641,8 @@ public class RoundtableV2Service {
         return "缺口";
     }
 
-    private static Answer parseAnswer(String reply, JSONObject card, Set<String> factIds, String[] corpora) {
+    private static Answer parseAnswer(String reply, JSONObject card, Set<String> factIds, Set<String> rejected,
+                                      String[] corpora) {
         JSONObject root = parseObject(reply);
         if (root == null || root.getJSONArray("answers") == null) return Answer.invalid("没有 answers 数组");
         Map<String, JSONObject> byQuestion = new LinkedHashMap<>();
@@ -1682,11 +1697,21 @@ public class RoundtableV2Service {
                 for (Object id : cited) {
                     if (!factIds.contains(String.valueOf(id))) problems.add("引用了不存在的事实编号 " + id);
                 }
+                // A reason relies on what it cites unless it says it rebuts it.
+                String use = REBUT.equals(String.valueOf(reason.getString("use")).trim()) ? REBUT : SUPPORT;
+                if (SUPPORT.equals(use)) {
+                    for (Object id : cited) {
+                        if (rejected.contains(String.valueOf(id))) {
+                            problems.add("理由把不能作依据的 " + id + " 当作依据：只能在“反驳”里引用它，要用就改引原文的说法 " + id + "R");
+                        }
+                    }
+                }
                 String gated = gateNumbers(text, corpora);
                 if (gated == null) unsourced.add(text);
                 JSONObject cleanReason = new JSONObject(true);
                 cleanReason.put("text", gated);
                 cleanReason.put("factIds", cited);
+                cleanReason.put("use", use);
                 cleanReasons.add(cleanReason);
             }
             String falsifier = answer.getString("falsifier");
@@ -1895,13 +1920,15 @@ public class RoundtableV2Service {
         String reply = gatedText(meetingId, answerer, MeetingCallContext.CROSS_EXAM, MeetingCallContext.CROSS_EXAM_REWRITE,
                 memberSystem(answerer), cardAndFacts(card, facts) + "\n【回应质询】" + topic + "：你选择了「"
                         + b.getString("optionLabel") + "」。「" + a.getString("memberName") + "」对你的质询：\n"
-                        + question + "\n请正面回应：承认、修正或反驳，并说明依据，不超过 200 字。"
+                        + question + "\n请正面回应：开头先写立场【接受】、【部分接受】或【反驳】，再说明依据，不超过 200 字。"
                         + "数字只能来自事实底稿。直接输出回应内容。", corpora);
         record.put("failed", false);
         if (reply == null) {
             record.put("replyFailed", true);
         } else {
             record.put("reply", reply);
+            java.util.regex.Matcher stance = STANCE.matcher(reply);
+            if (stance.find()) record.put("stance", stance.group(1));
         }
         return save(meetingId, kind, MEETING_LEVEL, epoch, record);
     }
@@ -1972,19 +1999,18 @@ public class RoundtableV2Service {
                 + humanNotes + "请重新作答全部子问题，格式同上；如果某题改了选项，在该题加 changeReason 说明原因。";
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
+        Set<String> rejected = rejectedFactIds(facts);
         Answer parsed;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt),
-                    card, factIds, corpora);
+            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, rejected, corpora);
         }
         String rewriteReason = parsed.error;
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE_REWRITE)) {
                 parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"),
-                        card, factIds, corpora);
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, rejected, corpora);
             }
         }
         record.put("skipped", false);
