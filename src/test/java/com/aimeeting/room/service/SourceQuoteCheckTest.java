@@ -1,0 +1,156 @@
+package com.aimeeting.room.service;
+
+import com.alibaba.fastjson.JSON;
+import com.alibaba.fastjson.JSONObject;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Cases come from the 2026-10-25 trial run on meeting 100's questions; the page text is quoted as fetched. */
+class SourceQuoteCheckTest {
+    private static final String ASOF = "2026-10-25";
+
+    private static SourceQuoteCheck.Page page(String id, String date, String content) {
+        return new SourceQuoteCheck.Page(id, "https://example.org/" + id, date, content);
+    }
+
+    private static JSONObject direct(String value, String unit, String period, String pageId, String quote) {
+        JSONObject extraction = JSON.parseObject("{\"operation\":\"none\",\"components\":[]}");
+        JSONObject answer = new JSONObject(true);
+        answer.put("value", value);
+        answer.put("unit", unit);
+        answer.put("period", period);
+        answer.put("statement", "结论");
+        extraction.put("answer", answer);
+        extraction.put("quotes", List.of(quoteOf(pageId, quote)));
+        return extraction;
+    }
+
+    private static JSONObject change(String value, String unit, String operation, JSONObject... components) {
+        JSONObject extraction = new JSONObject(true);
+        JSONObject answer = new JSONObject(true);
+        answer.put("value", value);
+        answer.put("unit", unit);
+        answer.put("period", "区间");
+        answer.put("statement", "结论");
+        extraction.put("answer", answer);
+        extraction.put("operation", operation);
+        extraction.put("components", List.of(components));
+        return extraction;
+    }
+
+    private static JSONObject component(String value, String date, String pageId, String quote) {
+        JSONObject component = new JSONObject(true);
+        component.put("label", date + " 收盘");
+        component.put("value", value);
+        component.put("date", date);
+        component.put("page", pageId);
+        component.put("quote", quote);
+        return component;
+    }
+
+    private static JSONObject quoteOf(String pageId, String text) {
+        JSONObject quote = new JSONObject(true);
+        quote.put("page", pageId);
+        quote.put("text", text);
+        return quote;
+    }
+
+    @Test
+    void quotesMatchThroughMarkdownEscapesAndNumbersReadDecimalCommasAndFractions() {
+        SourceQuoteCheck.Page imf = page("P1", "2026-07-24",
+                "周四（7月23日），美国方面，10年期美国国债收益率较前一交易日上行3\\.9BP，收于4\\.693\\%；");
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify("截至2026-07-23，美国10年期国债收益率是多少？", ASOF,
+                direct("4.693", "%", "2026-07-23", "P1", "10年期美国国债收益率较前一交易日上行3.9BP，收于4.693%"), List.of(imf));
+        assertEquals(SourceQuoteCheck.VERIFIED, result.status, result.problems.toString());
+
+        assertEquals(List.of(2.21, 19.45), SourceQuoteCheck.numbers("Indeks VIX rośnie o 2,21 proc., do 19,45 pkt."));
+        assertEquals(List.of(6212.0, 1234.5), SourceQuoteCheck.numbers("6,212 rows, 1,234.5 tonnes"));
+        assertTrue(SourceQuoteCheck.numbers("a target range of 3-3/4 to 4 percent").containsAll(List.of(3.75, 4.0)));
+    }
+
+    @Test
+    void aTableRowIsDatedByItsOwnRowAndAnUndatedRowIsNotTakenForTheAskedDay() {
+        SourceQuoteCheck.Page treasury = page("P1", "2026-10-23",
+                "| Date | 5 YR | 7 YR | 10 YR |\n| 01/05/2026 | 1\\.46 | 1\\.69 | 1\\.94 |\n| 10/23/2026 | 2\\.34 | 2\\.49 | 2\\.66 |");
+        assertFalse(SourceQuoteCheck.dateBacked("2026-10-23", "1.46 | 1.69 | 1.94", treasury),
+                "the row's own date is January, not the page's publication day");
+        assertTrue(SourceQuoteCheck.dateBacked("2026-10-23", "2.34 | 2.49 | 2.66", treasury));
+        assertFalse(SourceQuoteCheck.dateBacked("2026-10-23", "2.34 | 2.49 | 2.66",
+                page("P2", "2026-10-23", "| 2\\.34 | 2\\.49 | 2\\.66 |")), "an undated table row never borrows the page date");
+    }
+
+    @Test
+    void aFigureIsDatedByItsQuoteTheNearestEarlierDateInItsParagraphOrAProsePagePublishedThatDay() {
+        SourceQuoteCheck.Page icbc = page("P1", "2026-07-24", "（中国工商银行金融市场部 2026\\-07\\-24）    周四（7月23日），"
+                + "公布的隔夜SOFR利率较前一交易日上行1BP，报3\\.62\\%。美国方面，10年期美国国债收益率较前一交易日上行3\\.9BP，收于4\\.693\\%；");
+        String quote = "10年期美国国债收益率较前一交易日上行3.9BP，收于4.693%";
+        assertTrue(SourceQuoteCheck.dateBacked("2026-07-23", quote, icbc));
+        assertFalse(SourceQuoteCheck.dateBacked("2026-07-24", quote, icbc), "the publication day is not the data day");
+
+        SourceQuoteCheck.Page dowJones = page("P2", "2026-10-23", "The 10-year yield declined 0\\.110 percentage point to 4\\.987% this week.");
+        assertTrue(SourceQuoteCheck.dateBacked("2026-10-23", "The 10-year yield declined 0.110 percentage point to 4.987% this week.", dowJones));
+        assertFalse(SourceQuoteCheck.dateBacked("2026-10-23", "The 10-year yield declined 0.110 percentage point to 4.987% this week.",
+                page("P3", "2026-10-24", "The 10-year yield declined 0\\.110 percentage point to 4\\.987% this week.")));
+
+        assertTrue(SourceQuoteCheck.dateBacked("2026-07-23", "美元指数23日上涨", page("P4", "2026-07-24", "美元指数23日上涨")));
+        assertTrue(SourceQuoteCheck.dateBacked("2026-10-23", "as of 3 p.m. Eastern Time on the 23rd", page("P5", "2026-10-24", "")));
+        assertTrue(SourceQuoteCheck.dateBacked("2026-10-23", "盈亏平衡通胀：10年在10-23-2026达2.340%", page("P6", "2026-10-01", "")));
+        assertTrue(SourceQuoteCheck.dateBacked("2026-10-23", "On October 23, 2026, 30-day implied volatility was 21.8%",
+                page("P7", "2026-10-18", "")), "a written year wins over the publication date");
+        assertFalse(SourceQuoteCheck.dateBacked("2026-10-23", "10月23日收于4.9%", page("P8", "2025-10-24", "")),
+                "a month and day without a year belong to the year of a page from 2025");
+    }
+
+    @Test
+    void aComponentIsDatedByItsDateFieldAndAChangeIsRecomputed() {
+        SourceQuoteCheck.Page fred = page("P1", "1990-01-02", "2026\\-07\\-22 | 16\\.64\n2026\\-10\\-22 | 19\\.03");
+        JSONObject latestAvailable = change("2.39", "点", "difference",
+                component("16.64", "2026-07-22", "P1", "2026-07-22 | 16.64"),
+                component("19.03", "2026-10-22", "P1", "2026-10-22 | 19.03"));
+        latestAvailable.getJSONArray("components").getJSONObject(1).put("label", "截至2026-10-23可得的最新收盘（2026-10-22）");
+        SourceQuoteCheck.Result near = SourceQuoteCheck.verify("截至2026-10-23，VIX较三个月前变化多少点？", ASOF,
+                latestAvailable, List.of(fred));
+        assertEquals(SourceQuoteCheck.NEAR_DATE, near.status, "a date in the label is not the data's date");
+
+        SourceQuoteCheck.Page tips = page("P2", "2026-10-23", "2026\\-07\\-23 | 2\\.43\n2026\\-10\\-23 | 2\\.66");
+        JSONObject right = change("23", "基点", "difference_bp",
+                component("2.43", "2026-07-23", "P2", "2026-07-23 | 2.43"),
+                component("2.66", "2026-10-23", "P2", "2026-10-23 | 2.66"));
+        assertEquals(SourceQuoteCheck.VERIFIED, SourceQuoteCheck.verify("截至2026-10-23，10年期TIPS较三个月前变化多少基点？",
+                ASOF, right, List.of(tips)).status);
+        right.getJSONObject("answer").put("value", "30");
+        SourceQuoteCheck.Result wrongSum = SourceQuoteCheck.verify("截至2026-10-23，10年期TIPS较三个月前变化多少基点？",
+                ASOF, right, List.of(tips));
+        assertEquals(SourceQuoteCheck.FAILED, wrongSum.status);
+        assertTrue(wrongSum.problems.toString().contains("computed"), wrongSum.problems.toString());
+    }
+
+    @Test
+    void aPageFromAfterTheAsOfDateOrAQuoteNotInThePageFails() {
+        SourceQuoteCheck.Page late = page("P1", "2026-10-26", "10月23日，VIX收于19.45点");
+        assertEquals(SourceQuoteCheck.FAILED, SourceQuoteCheck.verify("截至2026-10-23收盘，VIX是多少点？", ASOF,
+                direct("19.45", "点", "2026-10-23", "P1", "10月23日，VIX收于19.45点"), List.of(late)).status);
+        SourceQuoteCheck.Page page = page("P1", "2026-10-23", "10月23日，VIX收于19.45点");
+        SourceQuoteCheck.Result made = SourceQuoteCheck.verify("截至2026-10-23收盘，VIX是多少点？", ASOF,
+                direct("19.45", "点", "2026-10-23", "P1", "10月23日，VIX指数收于19.45点"), List.of(page));
+        assertEquals(SourceQuoteCheck.FAILED, made.status);
+        assertTrue(made.problems.toString().contains("verbatim"), made.problems.toString());
+        JSONObject none = JSON.parseObject("{\"answer\":null,\"reason\":\"原文里没有10月23日的数据\"}");
+        assertEquals(SourceQuoteCheck.NO_ANSWER, SourceQuoteCheck.verify("截至2026-10-23收盘，VIX是多少点？", ASOF,
+                none, List.of(page)).status);
+    }
+
+    @Test
+    void twoValuesAgreeWithinTheUnitsToleranceAfterConvertingPercentagePointsToBasisPoints() {
+        assertTrue(SourceQuoteCheck.agree(List.of(28.7), "基点", List.of(30.15), "基点"));
+        assertTrue(SourceQuoteCheck.agree(List.of(23.0), "bp", List.of(0.23), "个百分点"));
+        assertFalse(SourceQuoteCheck.agree(List.of(3.0), "%", List.of(3.3), "%"));
+        assertTrue(SourceQuoteCheck.agree(List.of(3.75, 4.0), "%", List.of(3.75, 4.0), "%"));
+        assertFalse(SourceQuoteCheck.agree(List.of(-11.763), "吨", List.of(-10.056), "吨"));
+    }
+}
