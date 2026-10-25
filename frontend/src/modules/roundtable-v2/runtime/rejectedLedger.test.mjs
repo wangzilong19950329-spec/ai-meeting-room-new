@@ -202,3 +202,17 @@ test('a claim whose event the source does not hold is a rejected evidence row; t
   assert.equal(row(ledger, 'fact:L-1').verdict, '事件未找到')
   assert.equal(row(ledger, 'fact:L-1R'), undefined)
 })
+
+test('a doubt about a program-computed statistic that was not sent to the source is listed, not dropped', () => {
+  const v2 = clone(sample)
+  v2.sourceCheck = { targets: [], done: true, checks: [], notChecked: [
+    { factId: 'F-2', trigger: '丙质疑：回撤口径可疑', why: '程序根据行情数据计算的统计，没有原文可核对' }
+  ] }
+  const entry = row(buildRejectedLedger(v2), 'challenge:F-2')
+  assert.equal(entry.kind, '论点')
+  assert.equal(entry.by, '程序')
+  assert.equal(entry.verdict, '质疑未送核对')
+  assert.equal(entry.claim, '丙质疑：回撤口径可疑')
+  assert.equal(entry.detail, '程序根据行情数据计算的统计，没有原文可核对')
+  assert.equal(entry.who, '丙')
+})

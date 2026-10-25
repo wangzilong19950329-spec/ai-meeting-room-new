@@ -354,7 +354,7 @@ function processView(v2, questions, research, crossExams, red) {
 function verifyStep(v2) {
   const record = v2.sourceCheck
   const factById = new Map((v2.facts || []).map(fact => [fact.id, fact]))
-  const checks = (record?.checks || []).map(check => sourceCheckRow(check, factById))
+  const checks = (record?.checks || []).map(check => sourceCheckRow(check, factById, record.triggers))
   const targets = record?.targets || []
   let summaryText = ''
   if (record?.done) {
@@ -369,7 +369,7 @@ function verifyStep(v2) {
   return { key: 'verify', title: '原文核验', done: Boolean(record?.done) || Boolean(v2.result), active: Boolean(record), summaryText, checks }
 }
 
-function sourceCheckRow(check, factById) {
+function sourceCheckRow(check, factById, triggers) {
   const definitive = check.status === 'VERIFIED' || check.status === 'CONTRADICTED'
   const url = /^https?:\/\//i.test(check.sourceUrl || '') ? check.sourceUrl : null
   const reason = String(check.reason || '')
@@ -386,6 +386,8 @@ function sourceCheckRow(check, factById) {
             : SOURCE_CHECK_REASONS[reason] || (reason.startsWith('CODEX_') ? 'Codex 调用失败' : reason),
     quote: definitive || check.status === 'PARTIAL' || check.status === 'EVENT_NOT_FOUND' ? check.quote || '' : '',
     publishedAt: check.publishedAt || '',
+    // Why the fact was opened: cited as low-confidence evidence, or doubted by a member.
+    triggerText: (triggers?.[check.factId] || []).join('；'),
     sourceUrl: url,
     sourceText: url ? hostOf(url) : ''
   }

@@ -80,6 +80,15 @@ function addEvidence(v2, questions, add) {
       publishedAt: check.publishedAt || ''
     })
   }
+  for (const skipped of v2.sourceCheck?.notChecked || []) {
+    add(`challenge:${skipped.factId}`, {
+      kind: '论点',
+      subject: `质疑 ${skipped.factId}`,
+      claim: skipped.trigger || '',
+      who: String(skipped.trigger || '').split('质疑：')[0],
+      questionIds: [...(cited.get(skipped.factId) || [])]
+    }, { by: '程序', verdict: '质疑未送核对', detail: skipped.why || '' })
+  }
   ;(v2.interventions || []).forEach((item, index) => {
     if (item.status !== 'EXPIRED') return
     add(`intervention:${index}`, {

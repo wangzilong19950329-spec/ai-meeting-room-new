@@ -229,6 +229,7 @@
                 <el-tag size="small" :type="badgeType(check.statusLabel)" class="v2-badge">{{ check.statusLabel }}</el-tag>
                 {{ check.question }}
               </summary>
+              <div v-if="check.triggerText" class="v2-muted">核对原因：{{ check.triggerText }}</div>
               <div>{{ check.text }}</div>
               <div v-if="check.quote" class="v2-quote">原文<template v-if="check.publishedAt">（{{ check.publishedAt }}）</template>：“{{ check.quote }}”</div>
               <div v-if="check.sourceUrl" class="v2-muted">来源 <a :href="check.sourceUrl" target="_blank" rel="noopener noreferrer">{{ check.sourceText }}</a></div>

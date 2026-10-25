@@ -932,6 +932,49 @@ class RoundtableV2FlowIntegrationTest {
         assertFalse(fundamentals.getBooleanValue("evidenceThin"), "the gap it rested on was filled from the source");
     }
 
+    // A member's doubt about a fact itself goes to the original, whatever the fact's tier: a direction error
+    // labelled verified was only ever caught because a member named it.
+    @Test
+    void aFactAMemberChallengesInCrossExaminationIsCheckedAgainstTheSourceWhateverItsTier() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.crossExam("甲", "你只看到增速放缓，忽略了订单。\n【事实质疑】F-1：营收的增减方向与公告读法不一致");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertTrue(fixture.checkedFactIds.contains("F-1"), fixture.checkedFactIds.toString());
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject exam = view.getCrossExams().getJSONObject(0);
+        JSONObject challenge = exam.getJSONArray("factChallenges").getJSONObject(0);
+        assertEquals("F-1", challenge.getString("factId"), exam.toJSONString());
+        assertEquals("甲", challenge.getString("by"));
+        assertEquals("营收的增减方向与公告读法不一致", challenge.getString("reason"));
+        JSONObject check = view.getSourceCheck();
+        assertEquals(List.of("L-1", "F-1"), check.getJSONArray("targets").toJavaList(String.class));
+        assertEquals(List.of("被引用"), check.getJSONObject("triggers").getJSONArray("L-1").toJavaList(String.class));
+        assertEquals(List.of("甲质疑：营收的增减方向与公告读法不一致"),
+                check.getJSONObject("triggers").getJSONArray("F-1").toJavaList(String.class));
+    }
+
+    @Test
+    void aFactChallengeNamingAnUnknownFactIsIgnored() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.crossExam("甲", "你只看到增速放缓。\n【事实质疑】F-99：这条不存在");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertFalse(fixture.checkedFactIds.contains("F-99"), fixture.checkedFactIds.toString());
+        assertEquals(List.of("L-1"), controller.getRoundtableV2(meetingId).getData().getSourceCheck()
+                .getJSONArray("targets").toJavaList(String.class));
+    }
+
     @Test
     void anEventTheSourceDoesNotContainIsNotReliedOnAndTheQuestionsCitingItAreAnsweredAgain() {
         Fixture fixture = new Fixture();

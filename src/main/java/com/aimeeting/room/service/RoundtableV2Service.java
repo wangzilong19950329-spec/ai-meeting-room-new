@@ -71,6 +71,9 @@ public class RoundtableV2Service {
     static final String LEDGER_MARK = "LEDGER_MARK_";
     private static final List<String> LEDGER_MARKS = List.of("CONFIRMED", "RESTORED");
     private static final List<String> LEDGER_SNAPSHOT_FIELDS = List.of("kind", "subject", "by", "verdict", "claim");
+    /** A line in a cross-examination question that doubts a fact itself: 【事实质疑】F-3、L-2：what looks wrong. */
+    private static final java.util.regex.Pattern FACT_CHALLENGE = java.util.regex.Pattern.compile(
+            "【事实质疑】\\s*([FLG]-\\d+(?:\\s*[、,，]\\s*[FLG]-\\d+)*)\\s*[:：]\\s*(.+)");
     private static final String QUEUED = "QUEUED";
     private static final String APPLIED = "APPLIED";
     private static final String EXPIRED = "EXPIRED";
@@ -843,7 +846,7 @@ public class RoundtableV2Service {
             allFacts.addAll(facts);
             allFacts.addAll(topUp.getJSONArray("added"));
         }
-        JSONObject sourceCheck = sourceCheck(meetingId, epoch, card, allFacts, finalAnswers);
+        JSONObject sourceCheck = sourceCheck(meetingId, epoch, card, allFacts, finalAnswers, firstCrossExams);
         if (sourceCheck == null) return;
         allFacts = withSourceChecks(allFacts, sourceCheck);
         // Disputes whose cited facts the source settled get a second round; so does any agreed answer whose
@@ -1855,13 +1858,16 @@ public class RoundtableV2Service {
                         + a.getString("optionLabel") + "」，「" + b.getString("memberName") + "」选择了「"
                         + b.getString("optionLabel") + "」。对方公开的理由：\n" + reasonsText(b.getJSONArray("reasons"))
                         + "请针对对方理由中最关键的证据或推理漏洞提出一个质询，不超过 200 字。"
-                        + "数字只能来自事实底稿。直接输出质询内容。", corpora);
+                        + "数字只能来自事实底稿。如果你认为对方引用的某条事实本身可能有误（数字、增减方向、时间，或这件事是否真的发生），"
+                        + "在质询末尾另起一行写：【事实质疑】事实编号：可疑之处。程序会打开原文核对，不靠辩论定。直接输出质询内容。", corpora);
         if (question == null) {
             record.put("failed", true);
             record.put("reason", "质询内容含有资料里找不到来源的数字，重写后仍不合格");
             return save(meetingId, kind, MEETING_LEVEL, epoch, record);
         }
         record.put("question", question);
+        JSONArray challenged = factChallenges(question, asker.getMemberName());
+        if (!challenged.isEmpty()) record.put("factChallenges", challenged);
         String reply = gatedText(meetingId, answerer, MeetingCallContext.CROSS_EXAM, MeetingCallContext.CROSS_EXAM_REWRITE,
                 memberSystem(answerer), cardAndFacts(card, facts) + "\n【回应质询】" + topic + "：你选择了「"
                         + b.getString("optionLabel") + "」。「" + a.getString("memberName") + "」对你的质询：\n"
@@ -2215,12 +2221,13 @@ public class RoundtableV2Service {
     // ---- S6c source check: the third evidence tier ----
 
     /**
-     * Every low-confidence fact and gap the members cited after the first round is checked against its
-     * original source by the local Codex API. Each check is stored as soon as it is done, so a resumed meeting
+     * Every low-confidence fact and gap the members cited after the first round, and every fact a member doubted
+     * in cross-examination, is checked against its original source by the local Codex API. Each check is stored as soon as it is done, so a resumed meeting
      * goes on from the next fact. A check that fails or finds nothing leaves the fact as it was and never stops
      * the meeting. Returns null only when the meeting stopped.
      */
-    private JSONObject sourceCheck(Long meetingId, Long epoch, JSONObject card, JSONArray facts, JSONArray answers) {
+    private JSONObject sourceCheck(Long meetingId, Long epoch, JSONObject card, JSONArray facts, JSONArray answers,
+                                   JSONArray crossExams) {
         if (sourceVerifier == null) return new JSONObject();
         AiMeetingV2Record row = recordMapper.selectOne(meetingId, SOURCE_CHECK, MEETING_LEVEL);
         JSONObject record = row == null ? null : JSON.parseObject(row.getPayload());
@@ -2228,16 +2235,9 @@ public class RoundtableV2Service {
         Map<String, JSONObject> byId = new LinkedHashMap<>();
         for (Object item : facts) byId.put(((JSONObject) item).getString("id"), (JSONObject) item);
         if (record == null) {
-            JSONArray targets = new JSONArray();
-            for (String id : citedFactIds(answers)) {
-                JSONObject fact = byId.get(id);
-                String tier = fact == null ? null : fact.getString("tier");
-                if (("L".equals(tier) || "G".equals(tier)) && !targets.contains(id)) targets.add(id);
-            }
-            JSONObject fresh = new JSONObject(true);
-            fresh.put("targets", targets);
+            JSONObject fresh = sourceCheckTargets(answers, byId, crossExams);
             fresh.put("checks", new JSONArray());
-            fresh.put("done", targets.isEmpty());
+            fresh.put("done", fresh.getJSONArray("targets").isEmpty());
             record = save(meetingId, SOURCE_CHECK, MEETING_LEVEL, epoch, fresh);
             if (record.getBooleanValue("done")) return record;
             row = recordMapper.selectOne(meetingId, SOURCE_CHECK, MEETING_LEVEL);
@@ -2266,6 +2266,81 @@ public class RoundtableV2Service {
         record.put("done", true);
         recordMapper.updatePayload(row.getId(), record.toJSONString());
         return record;
+    }
+
+    /**
+     * What the source check opens and why: every low-confidence fact or gap a final answer cites, then every fact a
+     * member doubted in cross-examination, whatever its tier. A statistic the program computed from market data has
+     * no original to read, so a doubt about it is recorded as not checked rather than dropped.
+     */
+    static JSONObject sourceCheckTargets(JSONArray answers, Map<String, JSONObject> byId, JSONArray crossExams) {
+        JSONArray targets = new JSONArray();
+        JSONObject triggers = new JSONObject(true);
+        JSONArray notChecked = new JSONArray();
+        for (String id : citedFactIds(answers)) {
+            JSONObject fact = byId.get(id);
+            String tier = fact == null ? null : fact.getString("tier");
+            if (!"L".equals(tier) && !"G".equals(tier)) continue;
+            if (!targets.contains(id)) targets.add(id);
+            addTrigger(triggers, id, "被引用");
+        }
+        for (Object item : crossExams == null ? new JSONArray() : crossExams) {
+            JSONArray challenges = ((JSONObject) item).getJSONArray("factChallenges");
+            for (int i = 0; challenges != null && i < challenges.size(); i++) {
+                JSONObject challenge = challenges.getJSONObject(i);
+                String id = challenge.getString("factId");
+                JSONObject fact = byId.get(id);
+                if (fact == null) continue;
+                String trigger = challenge.getString("by") + "质疑：" + challenge.getString("reason");
+                if (programComputed(fact)) {
+                    JSONObject skipped = new JSONObject(true);
+                    skipped.put("factId", id);
+                    skipped.put("trigger", trigger);
+                    skipped.put("why", "程序根据行情数据计算的统计，没有原文可核对");
+                    notChecked.add(skipped);
+                    continue;
+                }
+                if (!targets.contains(id)) targets.add(id);
+                addTrigger(triggers, id, trigger);
+            }
+        }
+        JSONObject plan = new JSONObject(true);
+        plan.put("targets", targets);
+        plan.put("triggers", triggers);
+        if (!notChecked.isEmpty()) plan.put("notChecked", notChecked);
+        return plan;
+    }
+
+    private static void addTrigger(JSONObject triggers, String id, String trigger) {
+        JSONArray list = triggers.getJSONArray(id);
+        if (list == null) {
+            list = new JSONArray();
+            triggers.put(id, list);
+        }
+        if (!list.contains(trigger)) list.add(trigger);
+    }
+
+    /** Market statistics the program computed itself say so in their own wording. */
+    private static boolean programComputed(JSONObject fact) {
+        String statement = fact.getString("statement");
+        return statement != null && (statement.contains("程序计算") || statement.contains("程序按"));
+    }
+
+    /** Doubts about facts themselves, written on their own line of a cross-examination question. */
+    static JSONArray factChallenges(String question, String by) {
+        JSONArray challenges = new JSONArray();
+        if (question == null) return challenges;
+        java.util.regex.Matcher m = FACT_CHALLENGE.matcher(question);
+        while (m.find()) {
+            for (String id : m.group(1).split("\\s*[、,，]\\s*")) {
+                JSONObject challenge = new JSONObject(true);
+                challenge.put("factId", id.trim());
+                challenge.put("by", by);
+                challenge.put("reason", m.group(2).trim());
+                challenges.add(challenge);
+            }
+        }
+        return challenges;
     }
 
     /** Every fact id the members cited, in the order they first cited it. */

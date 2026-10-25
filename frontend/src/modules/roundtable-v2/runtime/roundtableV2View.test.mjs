@@ -718,3 +718,14 @@ test('a claim whose event the source does not hold says so and points to what th
   assert.equal(row.text, check.explanation)
   assert.equal(row.quote, 'boosted its repurchase program by $25 billion')
 })
+
+test('each source-check row says why the fact was checked', () => {
+  const v2 = clone(sample)
+  v2.facts.push(...checkedFacts())
+  v2.sourceCheck = {
+    targets: ['L-7', 'G-7'], done: true, checks: checkedFacts().filter(f => ['L-7', 'G-7'].includes(f.id)).map(f => f.sourceCheck),
+    triggers: { 'L-7': ['被引用', '乙质疑：数量级可疑'], 'G-7': ['被引用'] }
+  }
+  const checks = buildRoundtableV2View(v2, null).process.find(s => s.key === 'verify').checks
+  assert.deepEqual(checks.map(c => c.triggerText), ['被引用；乙质疑：数量级可疑', '被引用'])
+})
