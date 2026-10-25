@@ -67,6 +67,24 @@ function addEvidence(v2, questions, add) {
   for (const fact of facts.values()) {
     if (fact.tier === 'G') add(`fact:${fact.id}`, fields(fact), { by: '审核搜索', verdict: gapReasonLabel(fact.reason), detail: '' })
   }
+  // A member who cites a fact to rebut it does not accept it; the same reason repeated in a later round counts once.
+  const rebutted = new Set()
+  for (const list of [v2.answers, v2.finalAnswers, v2.secondFinalAnswers]) {
+    for (const answer of list || []) {
+      for (const item of answer.answers || []) {
+        for (const reason of item.reasons || []) {
+          if (reason.use !== '反驳') continue
+          for (const id of reason.factIds || []) {
+            const seen = `${id}|${answer.memberName}|${reason.text}`
+            if (rebutted.has(seen)) continue
+            rebutted.add(seen)
+            add(`fact:${id}`, fields(facts.get(id) || { id }),
+              { by: '议员反驳', verdict: '议员不采信', detail: reason.text || '', who: answer.memberName, questionId: item.questionId })
+          }
+        }
+      }
+    }
+  }
   for (const check of v2.sourceCheck?.checks || []) {
     if (!REJECTED_CHECKS.has(check.status)) continue
     const fact = facts.get(check.factId) || { id: check.factId }
@@ -122,7 +140,13 @@ function addArguments(v2, questions, add) {
       }
       const final = choiceOf(finals.get(responder), exam.questionId)
       if (!final) continue
-      if (final === exam.b.optionId) {
+      const conceded = exam.stance === '接受' || exam.stance === '部分接受'
+      if (final === exam.b.optionId && conceded) {
+        add(key, { ...choiceFields(exam.b, responder, exam.questionId, title), subject: fields.subject }, {
+          by: '质询', verdict: exam.stance === '接受' ? '被质询者接受' : '被质询者部分接受',
+          detail: `${asker}质询：${exam.question || ''}；${responder}回应：${exam.reply || ''}`
+        })
+      } else if (final === exam.b.optionId) {
         add(key, { ...fields, claim: exam.question || '' }, {
           by: '质询', verdict: '质询未被接受',
           detail: `${responder}回应：${exam.reply || '（无）'}；终答维持「${exam.b.optionLabel || label(exam.questionId, final)}」`
@@ -192,15 +216,18 @@ function finish(row, order, history) {
     ? row.steps.map(step => `${step.by}：${step.detail || step.verdict}`).join('；')
     : last.detail
   const evidenceStep = [...row.steps].reverse().find(step => step.quote || step.sourceUrl) || {}
+  const who = [...new Set([row.who, ...row.steps.map(step => step.who)].flatMap(name => String(name || '').split('、')).filter(Boolean))]
   return {
     ...row,
+    who: who.join('、'),
     by: last.by,
     verdict: last.verdict,
     detail,
     quote: evidenceStep.quote || '',
     sourceUrl: evidenceStep.sourceUrl || '',
     publishedAt: evidenceStep.publishedAt || '',
-    questionIds: [...new Set(row.questionIds)].sort((a, b) => rank(order, a) - rank(order, b)),
+    questionIds: [...new Set([...row.questionIds, ...row.steps.map(step => step.questionId).filter(Boolean)])]
+      .sort((a, b) => rank(order, a) - rank(order, b)),
     markHistory: history.map(({ snapshot, ...mark }) => mark),
     mark: history.length ? (({ snapshot, ...mark }) => mark)(history[history.length - 1]) : null
   }

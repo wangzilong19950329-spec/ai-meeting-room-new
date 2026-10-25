@@ -216,3 +216,28 @@ test('a doubt about a program-computed statistic that was not sent to the source
   assert.equal(entry.detail, '程序根据行情数据计算的统计，没有原文可核对')
   assert.equal(entry.who, '丙')
 })
+
+test('a fact members rebutted in their reasons is one evidence row naming each member', () => {
+  const v2 = clone(sample)
+  v2.finalAnswers[0].answers.find(a => a.questionId === 'Q2').reasons.push({ text: 'L-1 来源单一，不采信', factIds: ['L-1'], use: '反驳' })
+  v2.finalAnswers[1].answers.find(a => a.questionId === 'Q2').reasons.push({ text: '订单数据未经核实', factIds: ['L-1'], use: '反驳' })
+  v2.answers[0].answers.find(a => a.questionId === 'Q2').reasons.push({ text: 'L-1 来源单一，不采信', factIds: ['L-1'], use: '反驳' })
+  const entry = row(buildRejectedLedger(v2), 'fact:L-1')
+  assert.equal(entry.kind, '证据')
+  assert.equal(entry.by, '议员反驳')
+  assert.equal(entry.verdict, '议员不采信')
+  assert.equal(entry.who, '甲、乙')
+  assert.equal(entry.steps.length, 2, 'the same reason repeated across rounds counts once')
+  assert.deepEqual(entry.questionIds, ['Q2'])
+})
+
+test('a response that accepted the challenge but kept its choice sets the responder argument aside', () => {
+  const v2 = clone(sample)
+  Object.assign(v2.crossExams[0], { stance: '接受', reply: '乙：承认依据不足。' })
+  const entry = row(buildRejectedLedger(v2), 'exam:1:Q2:甲>乙')
+  assert.equal(entry.by, '质询')
+  assert.equal(entry.verdict, '被质询者接受')
+  assert.equal(entry.who, '乙')
+  assert.match(entry.claim, /订单规模80亿元/)
+  assert.match(entry.detail, /甲质询：甲：请说明你的判断依据哪条事实。；乙回应：乙：承认依据不足。/)
+})
