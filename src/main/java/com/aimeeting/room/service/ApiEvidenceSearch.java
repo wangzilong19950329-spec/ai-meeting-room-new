@@ -179,13 +179,18 @@ public class ApiEvidenceSearch {
         return new SideResult(side, check.status, check.problems, check.values, extraction, pages);
     }
 
-    /** A figure only one side checked goes to the other side's review before the packet is built. */
+    /**
+     * A figure only one side checked goes to the other side's review before the packet is built, and so does a
+     * figure both sides took from the same page: that is one source, and a stale page misleads both alike.
+     */
     private JSONObject finish(String requestId, Run run, SideResult ra, SideResult rb) {
         Review review = null;
         try {
             if (ra.verified() != rb.verified()) {
                 SideResult checked = ra.verified() ? ra : rb;
-                review = run.review((checked == ra ? rb : ra).side, checked);
+                review = run.review((checked == ra ? rb : ra).side, checked, false);
+            } else if (ra.verified() && agreeing(ra, rb) && sharedPage(ra, rb) != null) {
+                review = run.review(rb.side, ra, true);
             }
         } catch (BalanceExhausted empty) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
@@ -212,6 +217,18 @@ public class ApiEvidenceSearch {
         };
     }
 
+    private static boolean agreeing(SideResult a, SideResult b) {
+        return SourceQuoteCheck.agree(a.values, a.unit(), b.values, b.unit());
+    }
+
+    /** A page both sides quoted, or null when their quotes come from different pages. */
+    private static String sharedPage(SideResult a, SideResult b) {
+        for (Object url : a.quotedUrls()) {
+            if (b.quotedUrls().contains(url)) return (String) url;
+        }
+        return null;
+    }
+
     private JSONObject packet(String requestId, Run run, SideResult a, SideResult b, Review review) {
         JSONObject packet = new JSONObject(true);
         packet.put("schemaVersion", "general.evidence-search.v1");
@@ -222,9 +239,20 @@ public class ApiEvidenceSearch {
         JSONArray leads = new JSONArray();
         String status = "UNVERIFIED";
         if (a.verified() && b.verified()) {
-            if (SourceQuoteCheck.agree(a.values, a.unit(), b.values, b.unit())) {
+            String shared = sharedPage(a, b);
+            if (agreeing(a, b) && shared == null) {
                 status = "CROSS_CHECKED";
                 claims.add(fact(a, b, "INDEPENDENT"));
+            } else if (agreeing(a, b) && review.confirms(a)) {
+                status = "CROSS_CHECKED";
+                claims.add(fact(a, review.result, "SHARED_PAGE_REVIEWED"));
+            } else if (agreeing(a, b) && review.contradicts(a)) {
+                String conflict = "复核模型从原文读到不同的数值：" + a.describeValue() + " 与 "
+                        + review.result.describeValue() + "；复核理由：" + review.reason;
+                leads.add(lead(a, "L1", conflict));
+                leads.add(lead(review.result, "L2", conflict));
+            } else if (agreeing(a, b)) {
+                leads.add(lead(a, "L1", "两个模型引了同一页面（" + shared + "），只算一个来源；" + review.describe()));
             } else {
                 String conflict = "两个模型从原文读到的数值不一致：A=" + a.describeValue() + "，B=" + b.describeValue();
                 leads.add(lead(a, "L1", conflict));
@@ -569,7 +597,7 @@ public class ApiEvidenceSearch {
          * The model that did not check the figure reads the pages it was quoted from, may search for a primary
          * source or a newer release, and goes through the checklist. A failed call leaves the lead as it was.
          */
-        Review review(Side reviewer, SideResult checked) {
+        Review review(Side reviewer, SideResult checked, boolean searchBeyond) {
             String claim = checked.describeValue() + "：" + checked.answer().getString("statement");
             StringBuilder quotes = new StringBuilder();
             for (Object item : checked.quotes()) {
@@ -585,7 +613,10 @@ public class ApiEvidenceSearch {
                 for (SourceQuoteCheck.Page page : checked.pages) {
                     if (cited.contains(page.url)) pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
                 }
-                for (SourceQuoteCheck.Page page : gather(reviewer, strings(plan, "queries", 2), new HashSet<>(cited), FOLLOW_UP_PAGES)) {
+                List<String> queries = strings(plan, "queries", 2);
+                // A shared page cannot show that a newer release exists, so that review always looks further.
+                if (searchBeyond && queries.isEmpty()) queries = List.of(question);
+                for (SourceQuoteCheck.Page page : gather(reviewer, queries, new HashSet<>(cited), FOLLOW_UP_PAGES)) {
                     pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
                 }
                 JSONObject reply = ask(reviewer, "review", REVIEW_PROMPT.replace("{asof}", asOf).replace("{question}", question)

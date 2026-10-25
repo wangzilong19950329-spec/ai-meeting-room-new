@@ -34,6 +34,10 @@ class ApiEvidenceSearchTest {
     private static final String PAGE_TEXT = "# 美元指数23日上涨\n\n新华社纽约10月23日电 美元指数23日上涨。衡量美元对六种主要货币的美元指数"
             + "当天上涨0\\.2%，在汇市尾市收于101\\.811。\n\n另据报道，美元指数23日尾盘报98\\.0。";
     private static final String QUOTE = "美元指数23日上涨。衡量美元对六种主要货币的美元指数当天上涨0.2%，在汇市尾市收于101.811。";
+    /** A second page with the same figure, so two models can quote it from different sources. */
+    private static final String WIRE = "https://wire.example/dxy";
+    private static final String WIRE_TEXT = "# 纽约汇市\n\n纽约汇市10月23日尾盘，美元指数收于101.811。";
+    private static final String WIRE_QUOTE = "纽约汇市10月23日尾盘，美元指数收于101.811。";
 
     private final FakeApi api = new FakeApi();
 
@@ -57,7 +61,11 @@ class ApiEvidenceSearchTest {
     }
 
     private static String review(String verdict, String reason, String value, String quote) {
-        JSONObject reply = value == null ? new JSONObject(true) : JSON.parseObject(answer(value, quote));
+        return review(verdict, reason, value, quote, "P1");
+    }
+
+    private static String review(String verdict, String reason, String value, String quote, String page) {
+        JSONObject reply = value == null ? new JSONObject(true) : JSON.parseObject(answer(value, quote, page));
         if (value == null) reply.put("answer", null);
         reply.put("verdict", verdict);
         reply.put("reason", reason);
@@ -65,6 +73,10 @@ class ApiEvidenceSearchTest {
     }
 
     private static String answer(String value, String quote) {
+        return answer(value, quote, "P1");
+    }
+
+    private static String answer(String value, String quote, String page) {
         JSONObject extraction = new JSONObject(true);
         JSONObject answer = new JSONObject(true);
         answer.put("value", value);
@@ -73,7 +85,7 @@ class ApiEvidenceSearchTest {
         answer.put("statement", "10月23日美元指数收于" + value);
         extraction.put("answer", answer);
         JSONObject cited = new JSONObject(true);
-        cited.put("page", "P1");
+        cited.put("page", page);
         cited.put("text", quote);
         extraction.put("quotes", List.of(cited));
         extraction.put("components", List.of());
@@ -105,12 +117,14 @@ class ApiEvidenceSearchTest {
     @Test
     void twoModelsQuotingTheSameFigureFromTheirOwnPagesMakeAFactAndEveryRequestIsSummarised() {
         api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
-        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"), null));
 
         JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
         assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
         assertEquals("INDEPENDENT", packet.getJSONArray("claims").getJSONObject(0).getString("agreement"));
+        assertFalse(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("逐项检查")),
+                "agreement from two different pages needs no review");
         MeetingReviewedEvidenceService.ReviewedEvidence accepted =
                 MeetingReviewedEvidenceService.acceptPacket(packet, "meeting-a", QUESTION);
         assertEquals("api-two-model-reviewed", accepted.results.get(0).provider);
@@ -175,6 +189,35 @@ class ApiEvidenceSearchTest {
         assertEquals("API_SEARCH_MODEL_MISSING", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
                 () -> new ApiEvidenceSearch(empty, api.base(), "deepseek-v4-pro", "deepseek-v4-pro", "",
                         "gpt-5.6-luna", "").search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+    }
+
+    @Test
+    void twoModelsQuotingOnePageAreOneSourceAndMakeAFactOnlyThroughAReviewThatSearchesAgain() {
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE),
+                review("CONFIRM", "收盘价，日期一致，没有更新的数据", "101.811", WIRE_QUOTE, "P2")));
+
+        JSONObject confirmed = search().search("meeting-a", QUESTION, ASOF, 60_000);
+
+        assertEquals("CROSS_CHECKED", confirmed.getString("status"), confirmed.toJSONString());
+        assertEquals("SHARED_PAGE_REVIEWED", confirmed.getJSONArray("claims").getJSONObject(0).getString("agreement"));
+        String reviewPrompt = api.prompts.get("gpt-5.6-luna").stream().filter(p -> p.contains("逐项检查")).findFirst().orElseThrow();
+        assertTrue(reviewPrompt.contains(WIRE), "the review searched beyond the shared page: " + reviewPrompt);
+        assertEquals("api-two-model-reviewed", MeetingReviewedEvidenceService.acceptPacket(confirmed,
+                "meeting-a", QUESTION).results.get(0).provider);
+
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE), review("UNSURE", "看不出有没有更新的一期", null, null)));
+        JSONObject unsure = search().search("meeting-a", QUESTION, ASOF, 60_000);
+        assertEquals("UNVERIFIED", unsure.getString("status"), unsure.toJSONString());
+        JSONArray lead = unsure.getJSONArray("provisionalClaims");
+        assertEquals(1, lead.size(), lead.toJSONString());
+        assertTrue(lead.getJSONObject(0).getString("limitation").contains("同一页面")
+                && lead.getJSONObject(0).getString("limitation").contains("看不出有没有更新的一期"), lead.toJSONString());
+
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", QUOTE), review("CONTRADICT", "有更新的一期", "98.0", "美元指数23日尾盘报98.0")));
+        JSONArray two = search().search("meeting-a", QUESTION, ASOF, 60_000).getJSONArray("provisionalClaims");
+        assertEquals(2, two.size(), two.toJSONString());
+        assertTrue(two.getJSONObject(0).getString("limitation").contains("复核"), two.toJSONString());
     }
 
     @Test
@@ -265,7 +308,9 @@ class ApiEvidenceSearchTest {
                         + "{\"title\":\"美元指数23日上涨\",\"url\":\"" + PAGE + "\",\"date\":\"2026-10-23T16:00:00+00:00\","
                         + "\"rerank_score\":2.5,\"authority\":3},"
                         + "{\"title\":\"后来的报道\",\"url\":\"" + LATE + "\",\"date\":\"2026-10-26T16:00:00+00:00\","
-                        + "\"rerank_score\":2.9,\"authority\":3}]}");
+                        + "\"rerank_score\":2.9,\"authority\":3},"
+                        + "{\"title\":\"纽约汇市\",\"url\":\"" + WIRE + "\",\"date\":\"2026-10-23T16:00:00+00:00\","
+                        + "\"rerank_score\":2.0,\"authority\":3}]}");
             });
             server.createContext("/v1/tools/fetch", exchange -> {
                 JSONObject body = body(exchange);
@@ -273,13 +318,13 @@ class ApiEvidenceSearchTest {
                     fetched.add(body.getString("url"));
                     toolKeys.add(exchange.getRequestHeaders().getFirst("Authorization"));
                 }
-                if (!PAGE.equals(body.getString("url"))) {
+                if (!PAGE.equals(body.getString("url")) && !WIRE.equals(body.getString("url"))) {
                     send(exchange, 404, "{}");
                     return;
                 }
                 JSONObject page = new JSONObject(true);
                 page.put("title", "美元指数23日上涨");
-                page.put("content", PAGE_TEXT);
+                page.put("content", PAGE.equals(body.getString("url")) ? PAGE_TEXT : WIRE_TEXT);
                 send(exchange, 200, page.toJSONString());
             });
             server.createContext("/v1/chat/completions", exchange -> {
