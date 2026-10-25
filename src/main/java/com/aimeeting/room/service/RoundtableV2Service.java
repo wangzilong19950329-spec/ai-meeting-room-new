@@ -1236,8 +1236,10 @@ public class RoundtableV2Service {
 
     /**
      * Before answering, a member asks for whatever its lens still needs, as many questions as it wants, for up
-     * to three rounds. Questions already answered by an existing fact (any member's) reuse it; only the rest
-     * go through reviewed search. Returns null when the meeting stopped.
+     * to three rounds. A question an existing verified fact (any member's) answers reuses it. One that only a
+     * low-confidence fact answers gets that fact as a lead: the member sees it, may rely on it as low-confidence,
+     * or asks the same question again to search for itself. The rest go through reviewed search. Returns null when
+     * the meeting stopped.
      */
     private JSONObject research(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
                                 AiMeetingMember member) {
@@ -1246,6 +1248,7 @@ public class RoundtableV2Service {
         JSONArray own = new JSONArray();
         List<String> visible = new ArrayList<>();
         List<String> asked = new ArrayList<>();
+        Map<String, List<String>> leads = new LinkedHashMap<>();
         JSONArray rounds = new JSONArray();
         int[] next = {maxIndex(pool, "F"), maxIndex(pool, "L"), maxIndex(pool, "G")};
         for (int round = 1; round <= MAX_RESEARCH_ROUNDS; round++) {
@@ -1258,14 +1261,19 @@ public class RoundtableV2Service {
             }
             List<String> questions;
             try {
-                questions = researchQuestions(meetingId, card, seen, asked, member);
+                questions = researchQuestions(meetingId, card, seen, asked, leads, member);
             } catch (ModelUnavailable unavailable) {
                 // Not stored: answering will hit the same failure and the meeting decides there; a resume retries.
                 return researchRecord(member, rounds, own, visible);
             }
             if (questions.isEmpty()) break;
             asked.addAll(questions);
-            Map<Integer, List<String>> existing = matchExisting(meetingId, concat(pool, own), questions);
+            // A lead asked again is searched as asked: matching it would only find the same lead.
+            List<String> toMatch = new ArrayList<>();
+            for (String question : questions) if (!leads.containsKey(question)) toMatch.add(question);
+            Map<Integer, List<String>> matched = toMatch.isEmpty() ? Map.of() : matchExisting(meetingId, concat(pool, own), toMatch);
+            Map<String, JSONObject> byId = new HashMap<>();
+            for (Object item : concat(pool, own)) byId.put(((JSONObject) item).getString("id"), (JSONObject) item);
             JSONArray lines = new JSONArray();
             JSONObject roundRecord = new JSONObject(true);
             roundRecord.put("round", round);
@@ -1274,8 +1282,16 @@ public class RoundtableV2Service {
                 String question = questions.get(i);
                 JSONObject line = new JSONObject(true);
                 line.put("question", question);
-                List<String> reused = existing.get(i + 1);
-                if (reused != null) {
+                List<String> leadIds = leads.remove(question);
+                List<String> reused = leadIds != null ? null : matched.get(toMatch.indexOf(question) + 1);
+                boolean lowConfidence = reused != null
+                        && reused.stream().anyMatch(id -> "L".equals(byId.get(id) == null ? null : byId.get(id).getString("tier")));
+                if (reused != null && lowConfidence) {
+                    line.put("leads", reused);
+                    for (String id : reused) if (!visible.contains(id)) visible.add(id);
+                    leads.put(question, reused);
+                    asked.remove(question);
+                } else if (reused != null) {
                     line.put("reused", reused);
                     for (String id : reused) if (!visible.contains(id)) visible.add(id);
                 } else {
@@ -1288,6 +1304,7 @@ public class RoundtableV2Service {
                         visible.add(((JSONObject) item).getString("id"));
                     }
                     line.put("searched", ids);
+                    if (leadIds != null) line.put("independentOf", leadIds);
                 }
                 lines.add(line);
                 publishLive(meetingId, member, rounds, roundRecord, own, visible);
@@ -1322,10 +1339,17 @@ public class RoundtableV2Service {
     }
 
     private List<String> researchQuestions(Long meetingId, JSONObject card, JSONArray seen, List<String> asked,
-                                           AiMeetingMember member) {
+                                           Map<String, List<String>> leads, AiMeetingMember member) {
         String system = memberSystem(member) + "作答之前，你可以按自己的分析视角自行查资料。只输出 JSON。";
         StringBuilder prompt = new StringBuilder(cardAndFacts(card, seen));
         if (!asked.isEmpty()) prompt.append("\n【你已经查过的问题】\n").append(String.join("\n", asked)).append("\n");
+        if (!leads.isEmpty()) {
+            prompt.append("\n【低置信线索（未核原文）】下面的问题已有别人找到的低置信资料（见事实底稿），可以直接引用并按低置信对待；")
+                    .append("如果要独立核实，就把这个问题原样再提一次，会重新搜索：\n");
+            for (Map.Entry<String, List<String>> lead : leads.entrySet()) {
+                prompt.append(lead.getKey()).append(" → ").append(String.join("、", lead.getValue())).append("\n");
+            }
+        }
         prompt.append("\n【查资料】从你的分析视角出发，为了回答上面的子问题，你还需要查哪些资料？需要多少就列多少；")
                 .append("每题只问一个可以核实的事实，只问截至日期前已经公开的信息，不要重复上面已有的资料和你查过的问题。")
                 .append("已经足够就返回空数组。只输出 JSON：{\"questions\":[\"\"]}");

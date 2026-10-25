@@ -282,18 +282,24 @@ function interventionView(item) {
 
 /** One member's own evidence questions: what an existing fact already answered and what was searched. */
 function researchView(record) {
-  const questions = (record.rounds || []).flatMap(round => (round.questions || []).map(line => ({
-    question: line.question,
-    sourceText: line.reused
-      ? `复用 ${line.reused.join('、')}`
-      : `新查 → ${(line.searched || []).join('、')}${(line.searched || []).every(id => id.startsWith('G-')) ? '（未查到）' : ''}`
-  })))
-  const reused = questions.filter(q => q.sourceText.startsWith('复用')).length
+  const lines = (record.rounds || []).flatMap(round => round.questions || [])
+  const questions = lines.map(line => ({ question: line.question, sourceText: researchSource(line) }))
+  const reused = lines.filter(line => line.reused).length
+  const leads = lines.filter(line => line.leads).length
   let summaryText = questions.length
-    ? `问了 ${questions.length} 题：复用已有资料 ${reused} 题，新查 ${questions.length - reused} 题`
+    ? `问了 ${questions.length} 题：复用已有资料 ${reused} 题，` + (leads ? `低置信线索 ${leads} 题，` : '')
+      + `新查 ${questions.length - reused - leads} 题`
     : '没有追加取证'
   if (record.inProgress) summaryText = `进行中：第 ${(record.rounds || []).length} 轮，已问 ${questions.length} 题`
   return { memberName: record.memberName, summaryText, questions }
+}
+
+// A low-confidence fact someone else found is only a lead; asking again searches independently of it.
+function researchSource(line) {
+  if (line.reused) return `复用 ${line.reused.join('、')}`
+  if (line.leads) return `低置信线索 ${line.leads.join('、')}（未核原文）`
+  const found = (line.searched || []).join('、') + ((line.searched || []).every(id => id.startsWith('G-')) ? '（未查到）' : '')
+  return line.independentOf ? `独立复搜 → ${found}（线索 ${line.independentOf.join('、')}）` : `新查 → ${found}`
 }
 
 /**

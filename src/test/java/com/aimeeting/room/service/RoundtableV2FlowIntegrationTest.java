@@ -430,6 +430,45 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(!memberPrompt(fixture, "divergence:丙").contains("出货同比增长20%"));
     }
 
+    // A low-confidence fact someone else found is a lead, not an answer: the member sees it and decides whether to
+    // search for itself. A verified fact is still reused.
+    @Test
+    void aLowConfidenceMatchIsALeadTheMemberMaySearchAgainWhileAVerifiedMatchIsReused() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新订单规模是多少？\",\"2025年营收是多少？\"]}",
+                "{\"questions\":[\"最新订单规模是多少？\"]}",
+                "{\"questions\":[]}")));
+        fixture.matchReplies.add("{\"matches\":[{\"index\":1,\"factIds\":[\"L-1\"]},{\"index\":2,\"factIds\":[\"F-1\"]}]}");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        // The base fact L-1 did not come through this search; the one search is 甲's own, made after seeing the lead.
+        verify(fixture.reviewed, times(1)).search(anyString(), org.mockito.ArgumentMatchers.contains("订单规模"),
+                anyString(), anyLong());
+        JSONArray rounds = researchOf(controller.getRoundtableV2(meetingId).getData(), "甲").getJSONArray("rounds");
+        JSONArray first = rounds.getJSONObject(0).getJSONArray("questions");
+        assertEquals(List.of("L-1"), first.getJSONObject(0).getJSONArray("leads").toJavaList(String.class), first.toJSONString());
+        assertTrue(first.getJSONObject(0).get("reused") == null, first.toJSONString());
+        assertEquals(List.of("F-1"), first.getJSONObject(1).getJSONArray("reused").toJavaList(String.class));
+        JSONObject again = rounds.getJSONObject(1).getJSONArray("questions").getJSONObject(0);
+        assertEquals(List.of("L-1"), again.getJSONArray("independentOf").toJavaList(String.class), again.toJSONString());
+        assertFalse(again.getJSONArray("searched").isEmpty(), again.toJSONString());
+        List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
+        assertTrue(plans.get(1).contains("【低置信线索（未核原文）】") && plans.get(1).contains("最新订单规模是多少？ → L-1"), plans.get(1));
+    }
+
+    private static JSONObject researchOf(RoundtableV2ViewVO view, String memberName) {
+        for (Object item : view.getResearch()) {
+            if (memberName.equals(((JSONObject) item).getString("memberName"))) return (JSONObject) item;
+        }
+        throw new AssertionError("no research by " + memberName);
+    }
+
     @Test
     void theMatcherCannotPassOffAMissingOrGapFactAsAnAnswer() {
         Fixture fixture = new Fixture();

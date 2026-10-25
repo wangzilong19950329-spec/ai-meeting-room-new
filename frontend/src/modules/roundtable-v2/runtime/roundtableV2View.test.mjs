@@ -729,3 +729,18 @@ test('each source-check row says why the fact was checked', () => {
   const checks = buildRoundtableV2View(v2, null).process.find(s => s.key === 'verify').checks
   assert.deepEqual(checks.map(c => c.triggerText), ['被引用；乙质疑：数量级可疑', '被引用'])
 })
+
+test('a low-confidence match shows as a lead, and asking again shows as an independent search', () => {
+  const v2 = clone(sample)
+  v2.research = [{ memberName: '甲', rounds: [
+    { round: 1, questions: [{ question: '最新订单规模是多少？', leads: ['L-1'] }, { question: '2025年营收是多少？', reused: ['F-1'] }] },
+    { round: 2, questions: [{ question: '最新订单规模是多少？', searched: ['L-2'], independentOf: ['L-1'] }] }
+  ] }]
+  const [research] = buildRoundtableV2View(v2, null).research
+  assert.equal(research.summaryText, '问了 3 题：复用已有资料 1 题，低置信线索 1 题，新查 1 题')
+  assert.deepEqual(research.questions.map(q => q.sourceText), [
+    '低置信线索 L-1（未核原文）',
+    '复用 F-1',
+    '独立复搜 → L-2（线索 L-1）'
+  ])
+})
