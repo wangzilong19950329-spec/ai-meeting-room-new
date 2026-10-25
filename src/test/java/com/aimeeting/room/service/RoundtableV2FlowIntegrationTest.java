@@ -1248,6 +1248,36 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(rewrite.contains("核对有争议的 L-1 不能单独作依据"), rewrite);
     }
 
+    // One model's checked quote proves the words are on the page, not that they answer the question's caliber; a
+    // source check, which also only compares the claim with a page, does not change that.
+    @Test
+    void aLeadOnlyOneModelCheckedStaysALeadAndCannotStandAloneAsSupport() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.VERIFIED, "在手订单约80亿元", "订单约80亿元");
+        org.mockito.Mockito.doAnswer(invocation -> apiLead(invocation.getArgument(0), invocation.getArgument(1),
+                invocation.getArgument(2), "在手订单约80亿元"))
+                .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("订单"), anyString(), anyLong());
+        fixture.answers("甲", usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "F-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "F-1"));
+        fixture.finalAnswers("甲",
+                usedAnswer("订单需求偏强", List.of("L-1"), "依据"),
+                usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertTrue(memberPrompt(fixture, "divergence:甲").contains("L-1 [低置信，只有一个模型核实，不能单独作依据]"),
+                memberPrompt(fixture, "divergence:甲"));
+        assertTrue(fixture.memberPrompts.stream().anyMatch(prompt -> prompt.startsWith("reestimate:甲|")
+                && prompt.contains("只有一个模型核实的 L-1 不能单独作依据")), "the lone-lead reason is sent back");
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject lead = factWithId(view.getFacts(), "L-1");
+        assertEquals("L", lead.getString("tier"), lead.toJSONString());
+        assertTrue(lead.getBooleanValue("singleModel"), lead.toJSONString());
+        assertEquals(CodexSourceVerifier.VERIFIED, lead.getJSONObject("sourceCheck").getString("status"));
+    }
+
     @Test
     void anAppealTheRecheckDoesNotSupportLeavesTheVerdictStanding() {
         Fixture fixture = new Fixture();

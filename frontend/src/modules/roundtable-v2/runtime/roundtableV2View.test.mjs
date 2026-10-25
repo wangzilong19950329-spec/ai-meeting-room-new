@@ -745,6 +745,18 @@ test('a low-confidence match shows as a lead, and asking again shows as an indep
   ])
 })
 
+test('a lead only one model checked is marked as such, and a source check does not lift that', () => {
+  const v2 = clone(sample)
+  const verified = { factId: 'L-8', status: 'VERIFIED', statement: '在手订单约80亿元', quote: '订单约80亿元', sourceUrl: 'https://example.org/o', publishedAt: '2026-10-20' }
+  v2.facts.push({ id: 'L-8', tier: 'L', question: '最新订单规模是多少？', statement: '在手订单约80亿元', singleModel: true, sourceCheck: verified })
+  v2.facts.push({ id: 'L-9', tier: 'L', question: '最新订单规模是多少？', statement: '在手订单约80亿元', singleModel: true, limitation: '只有一个模型从原文核实' })
+  const view = buildRoundtableV2View(v2, null)
+  const checked = view.facts.find(f => f.id === 'L-8')
+  assert.deepEqual(checked.badges, ['低置信', '单模型核实', '原文核实'])
+  assert.equal(checked.note, '原文（2026-10-20）：“订单约80亿元”；只有一个模型核实口径，不能单独作依据')
+  assert.deepEqual(view.facts.find(f => f.id === 'L-9').badges, ['低置信', '单模型核实'])
+})
+
 test('a contested verdict shows who appealed and what the recheck found, and a disputed fact says so', () => {
   const v2 = clone(sample)
   const disputed = {

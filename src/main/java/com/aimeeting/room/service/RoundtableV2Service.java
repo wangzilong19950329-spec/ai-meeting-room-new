@@ -62,6 +62,8 @@ public class RoundtableV2Service {
     static final String SOURCE_CHECK = "SOURCE_CHECK";
     static final String APPEAL = "APPEAL";
     static final String DISPUTED = "DISPUTED";
+    /** Only one model's quote was checked against the page: it may support a reason only together with another fact. */
+    static final String SINGLE_MODEL = "SINGLE_MODEL";
     static final String REVIEW_SOURCE = "REVIEW_SOURCE";
     /** Stored on the parent, one per review, with the review meeting id as member id. */
     static final String REVIEW_CHILD = "REVIEW_CHILD";
@@ -1207,6 +1209,7 @@ public class RoundtableV2Service {
         }
         JSONArray sources = claim.getJSONArray("sourceUrls");
         if (sources != null && !sources.isEmpty()) fact.put("source", sources.getString(0));
+        if (MeetingReviewedEvidenceService.API_ONE_MODEL.equals(claim.getString("reviewMethod"))) fact.put("singleModel", true);
         return fact;
     }
 
@@ -1601,6 +1604,7 @@ public class RoundtableV2Service {
             JSONObject fact = (JSONObject) item;
             if (fact.getBooleanValue("disputed")) standing.put(fact.getString("id"), DISPUTED);
             else if (isRejectedBySource(sourceCheckStatus(fact))) standing.put(fact.getString("id"), REBUT);
+            else if (fact.getBooleanValue("singleModel")) standing.put(fact.getString("id"), SINGLE_MODEL);
         }
         return standing;
     }
@@ -1627,7 +1631,11 @@ public class RoundtableV2Service {
             String tier = fact.getString("tier");
             String checked = sourceCheckStatus(fact);
             boolean disputed = fact.getBooleanValue("disputed");
-            sb.append(fact.getString("id")).append(" [").append(disputed ? "核对有争议，不能单独作依据" : factLabel(tier, checked)).append("] ");
+            String label = disputed ? "核对有争议，不能单独作依据" : factLabel(tier, checked);
+            if (!disputed && !isRejectedBySource(checked) && fact.getBooleanValue("singleModel")) {
+                label += "，只有一个模型核实，不能单独作依据";
+            }
+            sb.append(fact.getString("id")).append(" [").append(label).append("] ");
             if ("G".equals(tier)) {
                 sb.append(fact.getString("question")).append("（未能核实）");
             } else {
@@ -1732,6 +1740,9 @@ public class RoundtableV2Service {
                     }
                     if (!cited.isEmpty() && cited.stream().allMatch(id -> DISPUTED.equals(standing.get(String.valueOf(id))))) {
                         problems.add("核对有争议的 " + String.join("、", cited.toJavaList(String.class)) + " 不能单独作依据：要和其他事实一起用");
+                    } else if (!cited.isEmpty() && cited.stream().allMatch(id -> DISPUTED.equals(standing.get(String.valueOf(id)))
+                            || SINGLE_MODEL.equals(standing.get(String.valueOf(id))))) {
+                        problems.add("只有一个模型核实的 " + String.join("、", cited.toJavaList(String.class)) + " 不能单独作依据：要和其他事实一起用");
                     }
                 }
                 String gated = gateNumbers(text, corpora);
@@ -2590,7 +2601,8 @@ public class RoundtableV2Service {
                 checked.add(copy);
                 continue;
             }
-            if (CodexSourceVerifier.VERIFIED.equals(status)) {
+            // A source check compares a claim with a page; it cannot tell that one model's figure answers the question.
+            if (CodexSourceVerifier.VERIFIED.equals(status) && !copy.getBooleanValue("singleModel")) {
                 copy.put("statement", check.getString("statement"));
                 for (String key : List.of("value", "unit", "period", "scope")) copy.remove(key);
                 copy.remove("confidenceScore");

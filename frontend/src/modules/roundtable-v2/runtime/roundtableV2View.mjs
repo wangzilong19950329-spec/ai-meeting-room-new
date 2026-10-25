@@ -172,6 +172,7 @@ function factRow(fact, fromTopUp) {
   if (fact.tier === 'F' && fact.singleSource) badges.push('东财单源')
   if (fact.referenceClass) badges.push('参照类')
   if (fact.tier === 'L') badges.push('低置信')
+  if (fact.singleModel) badges.push('单模型核实')
   if (fact.disputed) badges.push('核对有争议')
   else if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
   if (fact.corrects) badges.push(`原文对 ${fact.corrects} 的说法`)
@@ -199,7 +200,10 @@ function factNote(fact) {
     return `第一次核对：${SOURCE_CHECK_LABELS[check.status] || check.status}；议员异议后复核：`
       + `${SOURCE_CHECK_LABELS[check.appeal.recheck?.status] || check.appeal.recheck?.status}。两次结论不一致，不能单独作依据`
   }
-  if (check?.status === 'VERIFIED') return `原文（${check.publishedAt}）：“${check.quote}”`
+  if (check?.status === 'VERIFIED') {
+    const quoted = `原文（${check.publishedAt}）：“${check.quote}”`
+    return fact.singleModel ? `${quoted}；只有一个模型核实口径，不能单独作依据` : quoted
+  }
   // A rejected claim keeps its own wording; what the source says is the fact with the same id plus R.
   if (check?.status === 'CONTRADICTED') return `原文（${check.publishedAt}）：“${check.quote}”；原文的说法见 ${fact.id}R`
   if (check?.status === 'EVENT_NOT_FOUND') return `${check.explanation || '原文里找不到这件事'}；原文说的另一件事见 ${fact.id}R`
