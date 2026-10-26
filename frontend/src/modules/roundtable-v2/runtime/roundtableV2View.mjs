@@ -74,7 +74,7 @@ export function buildRoundtableV2View(v2, usage) {
   const card = v2.issueCard
   const result = v2.result || null
   const questions = questionIndex(card, v2.outcomeQuestion)
-  const facts = factRows(v2.facts, v2.topUp)
+  const facts = factRows(v2.facts, v2.topUp, v2.factChecks)
   const factById = new Map(facts.map(fact => [fact.id, fact]))
   const crossExams = [
     ...(v2.crossExams || []).map(exam => crossExam(exam, 1)),
@@ -161,13 +161,24 @@ export function questionIndex(card, outcomeQuestion) {
   return index
 }
 
-function factRows(baseFacts, topUp) {
-  const rows = (baseFacts || []).map(fact => factRow(fact, false))
-  for (const fact of topUp?.added || []) rows.push(factRow(fact, true))
+function factRows(baseFacts, topUp, factChecks) {
+  // The last hand check of a held company figure is its current one.
+  const checks = {}
+  for (const check of factChecks || []) checks[check.factId] = check
+  const rows = (baseFacts || []).map(fact => factRow(fact, false, checks[fact.id]))
+  for (const fact of topUp?.added || []) rows.push(factRow(fact, true, checks[fact.id]))
   return rows
 }
 
-function factRow(fact, fromTopUp) {
+function handCheckOf(check) {
+  if (!check) return null
+  const label = check.verdict === 'WRONG'
+    ? `核对：错${check.turnedConclusion ? '（改变了结论方向）' : ''}`
+    : '核对：对'
+  return { verdict: check.verdict, label, note: check.note || '' }
+}
+
+function factRow(fact, fromTopUp, check) {
   const badges = []
   if (fact.tier === 'F' && fact.singleSource) badges.push('东财单源')
   if (fact.referenceClass) badges.push('参照类')
@@ -193,6 +204,8 @@ function factRow(fact, fromTopUp) {
     sourceText: isUrl ? hostOf(source) : source,
     sourceUrl: isUrl ? source : null,
     periodText: fact.period ? `期次 ${fact.period}` : null,
+    checkable: Boolean(fact.heldForReview),
+    handCheck: fact.heldForReview ? handCheckOf(check) : null,
     note: factNote(fact)
   }
 }

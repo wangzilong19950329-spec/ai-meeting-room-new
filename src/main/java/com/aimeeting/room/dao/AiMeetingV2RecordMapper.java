@@ -15,6 +15,9 @@ public interface AiMeetingV2RecordMapper {
 
     List<AiMeetingV2Record> selectByMeetingId(@Param("meetingId") Long meetingId);
 
+    /** Records of one kind across all meetings, oldest first, such as every hand check of a held figure. */
+    List<AiMeetingV2Record> selectByKindPrefix(@Param("prefix") String prefix);
+
     /** "count-maxId-totalPayloadLength" of a meeting's records: changes when one is added or rewritten. */
     String selectVersion(@Param("meetingId") Long meetingId);
 

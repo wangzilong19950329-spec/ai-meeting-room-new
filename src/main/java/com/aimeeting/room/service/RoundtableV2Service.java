@@ -75,6 +75,8 @@ public class RoundtableV2Service {
     static final String RESEARCH = "RESEARCH";
     static final String HUMAN = "HUMAN_";
     static final String LEDGER_MARK = "LEDGER_MARK_";
+    static final String FACT_CHECK = "FACT_CHECK_";
+    private static final List<String> FACT_VERDICTS = List.of("CORRECT", "WRONG");
     static final String SUPPORT = "依据";
     static final String REBUT = "反驳";
     /** How a cross-examination response opens: 【接受】, 【部分接受】 or 【反驳】. */
@@ -115,6 +117,9 @@ public class RoundtableV2Service {
     private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(13);
     /** Pre-meeting facts live in round 0 of the reviewed-search ledger. */
     private static final int FACT_BASE_ROUND = 0;
+    /** Which trial a hand check counts toward; changing what is held or accepted starts a new trial with a fresh count. */
+    @org.springframework.beans.factory.annotation.Value("${AI_MEETING_FACT_CHECK_TRIAL:2026-10-26-company}")
+    private String factCheckTrial = "2026-10-26-company";
     /** The search checks a figure's date by the question's type, so each evidence question names it. */
     static final String QUESTION_TYPES = "每道题开头标明题型：【当日】某一天的数值（写明哪一天，如“截至2026-10-23收盘”）；"
             + "【区间】两天之间的变化（写明起止日）；【最新】截至日期前已公布的最新一期数据；【预测】某一期发布的预测或指引（写明哪一期）。"
@@ -350,6 +355,94 @@ public class RoundtableV2Service {
      * or wrongly (RESTORED), with a note. Every mark is a new record, so a change of mind keeps its history and the
      * page's version stamp moves. The row's own text is kept with the mark in case the ledger is built differently later.
      */
+    /**
+     * A person's check of one company figure held during its trial: right or wrong, whether a wrong one turned a
+     * conclusion, and a note. Every check is a new record, so a change of mind keeps its history; the trial counts
+     * the latest check of each figure across meetings.
+     */
+    public JSONObject checkFact(Long meetingId, JSONObject request) {
+        if (recordMapper.selectOne(meetingId, FACT_BASE, MEETING_LEVEL) == null) throw new IllegalStateException("会议还没有事实底稿");
+        String factId = request == null ? null : request.getString("factId");
+        if (blank(factId)) throw new IllegalStateException("请指明要核对哪条事实");
+        JSONObject fact = null;
+        for (Object item : view(meetingId).getFacts()) {
+            if (factId.trim().equals(((JSONObject) item).getString("id"))) fact = (JSONObject) item;
+        }
+        if (fact == null) throw new IllegalStateException("找不到事实 " + factId.trim());
+        if (!fact.getBooleanValue("heldForReview")) throw new IllegalStateException(factId.trim() + " 不在验证期，不计入核对");
+        String verdict = request.getString("verdict") == null ? "" : request.getString("verdict").trim().toUpperCase();
+        if (!FACT_VERDICTS.contains(verdict)) throw new IllegalStateException("只能标为“对”或“错”");
+        String note = request.getString("note") == null ? "" : request.getString("note").trim();
+        if (note.length() > 1000) throw new IllegalStateException("备注不能超过 1000 字");
+        JSONObject check = new JSONObject(true);
+        check.put("factId", factId.trim());
+        check.put("verdict", verdict);
+        check.put("turnedConclusion", "WRONG".equals(verdict) && request.getBooleanValue("turnedConclusion"));
+        check.put("note", note);
+        for (String key : List.of("statement", "question", "period")) check.put(key, fact.getString(key));
+        check.put("trial", factCheckTrial);
+        check.put("checkedAt", java.time.Instant.now().toString());
+        AiMeetingV2Record record = new AiMeetingV2Record();
+        record.setMeetingId(meetingId);
+        record.setKind(FACT_CHECK + UUID.randomUUID().toString().substring(0, 8));
+        record.setMemberId(MEETING_LEVEL);
+        record.setPayload(JSON.toJSONString(check));
+        recordMapper.insert(record);
+        JSONObject result = new JSONObject(true);
+        result.put("check", check);
+        result.put("tally", factCheckTally());
+        return result;
+    }
+
+    /** The latest check of each held figure in the current trial, across meetings, and what the sequential test says. */
+    public JSONObject factCheckTally() {
+        Map<String, JSONObject> latest = new LinkedHashMap<>();
+        java.time.Instant first = null;
+        for (AiMeetingV2Record record : recordMapper.selectByKindPrefix(FACT_CHECK)) {
+            JSONObject check = JSON.parseObject(record.getPayload());
+            if (check == null || !factCheckTrial.equals(check.getString("trial"))) continue;
+            latest.put(record.getMeetingId() + ":" + check.getString("factId"), check);
+            java.time.Instant at = java.time.Instant.parse(check.getString("checkedAt"));
+            if (first == null || at.isBefore(first)) first = at;
+        }
+        int wrong = 0;
+        boolean turned = false;
+        for (JSONObject check : latest.values()) {
+            if ("WRONG".equals(check.getString("verdict"))) {
+                wrong++;
+                turned |= check.getBooleanValue("turnedConclusion");
+            }
+        }
+        long days = first == null ? 0 : java.time.Duration.between(first, java.time.Instant.now()).toDays();
+        JSONObject tally = trialDecision(latest.size(), wrong, turned, days);
+        tally.put("trial", factCheckTrial);
+        return tally;
+    }
+
+    /**
+     * The sequential test the 2026-10-26 roundtable fixed before any check: 3% wrong is acceptable, 12% is not,
+     * with 10% risk each way. A wrong figure that turned a conclusion stops the trial at once; at 60 checks or 30
+     * days without a decision the trial ends and company figures stay leads.
+     */
+    static JSONObject trialDecision(int checked, int wrong, boolean turnedConclusion, long days) {
+        double acceptable = 0.03;
+        double unacceptable = 0.12;
+        double risk = 0.10;
+        double evidence = wrong * Math.log(unacceptable / acceptable)
+                + (checked - wrong) * Math.log((1 - unacceptable) / (1 - acceptable));
+        String decision;
+        if (turnedConclusion || evidence >= Math.log((1 - risk) / risk)) decision = "STOP";
+        else if (evidence <= Math.log(risk / (1 - risk))) decision = "ACCEPT";
+        else if (checked >= 60 || days >= 30) decision = "CAPPED";
+        else decision = "CONTINUE";
+        JSONObject tally = new JSONObject(true);
+        tally.put("checked", checked);
+        tally.put("wrong", wrong);
+        tally.put("decision", decision);
+        tally.put("evidence", Math.round(evidence * 1000) / 1000.0);
+        return tally;
+    }
+
     public JSONObject markLedger(Long meetingId, JSONObject request) {
         if (loadObject(meetingId, RESULT, MEETING_LEVEL) == null) throw new IllegalStateException("会议结束后才能核对账本");
         String key = request == null ? null : request.getString("key");
@@ -752,6 +845,7 @@ public class RoundtableV2Service {
             else if (RESEARCH.equals(record.getKind())) view.getResearch().add(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(HUMAN)) view.getInterventions().add(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(LEDGER_MARK)) view.getLedgerMarks().add(JSON.parseObject(record.getPayload()));
+            else if (record.getKind().startsWith(FACT_CHECK)) view.getFactChecks().add(JSON.parseObject(record.getPayload()));
             else if (SOURCE_CHECK.equals(record.getKind())) view.setSourceCheck(JSON.parseObject(record.getPayload()));
             else if (REVIEW_SOURCE.equals(record.getKind())) view.setReview(JSON.parseObject(record.getPayload()));
             else if (REVIEW_CHILD.equals(record.getKind())) view.getReviews().add(JSON.parseObject(record.getPayload()));

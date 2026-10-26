@@ -339,12 +339,28 @@
         <template #title>
           事实底稿 · 已核实 {{ view.factCounts.F }} · 低置信 {{ view.factCounts.L }} · 缺口 {{ view.factCounts.G }}
         </template>
+        <div v-if="factTally" class="v2-muted">
+          公司类数据验证期：累计核对 {{ factTally.checked }} 条，错 {{ factTally.wrong }} 条 · {{ trialLabel(factTally.decision) }}
+        </div>
         <div v-for="fact in view.facts" :key="fact.id" class="v2-fact">
           <el-tag size="small" :type="tierType(fact.tier)" class="v2-fact-id">{{ fact.id }}</el-tag>
           <div class="v2-fact-body">
             <div>
               {{ fact.text }}
               <el-tag v-for="badge in fact.badges" :key="badge" size="small" :type="badgeType(badge)" effect="plain" class="v2-badge">{{ badge }}</el-tag>
+            </div>
+            <div v-if="fact.checkable" class="v2-ledger-mark">
+              <el-tag size="small" effect="plain" :type="fact.handCheck ? (fact.handCheck.verdict === 'WRONG' ? 'danger' : 'success') : 'info'">
+                {{ fact.handCheck ? fact.handCheck.label : '待核对' }}
+              </el-tag>
+              <span v-if="fact.handCheck?.note" class="v2-muted">{{ fact.handCheck.note }}</span>
+              <el-input v-model="checkNotes[fact.id]" size="small" maxlength="1000" placeholder="备注（可选）：核对了哪份原文" class="v2-ledger-note" />
+              <el-checkbox v-model="checkTurned[fact.id]" size="small">错了且改变了结论方向</el-checkbox>
+              <el-button size="small" type="success" plain :loading="factCheckLoadingId === fact.id"
+                :disabled="Boolean(factCheckLoadingId) && factCheckLoadingId !== fact.id" @click="submitFactCheck(fact, 'CORRECT')">对</el-button>
+              <el-button size="small" type="danger" plain :loading="factCheckLoadingId === fact.id"
+                :disabled="Boolean(factCheckLoadingId) && factCheckLoadingId !== fact.id" @click="submitFactCheck(fact, 'WRONG')">错</el-button>
+              <span v-if="factCheckError?.factId === fact.id" class="v2-solo-error">{{ factCheckError.text }}</span>
             </div>
             <div class="v2-muted">
               <template v-if="fact.periodText">{{ fact.periodText }}<template v-if="fact.sourceText || fact.note"> · </template></template>
@@ -459,9 +475,40 @@ const props = defineProps({
   reviewError: { type: String, default: '' },
   // The ledger row whose mark is being saved, and the last failure as { key, text }.
   markLoadingKey: { type: String, default: '' },
-  markError: { type: Object, default: null }
+  markError: { type: Object, default: null },
+  factCheckLoadingId: { type: String, default: '' },
+  factCheckError: { type: Object, default: null },
+  factTally: { type: Object, default: null }
 })
-const emit = defineEmits(['request-solo', 'intervene', 'review', 'ledger-mark'])
+const emit = defineEmits(['request-solo', 'intervene', 'review', 'ledger-mark', 'fact-check'])
+
+const checkNotes = reactive({})
+const checkTurned = reactive({})
+watch(() => props.factCheckLoadingId, (now, before) => {
+  if (before && !now && props.factCheckError?.factId !== before) {
+    delete checkNotes[before]
+    delete checkTurned[before]
+  }
+})
+
+function submitFactCheck(fact, verdict) {
+  emit('fact-check', {
+    factId: fact.id,
+    verdict,
+    turnedConclusion: verdict === 'WRONG' && Boolean(checkTurned[fact.id]),
+    note: (checkNotes[fact.id] || '').trim()
+  })
+}
+
+const TRIAL_LABELS = {
+  CONTINUE: '继续核对',
+  ACCEPT: '已达采纳线，可以关掉验证期',
+  STOP: '已达关闭线，公司类数据保持只作线索',
+  CAPPED: '到了上限仍未采纳，公司类数据保持只作线索'
+}
+function trialLabel(decision) {
+  return TRIAL_LABELS[decision] || decision
+}
 
 // A row's note draft is cleared once its mark saved without an error.
 const markNotes = reactive({})

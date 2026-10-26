@@ -1309,6 +1309,55 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void aHandCheckOfAHeldCompanyFigureIsRecordedAndCountsTowardTheTrial() {
+        Object served = ReflectionTestUtils.getField(controller, "roundtableV2Service");
+        Object trial = ReflectionTestUtils.getField(served, "factCheckTrial");
+        ReflectionTestUtils.setField(served, "factCheckTrial", "test-" + meetingId);
+        try {
+            Fixture fixture = new Fixture();
+            org.mockito.Mockito.doAnswer(invocation -> apiHeld(invocation.getArgument(0), invocation.getArgument(1),
+                    invocation.getArgument(2), "在手订单约80亿元"))
+                    .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("订单"), anyString(), anyLong());
+            fixture.answers("甲", usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+            fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "F-1"));
+            fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "F-1"));
+            fixture.service.run(meetingId, EPOCH);
+
+            assertEquals(java.util.Optional.of("F-1 不在验证期，不计入核对"), factCheckRefusal(factCheck("F-1", "CORRECT", false, "")));
+            assertEquals(java.util.Optional.of("找不到事实 L-99"), factCheckRefusal(factCheck("L-99", "CORRECT", false, "")));
+            assertEquals(java.util.Optional.of("只能标为“对”或“错”"), factCheckRefusal(factCheck("L-1", "MAYBE", false, "")));
+
+            controller.checkRoundtableV2Fact(meetingId, factCheck("L-1", "CORRECT", false, "核过原文"));
+            JSONObject second = controller.checkRoundtableV2Fact(meetingId, factCheck("L-1", "WRONG", true, "其实是上半年的数")).getData();
+
+            assertEquals("WRONG", second.getJSONObject("check").getString("verdict"));
+            JSONArray checks = controller.getRoundtableV2(meetingId).getData().getFactChecks();
+            assertEquals(2, checks.size(), "a change of mind keeps its history");
+            assertEquals("在手订单约80亿元", checks.getJSONObject(1).getString("statement"));
+            JSONObject tally = controller.getRoundtableV2FactCheckTally().getData();
+            assertEquals(1, tally.getIntValue("checked"), "only the latest check of a figure counts");
+            assertEquals(1, tally.getIntValue("wrong"));
+            assertEquals("STOP", tally.getString("decision"), "a wrong figure that turned a conclusion stops the trial");
+        } finally {
+            ReflectionTestUtils.setField(served, "factCheckTrial", trial);
+        }
+    }
+
+    private java.util.Optional<String> factCheckRefusal(JSONObject check) {
+        com.aimeeting.room.common.ApiResponse<JSONObject> response = controller.checkRoundtableV2Fact(meetingId, check);
+        return response.getCode() == 200 ? java.util.Optional.empty() : java.util.Optional.of(response.getMsg());
+    }
+
+    private static JSONObject factCheck(String factId, String verdict, boolean turnedConclusion, String note) {
+        JSONObject check = new JSONObject(true);
+        check.put("factId", factId);
+        check.put("verdict", verdict);
+        check.put("turnedConclusion", turnedConclusion);
+        check.put("note", note);
+        return check;
+    }
+
+    @Test
     void anAppealTheRecheckDoesNotSupportLeavesTheVerdictStanding() {
         Fixture fixture = new Fixture();
         fixture.checkSources();

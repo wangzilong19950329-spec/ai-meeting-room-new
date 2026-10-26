@@ -160,6 +160,23 @@ public class MeetingController {
         }
     }
 
+    /** 圆桌 v2：人工核对一条验证期的公司类数据，标为对 CORRECT 或错 WRONG（可注明改变了结论方向）并附备注；每次核对都留存 */
+    @PostMapping("/meetings/{id}/roundtable-v2/fact-checks")
+    public ApiResponse<com.alibaba.fastjson.JSONObject> checkRoundtableV2Fact(@PathVariable Long id,
+                                                                            @RequestBody com.alibaba.fastjson.JSONObject request) {
+        try {
+            return ApiResponse.ok(roundtableV2Service.checkFact(id, request));
+        } catch (IllegalStateException refused) {
+            return ApiResponse.fail(refused.getMessage());
+        }
+    }
+
+    /** 圆桌 v2：公司类数据验证期的累计核对结果和序贯判定（继续、采纳、关闭或到上限） */
+    @GetMapping("/roundtable-v2/fact-check-tally")
+    public ApiResponse<com.alibaba.fastjson.JSONObject> getRoundtableV2FactCheckTally() {
+        return ApiResponse.ok(roundtableV2Service.factCheckTally());
+    }
+
     /** 圆桌 v2：会后人工核对被否定账本的一行，标为确认否定 CONFIRMED 或恢复 RESTORED 并附备注；每次标记都留存 */
     @PostMapping("/meetings/{id}/roundtable-v2/ledger-marks")
     public ApiResponse<com.alibaba.fastjson.JSONObject> markRoundtableV2Ledger(@PathVariable Long id,

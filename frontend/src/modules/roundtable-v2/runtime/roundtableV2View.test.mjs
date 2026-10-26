@@ -777,6 +777,22 @@ test('a fact shows the period its figure covers, and one both models took from o
   assert.equal(buildRoundtableV2View(v2, null).facts.find(f => f.id === 'L-10').periodText, null)
 })
 
+test('a company figure on trial can be hand-checked and shows its latest check', () => {
+  const v2 = clone(sample)
+  v2.facts.push({ id: 'L-11', tier: 'L', question: '最新一期营销服务增速？', statement: '营销服务收入增长20.9%', heldForReview: true })
+  v2.factChecks = [
+    { factId: 'L-11', verdict: 'CORRECT', note: '先看了一眼' },
+    { factId: 'L-11', verdict: 'WRONG', turnedConclusion: true, note: '其实是上半年的数' }
+  ]
+  const view = buildRoundtableV2View(v2, null)
+  const fact = view.facts.find(f => f.id === 'L-11')
+  assert.equal(fact.checkable, true)
+  assert.deepEqual(fact.handCheck, { verdict: 'WRONG', label: '核对：错（改变了结论方向）', note: '其实是上半年的数' })
+  const plain = view.facts.find(f => f.id !== 'L-11')
+  assert.equal(plain.checkable, false)
+  assert.equal(plain.handCheck, null)
+})
+
 test('a contested verdict shows who appealed and what the recheck found, and a disputed fact says so', () => {
   const v2 = clone(sample)
   const disputed = {

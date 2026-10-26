@@ -68,6 +68,8 @@
           :members="meeting.members || []" :intervene-loading="interveneLoading" :intervene-error="interveneError"
           :intervene-version="interveneVersion" @intervene="handleIntervene"
           :mark-loading-key="markLoadingKey" :mark-error="markError" @ledger-mark="handleLedgerMark"
+          :fact-check-loading-id="factCheckLoadingId" :fact-check-error="factCheckError" :fact-tally="factTally"
+          @fact-check="handleFactCheck"
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview" />
         <el-card v-else-if="[1, 6].includes(meeting.status)" shadow="never" class="header-card">
           <span class="v2-waiting">主持人正在拟定问题卡…</span>
@@ -1963,7 +1965,10 @@ async function loadDetail(silent = false) {
     newIds.value = added
 
     meeting.value = data
-    if (data?.workflow?.templateKey === 'roundtable-v2') await loadRoundtableV2()
+    if (data?.workflow?.templateKey === 'roundtable-v2') {
+      await loadRoundtableV2()
+      if (!factTally.value) await loadFactTally()
+    }
     if (data?.workflow?.nodes?.length) {
       const existing = data.workflow.nodes.find(node => node.stageKey === selectedWorkflowNodeKey.value)
       if (!existing) {
@@ -2035,6 +2040,34 @@ async function handleLedgerMark(payload) {
     markError.value = { key: payload.key, text: failure?.msg || failure?.message || '保存失败，可以再试一次' }
   } finally {
     markLoadingKey.value = ''
+  }
+}
+
+// Hand checks of company figures on trial, and the trial's running decision across meetings.
+const factCheckLoadingId = ref('')
+const factCheckError = ref(null)
+const factTally = ref(null)
+
+async function loadFactTally() {
+  try {
+    const response = await meetingApi.getFactCheckTally()
+    factTally.value = response?.data || response || null
+  } catch {
+    factTally.value = null
+  }
+}
+
+async function handleFactCheck(payload) {
+  factCheckLoadingId.value = payload.factId
+  factCheckError.value = null
+  try {
+    await meetingApi.checkRoundtableV2Fact(meetingId, payload)
+    await loadRoundtableV2(true)
+    await loadFactTally()
+  } catch (failure) {
+    factCheckError.value = { factId: payload.factId, text: failure?.msg || failure?.message || '保存失败，可以再试一次' }
+  } finally {
+    factCheckLoadingId.value = ''
   }
 }
 

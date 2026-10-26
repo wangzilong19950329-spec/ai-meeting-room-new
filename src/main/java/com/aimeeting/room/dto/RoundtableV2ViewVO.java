@@ -45,4 +45,6 @@ public class RoundtableV2ViewVO {
     private JSONArray reviewHints = new JSONArray();
     /** A person's marks on the rejected ledger after the meeting, oldest first; the last mark of a row is current. */
     private JSONArray ledgerMarks = new JSONArray();
+    /** Hand checks of company figures held during their trial, oldest first; the last check of a fact is current. */
+    private JSONArray factChecks = new JSONArray();
 }
