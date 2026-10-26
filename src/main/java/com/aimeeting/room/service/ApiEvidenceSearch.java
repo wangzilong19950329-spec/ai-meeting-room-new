@@ -68,7 +68,7 @@ public class ApiEvidenceSearch {
     /** How a model gives a figure: its value, period and quotes copied word for word, or the components it computes from. */
     private static final String ANSWER_FORMAT = "只输出 JSON：\n"
             + "{\"answer\": {\"value\": \"数值，只写数字（区间写 3.75-4.00）\", \"unit\": \"单位，如 %、基点、点、吨、美元/盎司\", "
-            + "\"period\": \"数据对应的日期或期间，写 YYYY-MM-DD 或 YYYY-MM\", \"statement\": \"一句话结论\"},\n"
+            + "\"period\": \"数据覆盖的起止日期，写 YYYY-MM-DD至YYYY-MM-DD；某一天的数写同一天，如 2026-10-23至2026-10-23\", \"statement\": \"一句话结论\"},\n"
             + " \"quotes\": [{\"page\": \"P1\", \"text\": \"从原文逐字复制的一段，必须包含答案里的数字\"}],\n"
             + " \"components\": [{\"label\": \"如 2026-10-23 收盘\", \"value\": \"数字\", \"date\": \"YYYY-MM-DD\", \"page\": \"P2\", "
             + "\"quote\": \"从原文逐字复制，含这个数字\"}],\n"
@@ -481,6 +481,8 @@ public class ApiEvidenceSearch {
             switch (status) {
                 case SourceQuoteCheck.NO_ANSWER: return "在原文里没有找到能回答的数据";
                 case SourceQuoteCheck.NEAR_DATE: return "只找到了其他日期的数据";
+                case SourceQuoteCheck.CALIBER: return "给的数据期次和题目要的不符（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
+                case SourceQuoteCheck.STALE: return "给的是旧一期的数据（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
                 case SourceQuoteCheck.FAILED: return "的引文没有通过程序核对（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
                 case "NO_PAGES": return "没有抓到可用的页面";
                 default: return "的回复无法解析";

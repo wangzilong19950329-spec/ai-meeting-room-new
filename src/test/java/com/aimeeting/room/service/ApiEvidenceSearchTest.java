@@ -125,6 +125,8 @@ class ApiEvidenceSearchTest {
         assertEquals("INDEPENDENT", packet.getJSONArray("claims").getJSONObject(0).getString("agreement"));
         assertFalse(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("逐项检查")),
                 "agreement from two different pages needs no review");
+        assertTrue(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("起止日期")),
+                "the answer gives the span its figure covers");
         MeetingReviewedEvidenceService.ReviewedEvidence accepted =
                 MeetingReviewedEvidenceService.acceptPacket(packet, "meeting-a", QUESTION);
         assertEquals("api-two-model-reviewed", accepted.results.get(0).provider);

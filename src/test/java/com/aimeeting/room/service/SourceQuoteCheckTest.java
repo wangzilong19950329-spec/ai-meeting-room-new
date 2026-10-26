@@ -155,6 +155,64 @@ class SourceQuoteCheckTest {
                 "the latest published figure cannot be dated after the as-of date");
     }
 
+    private static SourceQuoteCheck.Result answered(String question, String value, String unit, String period, String statement) {
+        String quote = "数据为" + value + unit;
+        JSONObject extraction = direct(value, unit, period, "P1", quote);
+        extraction.getJSONObject("answer").put("statement", statement);
+        return SourceQuoteCheck.verify(question, ASOF, extraction, List.of(page("P1", "2026-10-20", quote)));
+    }
+
+    // The 2026-10-25/26 validation rounds: a figure for another span, or an older release, passed every other check.
+    @Test
+    void aFigureForAnotherSpanThanTheQuestionAsksIsNotCheckedEvenWhenItsQuoteIs() {
+        SourceQuoteCheck.Result quarterForMonth = answered(
+                "【最新】截至2026-10-25已公布的最新一期（2026年9月）中国游戏市场实际销售收入同比增速是多少？",
+                "5.11", "%", "2026-07至2026-09", "2026年7—9月中国游戏市场实际销售收入同比增长5.11%");
+        assertEquals(SourceQuoteCheck.CALIBER, quarterForMonth.status, quarterForMonth.problems.toString());
+        assertTrue(quarterForMonth.problems.toString().contains("month"), quarterForMonth.problems.toString());
+
+        assertEquals(SourceQuoteCheck.VERIFIED, answered(
+                "【最新】截至2026-10-25已公布的最新一期（2026年9月）中国游戏市场实际销售收入同比增速是多少？",
+                "4.2", "%", "2026-09-01至2026-09-30", "2026年9月中国游戏市场实际销售收入同比增长4.2%").status);
+        assertEquals(SourceQuoteCheck.VERIFIED, answered(
+                "【最新】截至2026-10-25，腾讯控股最新一期财报（2026年第二季度）的资本开支是多少？",
+                "527.84", "亿元", "2026-04-01至2026-06-30", "腾讯2026年第二季度资本开支527.84亿元").status);
+        SourceQuoteCheck.Result halfForQuarter = answered(
+                "【最新】截至2026-10-25，腾讯控股最新一期财报（2026年第二季度）的营销服务收入同比增速是多少？",
+                "20.9", "%", "2026-06-30", "截至2026年6月30日止六个月营销服务收入增长20.9%");
+        assertEquals(SourceQuoteCheck.CALIBER, halfForQuarter.status, "a single date takes its span from the statement");
+        assertEquals(SourceQuoteCheck.VERIFIED, answered(
+                "【最新】截至2026-10-25已公布的最新一期中国固定资产投资累计同比增速是多少？",
+                "-7.2", "%", "2026-01至2026-09", "1—9月份全国固定资产投资同比下降7.2%").status,
+                "a cumulative figure is not held to a span");
+    }
+
+    @Test
+    void theLatestFigureMustBeNewerThanTheReleaseCycleAllows() {
+        SourceQuoteCheck.Result fiscalYear = answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的自由现金流为多少？",
+                "-466", "亿元", "2026-03-31", "截至2026年3月31日的2026财年财报显示，阿里巴巴自由现金流为-466亿元。");
+        assertEquals(SourceQuoteCheck.STALE, fiscalYear.status, "a quarterly reporter has released a newer quarter by October");
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的自由现金流为多少？",
+                "-446.7", "亿元", "2026-04-01至2026-06-30", "截至2026年6月30日止季度自由现金流流出446.7亿元").status);
+        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25已公布的最新一期美国失业率是多少？",
+                "4.3", "%", "2026-04", "美国4月失业率持平4.3%").status);
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25已公布的最新一期中国居民消费价格指数（CPI）同比涨幅是多少？",
+                "0.9", "%", "2026-09", "2026年9月份全国居民消费价格同比上涨0.9%").status);
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的年度股息总额或每股股息为多少？",
+                "1.05", "美元/ADS", "2025-04-01至2026-03-31", "2026财年年度股息每股ADS 1.05美元").status,
+                "an annual dividend is only released once a year");
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【预测】美联储2026年9月经济预测摘要中，对2028年底联邦基金利率中位数的预测是多少？",
+                "3.9", "%", "2028-12-31", "2028年底联邦基金利率中位数预测3.9%").status);
+    }
+
+    @Test
+    void theSameAmountInCurrencySpelledDifferentlyOrARangeAroundItAgrees() {
+        assertTrue(SourceQuoteCheck.agree(List.of(-138.0), "亿元", List.of(-138.0), "人民币亿元"));
+        assertTrue(SourceQuoteCheck.agree(List.of(-10.44), "%", List.of(-10.45, -10.44), "%"));
+        assertFalse(SourceQuoteCheck.agree(List.of(-9.8), "%", List.of(-10.45, -10.44), "%"));
+        assertFalse(SourceQuoteCheck.agree(List.of(-138.0), "亿元", List.of(-138.0), "亿港元"));
+    }
+
     @Test
     void aPageFromAfterTheAsOfDateOrAQuoteNotInThePageFails() {
         SourceQuoteCheck.Page late = page("P1", "2026-10-26", "10月23日，VIX收于19.45点");

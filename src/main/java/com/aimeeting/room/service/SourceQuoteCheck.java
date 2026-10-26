@@ -28,6 +28,10 @@ final class SourceQuoteCheck {
     static final String NO_ANSWER = "NO_ANSWER";
     /** Checked, but the figure is for another day than the question's 截至 date. */
     static final String NEAR_DATE = "NEAR_DATE";
+    /** Checked, but the figure covers another span (a quarter for a month, half a year for a quarter). */
+    static final String CALIBER = "CALIBER";
+    /** Checked, but by the release cycle a newer figure was out before the as-of date. */
+    static final String STALE = "STALE";
 
     /** The fetch API returns markdown, which escapes punctuation the models quote without the backslash. */
     private static final Pattern MD_ESCAPE = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!%|<>~^$=&:;,\"'/?@])");
@@ -43,6 +47,19 @@ final class SourceQuoteCheck {
     /** The type the question was asked as; 截至 means "on that day" only for a day's level or a change. */
     private static final Pattern TYPE = Pattern.compile("^\\s*【(当日|区间|最新|预测)】");
     static final String LATEST = "最新";
+    private static final Pattern FIELD_MONTH = Pattern.compile("(\\d{4})\\s*[-/年.]\\s*(\\d{1,2})(?!\\d)(?!\\s*[-/.月]\\s*\\d)");
+    private static final Pattern HINT_MONTHS = Pattern.compile("(\\d{1,2})\\s*月?\\s*[—–\\-~至到]\\s*(\\d{1,2})\\s*月");
+    private static final Pattern HINT_YEAR = Pattern.compile("财年|全年|年度");
+    private static final Pattern HINT_NINE = Pattern.compile("前三季度|九个月");
+    private static final Pattern HINT_HALF = Pattern.compile("上半年|六个月|中期|半年");
+    private static final Pattern HINT_QUARTER = Pattern.compile("第[一二三四1-4]季度|[一二三四]季度|单季|Q[1-4]|季度");
+    private static final Pattern ASK_CUMULATIVE = Pattern.compile("累计|前三季度|年初至今|1\\s*[—–\\-~至]\\s*\\d{1,2}\\s*月");
+    private static final Pattern ASK_MONTH = Pattern.compile("\\d{4}年\\d{1,2}月(?!\\s*\\d)|当月|月度|单月");
+    private static final Pattern ASK_QUARTER = Pattern.compile("第[一二三四1-4]季度|[一二三四]季度|Q[1-4]|单季|季度");
+    private static final Pattern ASK_HALF = Pattern.compile("上半年|下半年|中期|半年");
+    private static final Pattern ASK_YEAR = Pattern.compile("全年|年度|财年");
+    /** Company results come out quarterly, whatever span a figure quoted from them covers. */
+    private static final Pattern REPORT = Pattern.compile("财报|业绩|季报|年报|财季|中期报告");
     static final String FORECAST = "预测";
     private static final String MONTH = "(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)";
     private static final List<String> MONTHS = List.of("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep",
@@ -167,6 +184,19 @@ final class SourceQuoteCheck {
             }
         }
         if (!problems.isEmpty()) return new Result(FAILED, problems, values);
+        if (LATEST.equals(type) && ("none".equals(operation) || components == null || components.isEmpty())) {
+            Span span = Span.of(answer.getString("period"), answer.getString("statement"));
+            String asked = askedSpan(question);
+            if (asked != null && span != null && span.kind != null && !asked.equals(span.kind)) {
+                return new Result(CALIBER, List.of("asked a " + asked + ", the figure covers a " + span.kind
+                        + " (" + span.start + ".." + span.end + ")"), values);
+            }
+            LocalDate due = nextReleaseDue(question, asked, span);
+            if (due != null && due.isBefore(LocalDate.parse(asOf))) {
+                return new Result(STALE, List.of("the latest figure ends " + span.end
+                        + "; by the release cycle a newer one was due by " + due), values);
+            }
+        }
         // The latest published figure or a named forecast is for its own period, not for the 截至 day.
         if (LATEST.equals(type) || FORECAST.equals(type)) return new Result(VERIFIED, List.of(), values);
         if (target != null && !answerDates.contains(target)) {
@@ -343,6 +373,118 @@ final class SourceQuoteCheck {
         return dates;
     }
 
+    /**
+     * The span a figure covers: two dates or months in its period field, one month, or, when the field names a single
+     * day, what its statement says (财年, 六个月, 7—9月). Null when it cannot be told, so nothing is held against it.
+     */
+    static final class Span {
+        final LocalDate start;
+        final LocalDate end;
+        final String kind;
+
+        private Span(LocalDate start, LocalDate end) {
+            this.start = start;
+            this.end = end;
+            this.kind = start == null ? null : kindOf(java.time.temporal.ChronoUnit.DAYS.between(start, end) + 1);
+        }
+
+        static Span of(String period, String statement) {
+            String field = nfkc(period);
+            List<LocalDate> days = new ArrayList<>();
+            Matcher m = FIELD_DATE.matcher(field);
+            while (m.find()) {
+                String date = iso(m.group(1), m.group(2), m.group(3));
+                if (date != null) days.add(LocalDate.parse(date));
+            }
+            if (days.size() >= 2) return new Span(days.get(0), days.get(days.size() - 1));
+            List<LocalDate> months = new ArrayList<>();
+            m = FIELD_MONTH.matcher(field);
+            while (m.find()) {
+                String date = iso(m.group(1), m.group(2), "1");
+                if (date != null) months.add(LocalDate.parse(date));
+            }
+            String said = nfkc(statement);
+            if (days.isEmpty() && months.size() >= 2) {
+                return new Span(months.get(0), months.get(months.size() - 1).plusMonths(1).minusDays(1));
+            }
+            LocalDate end = !days.isEmpty() ? days.get(0)
+                    : months.size() == 1 ? months.get(0).plusMonths(1).minusDays(1) : null;
+            if (end == null) return null;
+            Integer spanMonths = hintedMonths(said);
+            if (spanMonths != null) return new Span(end.plusDays(1).minusMonths(spanMonths), end);
+            if (days.isEmpty()) return new Span(months.get(0), end);
+            return new Span(null, end);
+        }
+
+        private static Integer hintedMonths(String said) {
+            Matcher range = HINT_MONTHS.matcher(said);
+            if (range.find()) {
+                int from = Integer.parseInt(range.group(1));
+                int to = Integer.parseInt(range.group(2));
+                if (from >= 1 && to <= 12 && to >= from) return to - from + 1;
+            }
+            if (HINT_YEAR.matcher(said).find()) return 12;
+            if (HINT_NINE.matcher(said).find()) return 9;
+            if (HINT_HALF.matcher(said).find()) return 6;
+            if (HINT_QUARTER.matcher(said).find()) return 3;
+            return null;
+        }
+
+        private static String kindOf(long days) {
+            if (days <= 3) return "day";
+            if (days <= 35) return "month";
+            if (days <= 100) return "quarter";
+            if (days <= 190) return "half-year";
+            if (days <= 300) return "cumulative";
+            if (days <= 380) return "year";
+            return "multi-year";
+        }
+    }
+
+    /** The span a question asks for, or null when it names none; a cumulative figure is not held to one. */
+    static String askedSpan(String question) {
+        String q = nfkc(question);
+        if (ASK_CUMULATIVE.matcher(q).find()) return null;
+        if (ASK_MONTH.matcher(q).find()) return "month";
+        if (ASK_QUARTER.matcher(q).find()) return "quarter";
+        if (ASK_HALF.matcher(q).find()) return "half-year";
+        if (ASK_YEAR.matcher(q).find()) return "year";
+        return null;
+    }
+
+    /**
+     * When the next release after this figure was due: its end, one release cycle, and the usual delay before
+     * publication. Company results are quarterly unless the question asks for a yearly figure. Null when the cycle
+     * cannot be told (a single day, nothing about the span).
+     */
+    private static LocalDate nextReleaseDue(String question, String asked, Span span) {
+        if (span == null || span.end == null) return null;
+        int months;
+        int delayDays;
+        if ("year".equals(asked)) {
+            months = 12;
+            delayDays = 120;
+        } else if (REPORT.matcher(nfkc(question)).find()) {
+            months = 3;
+            delayDays = 75;
+        } else if ("month".equals(span.kind) || "cumulative".equals(span.kind)) {
+            months = 1;
+            delayDays = 30;
+        } else if ("quarter".equals(span.kind)) {
+            months = 3;
+            delayDays = 75;
+        } else if ("half-year".equals(span.kind)) {
+            months = 6;
+            delayDays = 90;
+        } else if ("year".equals(span.kind)) {
+            months = 12;
+            delayDays = 120;
+        } else {
+            return null;
+        }
+        return span.end.plusMonths(months).plusDays(delayDays);
+    }
+
     static String questionType(String question) {
         Matcher m = TYPE.matcher(question == null ? "" : question);
         return m.find() ? m.group(1) : null;
@@ -354,7 +496,8 @@ final class SourceQuoteCheck {
     }
 
     static String family(String unit) {
-        String u = nfkc(unit).toLowerCase();
+        // "人民币亿元" and "亿元" are the same unit; "亿港元" is not.
+        String u = nfkc(unit).toLowerCase().replace("人民币", "").replace("rmb", "").replace("cny", "").trim();
         if (u.contains("基点") || u.contains("bp")) return "bp";
         if (u.contains("%") || u.contains("百分")) return "pct";
         if (u.equals("pt") || u.equals("points") || u.endsWith("点")) return "pt";
@@ -365,8 +508,18 @@ final class SourceQuoteCheck {
     static boolean agree(List<Double> a, String unitA, List<Double> b, String unitB) {
         String familyA = family(unitA);
         List<Double> converted = convert(b, family(unitB), familyA);
-        if (a == null || converted == null || a.size() != converted.size()) return false;
+        if (a == null || converted == null) return false;
         double tolerance = TOLERANCE.getOrDefault(familyA, 0.0);
+        // A range on one side (-10.45 to -10.44) agrees with a single figure inside it.
+        if (a.size() != converted.size()) {
+            if (Math.min(a.size(), converted.size()) != 1 || Math.max(a.size(), converted.size()) != 2) return false;
+            double single = a.size() == 1 ? a.get(0) : converted.get(0);
+            List<Double> range = a.size() == 2 ? a : converted;
+            double low = Math.min(range.get(0), range.get(1));
+            double high = Math.max(range.get(0), range.get(1));
+            double slack = Math.max(tolerance, 0.01 * Math.abs(single));
+            return single >= low - slack && single <= high + slack;
+        }
         for (int i = 0; i < a.size(); i++) {
             double x = a.get(i);
             double y = converted.get(i);
