@@ -37,6 +37,12 @@ public class GenericAiClient implements AiModelClient {
             .protocols(java.util.Arrays.asList(okhttp3.Protocol.HTTP_1_1))  // 强制 HTTP/1.1，规避 HTTP/2 兼容问题
             .build();
 
+    /** Strict meeting calls: deepseek-v4-pro thought 144 s for one answer, so wait as long as reviewed search does. */
+    private final OkHttpClient reasoningHttpClient = httpClient.newBuilder()
+            .readTimeout(5, TimeUnit.MINUTES)
+            .callTimeout(5, TimeUnit.MINUTES)
+            .build();
+
     private final OkHttpClient experimentalSearchClient = new OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(45, TimeUnit.SECONDS)
@@ -93,8 +99,7 @@ public class GenericAiClient implements AiModelClient {
                     content != null && !content.isBlank() ? "success" : "api_call_failed",
                     content != null && !content.isBlank() ? "所选模型已返回正文。" : "所选模型未返回正文。");
         }
-        // Reasoning models count their thinking in max_tokens, so a default cap can leave no room for the answer.
-        return callOpenAiWithEvidence(entry, entry.getModelId(), systemPrompt, userPrompt, maxTokens, false,
+        return callOpenAiWithEvidence(entry, entry.getModelId(), systemPrompt, userPrompt, maxTokens, true,
                 "model_only", "no_builtin_search", "本次未启用内置联网搜索。");
     }
 
@@ -117,12 +122,16 @@ public class GenericAiClient implements AiModelClient {
 
     private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
                                               Integer maxTokens, String searchMode, String searchStatus, String searchNote) {
-        return callOpenAiWithEvidence(entry, modelType, systemPrompt, userPrompt, maxTokens, true,
+        return callOpenAiWithEvidence(entry, modelType, systemPrompt, userPrompt, maxTokens, false,
                 searchMode, searchStatus, searchNote);
     }
 
+    /**
+     * roomToReason: reasoning models count their thinking in max_tokens and think for minutes, so no default
+     * cap is sent (a caller's own cap still is) and the call waits {@link #reasoningHttpClient}'s longer limit.
+     */
     private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
-                                              Integer maxTokens, boolean capWhenUnset,
+                                              Integer maxTokens, boolean roomToReason,
                                               String searchMode, String searchStatus, String searchNote) {
         JSONArray messages = new JSONArray();
         if (systemPrompt != null && !systemPrompt.isEmpty()) {
@@ -140,12 +149,12 @@ public class GenericAiClient implements AiModelClient {
         body.put("model", modelType);
         body.put("messages", messages);
         body.put("temperature", 0.7);
-        if (capWhenUnset || (maxTokens != null && maxTokens > 0)) {
+        if (!roomToReason || (maxTokens != null && maxTokens > 0)) {
             body.put("max_tokens", normalizeMaxTokens(maxTokens, 4096));
         }
 
         // 直接调用，搜索在 MeetingDebateService Phase 1 中完成（Serper）
-        String raw = callApiOnce(entry, body);
+        String raw = callApiOnce(entry, body, roomToReason ? reasoningHttpClient : httpClient);
         if (raw == null) {
             return new ChatResult(null, null, null,
                     searchMode, searchStatus, searchNote,
@@ -177,7 +186,7 @@ public class GenericAiClient implements AiModelClient {
                 "blank_content", "模型返回了响应，但正文为空。");
     }
 
-    private String callApiOnce(ModelEntry entry, JSONObject body) {
+    private String callApiOnce(ModelEntry entry, JSONObject body, OkHttpClient client) {
         String url = entry.getApiUrl();
         String modelId = body.getString("model");
         log.info("Calling API url={} model={}", url, modelId);
@@ -188,7 +197,7 @@ public class GenericAiClient implements AiModelClient {
                 .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
                 .build();
         long started = System.nanoTime();
-        try (Response response = httpClient.newCall(request).execute()) {
+        try (Response response = client.newCall(request).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "";
             log.info("API response code={} bodyLen={}", response.code(), responseBody.length());
             recordCall(modelId, started, response.isSuccessful() ? "success" : "http_" + response.code(),

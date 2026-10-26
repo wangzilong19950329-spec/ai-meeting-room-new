@@ -70,13 +70,38 @@ class GenericAiClientStrictTest {
         assertEquals(300, requests.get(0).getIntValue("max_tokens"));
     }
 
-    /** Replies like the real API: any output cap is spent on reasoning, finish_reason "length", empty content. */
+    /** Meeting 100's answer took 144 s of thinking and the rewrite hit the ordinary 150 s call limit. */
+    @Test
+    void aStrictCallWaitsForALongThink() throws Exception {
+        List<JSONObject> requests = new ArrayList<>();
+        GenericAiClient client = client(reasoningServer(requests, 600));
+        ReflectionTestUtils.setField(client, "httpClient", new okhttp3.OkHttpClient.Builder()
+                .callTimeout(200, java.util.concurrent.TimeUnit.MILLISECONDS).build());
+
+        ChatResult result = client.chatWithEvidenceStrict("selected", "system", "prompt", null);
+
+        assertEquals("success", result.modelStatus);
+        okhttp3.OkHttpClient strict = (okhttp3.OkHttpClient) ReflectionTestUtils.getField(client, "reasoningHttpClient");
+        assertEquals(300_000, strict.callTimeoutMillis());
+        assertEquals(300_000, strict.readTimeoutMillis());
+    }
+
     private String reasoningServer(List<JSONObject> requests) throws Exception {
+        return reasoningServer(requests, 0);
+    }
+
+    /** Replies like the real API: any output cap is spent on reasoning, finish_reason "length", empty content. */
+    private String reasoningServer(List<JSONObject> requests, long thinkMs) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
             JSONObject request = JSON.parseObject(new String(exchange.getRequestBody().readAllBytes(),
                     StandardCharsets.UTF_8));
             requests.add(request);
+            try {
+                Thread.sleep(thinkMs);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
             boolean capped = request.containsKey("max_tokens");
             String body = "{\"choices\":[{\"finish_reason\":\"" + (capped ? "length" : "stop")
                     + "\",\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"想…\",\"content\":\""
