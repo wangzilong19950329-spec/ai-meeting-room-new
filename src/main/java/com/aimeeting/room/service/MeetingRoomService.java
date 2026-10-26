@@ -401,6 +401,7 @@ public class MeetingRoomService {
         if (reviewedTurnSkipService != null && reviewedSearchLedgerSchemaInitializer.hasTurnSkipTable()) {
             reviewedTurnSkipService.deleteByMeetingId(meetingId);
         }
+        if (roundtableV2Service != null) roundtableV2Service.clearForRestart(meetingId);
         if (reviewedEvidenceService != null && reviewedEvidenceService.isEnabled()) {
             if (roomMapper.resetForRestartIfCurrentAndEpoch(meetingId, status, epochOf(room)) != 1) {
                 throw new IllegalStateException("会议状态或运行代次已变化，无法重启");

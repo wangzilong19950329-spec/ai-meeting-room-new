@@ -41,4 +41,8 @@
     <delete id="deleteByMeetingId">
         DELETE FROM ai_meeting_v2_record WHERE meeting_id = #{meetingId}
     </delete>
+
+    <delete id="deleteByMeetingIdExceptKind">
+        DELETE FROM ai_meeting_v2_record WHERE meeting_id = #{meetingId} AND kind &lt;&gt; #{keepKind}
+    </delete>
 </mapper>

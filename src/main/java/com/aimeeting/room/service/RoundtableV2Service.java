@@ -882,6 +882,12 @@ public class RoundtableV2Service {
         recordMapper.deleteByMeetingId(meetingId);
     }
 
+    /** A restart runs the meeting again from its issue card; a review keeps the input it was opened with. */
+    public void clearForRestart(Long meetingId) {
+        liveResearch.remove(meetingId);
+        recordMapper.deleteByMeetingIdExceptKind(meetingId, REVIEW_SOURCE);
+    }
+
     private void runStages(Long meetingId, Long epoch) {
         AiMeetingRoom room = activeRoom(meetingId, epoch);
         if (room == null) return;
