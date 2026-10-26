@@ -347,6 +347,7 @@
               <el-tag v-for="badge in fact.badges" :key="badge" size="small" :type="badgeType(badge)" effect="plain" class="v2-badge">{{ badge }}</el-tag>
             </div>
             <div class="v2-muted">
+              <template v-if="fact.periodText">{{ fact.periodText }}<template v-if="fact.sourceText || fact.note"> · </template></template>
               <template v-if="fact.sourceUrl">来源 <a :href="fact.sourceUrl" target="_blank" rel="noopener noreferrer">{{ fact.sourceText }}</a></template>
               <template v-else-if="fact.sourceText">来源 {{ fact.sourceText }}</template>
               <template v-if="fact.note"><template v-if="fact.sourceText"> · </template>{{ fact.note }}</template>

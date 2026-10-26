@@ -766,6 +766,17 @@ test('a company figure on trial is marked, and a source check that agrees says i
   assert.equal(fact.note, '原文（2026-10-20）：“订单约80亿元”；公司类数据验证期，不能单独作依据')
 })
 
+test('a fact shows the period its figure covers, and one both models took from one page says so', () => {
+  const v2 = clone(sample)
+  v2.facts.push({ id: 'L-9', tier: 'L', question: '最新一期资本开支？', statement: '二季度资本开支527.84亿元',
+    period: '2026-04-01至2026-06-30', heldForReview: true, agreement: 'SHARED_PAGE_REVIEWED' })
+  const fact = buildRoundtableV2View(v2, null).facts.find(f => f.id === 'L-9')
+  assert.equal(fact.periodText, '期次 2026-04-01至2026-06-30')
+  assert.deepEqual(fact.badges, ['低置信', '验证期', '同页复核'])
+  v2.facts.push({ id: 'L-10', tier: 'L', question: '订单规模？', statement: '订单约80亿元' })
+  assert.equal(buildRoundtableV2View(v2, null).facts.find(f => f.id === 'L-10').periodText, null)
+})
+
 test('a contested verdict shows who appealed and what the recheck found, and a disputed fact says so', () => {
   const v2 = clone(sample)
   const disputed = {

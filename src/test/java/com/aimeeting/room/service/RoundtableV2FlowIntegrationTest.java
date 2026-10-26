@@ -1305,6 +1305,7 @@ class RoundtableV2FlowIntegrationTest {
         JSONObject lead = factWithId(controller.getRoundtableV2(meetingId).getData().getFacts(), "L-1");
         assertEquals("L", lead.getString("tier"), lead.toJSONString());
         assertTrue(lead.getBooleanValue("heldForReview"), lead.toJSONString());
+        assertEquals("SHARED_PAGE_REVIEWED", lead.getString("agreement"), "the page shows how the two models agreed");
     }
 
     @Test
@@ -2819,7 +2820,7 @@ class RoundtableV2FlowIntegrationTest {
         JSONObject packet = JSON.parseObject("{\"schemaVersion\":\"general.evidence-search.v1\","
                 + "\"status\":\"UNVERIFIED\",\"claims\":[],"
                 + "\"audit\":{\"method\":\"API_TWO_MODEL_SOURCE_QUOTES\",\"searchCalls\":2,\"fetchCalls\":4},"
-                + "\"provisionalClaims\":[{\"id\":\"C1\",\"reviewMethod\":\"TWO_MODEL_HELD\","
+                + "\"provisionalClaims\":[{\"id\":\"C1\",\"reviewMethod\":\"TWO_MODEL_HELD\",\"agreement\":\"SHARED_PAGE_REVIEWED\","
                 + "\"sourceUrls\":[\"https://example.org/a\"],\"reviewLinks\":[\"https://example.org/b\"],"
                 + "\"quotes\":[{\"side\":\"A\",\"url\":\"https://example.org/a\",\"text\":\"订单约80亿元\"},"
                 + "{\"side\":\"B\",\"url\":\"https://example.org/b\",\"text\":\"在手订单80亿元\"}],"

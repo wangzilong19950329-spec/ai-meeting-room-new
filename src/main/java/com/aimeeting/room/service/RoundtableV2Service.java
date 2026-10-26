@@ -1208,7 +1208,7 @@ public class RoundtableV2Service {
         fact.put("tier", tier);
         fact.put("question", question);
         fact.put("statement", claim.getString("statement"));
-        for (String key : List.of("value", "unit", "period", "scope", "limitation", "confidenceScore")) {
+        for (String key : List.of("value", "unit", "period", "scope", "limitation", "confidenceScore", "agreement")) {
             if (claim.get(key) != null) fact.put(key, claim.get(key));
         }
         JSONArray sources = claim.getJSONArray("sourceUrls");

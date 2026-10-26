@@ -174,6 +174,7 @@ function factRow(fact, fromTopUp) {
   if (fact.tier === 'L') badges.push('低置信')
   if (fact.singleModel) badges.push('单模型核实')
   if (fact.heldForReview) badges.push('验证期')
+  if (fact.agreement === 'SHARED_PAGE_REVIEWED') badges.push('同页复核')
   if (fact.disputed) badges.push('核对有争议')
   else if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
   if (fact.corrects) badges.push(`原文对 ${fact.corrects} 的说法`)
@@ -191,6 +192,7 @@ function factRow(fact, fromTopUp) {
     badges,
     sourceText: isUrl ? hostOf(source) : source,
     sourceUrl: isUrl ? source : null,
+    periodText: fact.period ? `期次 ${fact.period}` : null,
     note: factNote(fact)
   }
 }
