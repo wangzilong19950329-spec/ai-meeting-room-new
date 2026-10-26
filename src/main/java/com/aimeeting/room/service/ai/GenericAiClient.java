@@ -93,7 +93,8 @@ public class GenericAiClient implements AiModelClient {
                     content != null && !content.isBlank() ? "success" : "api_call_failed",
                     content != null && !content.isBlank() ? "所选模型已返回正文。" : "所选模型未返回正文。");
         }
-        return callOpenAiWithEvidence(entry, entry.getModelId(), systemPrompt, userPrompt, maxTokens,
+        // Reasoning models count their thinking in max_tokens, so a default cap can leave no room for the answer.
+        return callOpenAiWithEvidence(entry, entry.getModelId(), systemPrompt, userPrompt, maxTokens, false,
                 "model_only", "no_builtin_search", "本次未启用内置联网搜索。");
     }
 
@@ -116,6 +117,13 @@ public class GenericAiClient implements AiModelClient {
 
     private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
                                               Integer maxTokens, String searchMode, String searchStatus, String searchNote) {
+        return callOpenAiWithEvidence(entry, modelType, systemPrompt, userPrompt, maxTokens, true,
+                searchMode, searchStatus, searchNote);
+    }
+
+    private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
+                                              Integer maxTokens, boolean capWhenUnset,
+                                              String searchMode, String searchStatus, String searchNote) {
         JSONArray messages = new JSONArray();
         if (systemPrompt != null && !systemPrompt.isEmpty()) {
             JSONObject sys = new JSONObject();
@@ -132,7 +140,9 @@ public class GenericAiClient implements AiModelClient {
         body.put("model", modelType);
         body.put("messages", messages);
         body.put("temperature", 0.7);
-        body.put("max_tokens", normalizeMaxTokens(maxTokens, 4096));
+        if (capWhenUnset || (maxTokens != null && maxTokens > 0)) {
+            body.put("max_tokens", normalizeMaxTokens(maxTokens, 4096));
+        }
 
         // 直接调用，搜索在 MeetingDebateService Phase 1 中完成（Serper）
         String raw = callApiOnce(entry, body);
