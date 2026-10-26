@@ -206,6 +206,18 @@ class SourceQuoteCheckTest {
     }
 
     @Test
+    void aCumulativeSeriesIsUpdatedMonthlyAndAPointInTimeFigureGoesStaleAfterHalfAYear() {
+        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25，中国社会消费品零售总额中实物商品网上零售额最近一期累计同比增速为多少？",
+                "5.2", "%", "2025-12", "2025年全年实物商品网上零售额增长5.2%").status, "last year's total is not the latest cumulative figure");
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，中国社会消费品零售总额中实物商品网上零售额最近一期累计同比增速为多少？",
+                "3.8", "%", "2026-01至2026-09", "1—9月份网上商品零售额增长3.8%").status);
+        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25，阿里巴巴董事会授权下剩余股份回购额度为多少？",
+                "19.1", "十亿美元", "2025-09-30", "截至2025年9月30日，剩余回购额度为191亿美元").status);
+        assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴董事会授权下剩余股份回购额度为多少？",
+                "16.2", "十亿美元", "2026-06-30", "截至2026年6月30日，剩余回购额度为162亿美元").status);
+    }
+
+    @Test
     void theSameAmountInCurrencySpelledDifferentlyOrARangeAroundItAgrees() {
         assertTrue(SourceQuoteCheck.agree(List.of(-138.0), "亿元", List.of(-138.0), "人民币亿元"));
         assertTrue(SourceQuoteCheck.agree(List.of(-10.44), "%", List.of(-10.45, -10.44), "%"));

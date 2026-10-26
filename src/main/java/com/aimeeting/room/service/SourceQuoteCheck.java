@@ -454,19 +454,25 @@ final class SourceQuoteCheck {
 
     /**
      * When the next release after this figure was due: its end, one release cycle, and the usual delay before
-     * publication. Company results are quarterly unless the question asks for a yearly figure. Null when the cycle
-     * cannot be told (a single day, nothing about the span).
+     * publication. Company results are quarterly unless the question asks for a yearly figure; a cumulative series
+     * grows every month (every quarter for 前三季度). A figure for a single day with no cycle goes stale after half a
+     * year, since such standing figures (a buyback authorization, a holding) are restated at least that often.
      */
     private static LocalDate nextReleaseDue(String question, String asked, Span span) {
         if (span == null || span.end == null) return null;
+        String q = nfkc(question);
         int months;
         int delayDays;
         if ("year".equals(asked)) {
             months = 12;
             delayDays = 120;
-        } else if (REPORT.matcher(nfkc(question)).find()) {
+        } else if (REPORT.matcher(q).find()) {
             months = 3;
             delayDays = 75;
+        } else if (ASK_CUMULATIVE.matcher(q).find()) {
+            boolean quarterly = q.contains("季度");
+            months = quarterly ? 3 : 1;
+            delayDays = quarterly ? 75 : 30;
         } else if ("month".equals(span.kind) || "cumulative".equals(span.kind)) {
             months = 1;
             delayDays = 30;
@@ -479,6 +485,8 @@ final class SourceQuoteCheck {
         } else if ("year".equals(span.kind)) {
             months = 12;
             delayDays = 120;
+        } else if (span.kind == null || "day".equals(span.kind)) {
+            return span.end.plusDays(183);
         } else {
             return null;
         }
