@@ -27,7 +27,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 class ApiEvidenceSearchTest {
-    private static final String QUESTION = "截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
+    private static final String QUESTION = "【当日】【市场】截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
     private static final String ASOF = "2026-10-25";
     private static final String PAGE = "https://news.example/dxy";
     private static final String LATE = "https://news.example/late";
@@ -191,6 +191,29 @@ class ApiEvidenceSearchTest {
         assertEquals("API_SEARCH_MODEL_MISSING", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
                 () -> new ApiEvidenceSearch(empty, api.base(), "deepseek-v4-pro", "deepseek-v4-pro", "",
                         "gpt-5.6-luna", "").search("meeting-a", QUESTION, ASOF, 60_000)).getMessage());
+    }
+
+    @Test
+    void aCompanyFigureBothModelsAgreeOnIsHeldAsALeadUntilTheTrialEnds() {
+        api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"), null));
+        String company = "【当日】【公司】截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
+
+        JSONObject held = search().search("meeting-a", company, ASOF, 60_000);
+
+        assertEquals("UNVERIFIED", held.getString("status"), held.toJSONString());
+        JSONObject lead = held.getJSONArray("provisionalClaims").getJSONObject(0);
+        assertEquals("TWO_MODEL_HELD", lead.getString("reviewMethod"));
+        assertTrue(lead.getString("limitation").contains("验证期"), lead.toJSONString());
+        assertEquals("api-two-model-held", MeetingReviewedEvidenceService.acceptPacket(held, "meeting-a", company)
+                .results.get(0).provider);
+        String untagged = "截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
+        assertEquals("UNVERIFIED", search().search("meeting-a", untagged, ASOF, 60_000).getString("status"),
+                "a question that names no category is held like a company one");
+
+        ApiEvidenceSearch trialOver = search();
+        org.springframework.test.util.ReflectionTestUtils.setField(trialOver, "holdCompany", false);
+        assertEquals("CROSS_CHECKED", trialOver.search("meeting-a", company, ASOF, 60_000).getString("status"));
     }
 
     @Test

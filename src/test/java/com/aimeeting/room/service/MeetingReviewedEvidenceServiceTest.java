@@ -8,6 +8,7 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -207,6 +208,27 @@ class MeetingReviewedEvidenceServiceTest {
         assertEquals(0, MeetingReviewedEvidenceService.acceptPacket(nothingFound, "meeting-a").results.size());
         nothingFound.getJSONObject("audit").put("searchCalls", 0);
         assertEquals("API_PACKET_PROOF_MISSING", rejection(nothingFound));
+    }
+
+    @Test
+    void aCompanyFigureBothModelsCheckedIsHeldAsALeadDuringItsTrial() {
+        JSONObject held = apiPacket("UNVERIFIED");
+        JSONObject claim = held.getJSONArray("claims").getJSONObject(0);
+        held.put("claims", new JSONArray());
+        claim.put("reviewMethod", "TWO_MODEL_HELD");
+        claim.put("reviewVerdict", "UNKNOWN");
+        claim.put("confidenceBand", "LOW");
+        claim.put("confidenceScore", 0.5);
+        claim.put("confidenceBasis", "UNCALIBRATED_POLICY_SCORE");
+        claim.put("limitation", "公司和行业类数据在验证期，先作线索");
+        held.put("provisionalClaims", new JSONArray(List.of(claim)));
+
+        MeetingReviewedEvidenceService.ReviewedEvidence lead = MeetingReviewedEvidenceService.acceptPacket(held, "meeting-a");
+        assertEquals("api-two-model-held", lead.results.get(0).provider);
+        assertEquals("0.5", lead.confidenceScore.toPlainString());
+
+        claim.getJSONArray("quotes").remove(1);
+        assertEquals("API_PROVISIONAL_PROOF_INVALID", rejection(held), "a held figure was quoted by both models");
     }
 
     @Test

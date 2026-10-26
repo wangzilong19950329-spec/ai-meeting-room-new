@@ -46,6 +46,7 @@ final class SourceQuoteCheck {
     private static final Pattern TARGET = Pattern.compile("截至(\\d{4}-\\d{2}-\\d{2})");
     /** The type the question was asked as; 截至 means "on that day" only for a day's level or a change. */
     private static final Pattern TYPE = Pattern.compile("^\\s*【(当日|区间|最新|预测)】");
+    private static final Pattern CATEGORY = Pattern.compile("^\\s*(?:【(?:当日|区间|最新|预测)】\\s*)?【(公司|市场)】");
     static final String LATEST = "最新";
     private static final Pattern FIELD_MONTH = Pattern.compile("(\\d{4})\\s*[-/年.]\\s*(\\d{1,2})(?!\\d)(?!\\s*[-/.月]\\s*\\d)");
     private static final Pattern HINT_MONTHS = Pattern.compile("(\\d{1,2})\\s*月?\\s*[—–\\-~至到]\\s*(\\d{1,2})\\s*月");
@@ -491,6 +492,12 @@ final class SourceQuoteCheck {
             return null;
         }
         return span.end.plusMonths(months).plusDays(delayDays);
+    }
+
+    /** 公司 (company and industry figures) or 市场 (indices, prices, rates, macro statistics); null when untagged. */
+    static String questionCategory(String question) {
+        Matcher m = CATEGORY.matcher(question == null ? "" : question);
+        return m.find() ? m.group(1) : null;
     }
 
     static String questionType(String question) {

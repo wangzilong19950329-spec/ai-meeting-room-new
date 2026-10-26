@@ -763,6 +763,7 @@ class RoundtableV2FlowIntegrationTest {
 
         String card = fixture.moderatorPrompts.get(0);
         assertTrue(card.contains("【当日】") && card.contains("【区间】") && card.contains("【最新】") && card.contains("【预测】"), card);
+        assertTrue(card.contains("【公司】") && card.contains("【市场】"), card);
         String research = fixture.memberPrompts.stream()
                 .filter(prompt -> prompt.startsWith(MeetingCallContext.RESEARCH_PLAN + ":")).findFirst().orElseThrow();
         assertTrue(research.contains("【当日】") && research.contains("【最新】"), research);
@@ -1276,6 +1277,34 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals("L", lead.getString("tier"), lead.toJSONString());
         assertTrue(lead.getBooleanValue("singleModel"), lead.toJSONString());
         assertEquals(CodexSourceVerifier.VERIFIED, lead.getJSONObject("sourceCheck").getString("status"));
+    }
+
+    // While company figures are on trial, one both models checked is still a lead: it supports a reason only with
+    // another fact, and a source check that agrees does not make it a verified fact.
+    @Test
+    void aCompanyFigureHeldForItsTrialCannotStandAloneAndIsNotPromoted() {
+        Fixture fixture = new Fixture();
+        fixture.checkSources();
+        fixture.sourceCheck("L-1", CodexSourceVerifier.VERIFIED, "在手订单约80亿元", "订单约80亿元");
+        org.mockito.Mockito.doAnswer(invocation -> apiHeld(invocation.getArgument(0), invocation.getArgument(1),
+                invocation.getArgument(2), "在手订单约80亿元"))
+                .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("订单"), anyString(), anyLong());
+        fixture.answers("甲", usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "F-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "F-1"));
+        fixture.finalAnswers("甲",
+                usedAnswer("订单需求偏强", List.of("L-1"), "依据"),
+                usedAnswer("订单与营收一起支撑判断", List.of("L-1", "F-1"), "依据"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertTrue(memberPrompt(fixture, "divergence:甲").contains("L-1 [低置信，公司类数据验证期，不能单独作依据]"),
+                memberPrompt(fixture, "divergence:甲"));
+        assertTrue(fixture.memberPrompts.stream().anyMatch(prompt -> prompt.startsWith("reestimate:甲|")
+                && prompt.contains("验证期的公司类数据 L-1 不能单独作依据")), "the lone held lead is sent back");
+        JSONObject lead = factWithId(controller.getRoundtableV2(meetingId).getData().getFacts(), "L-1");
+        assertEquals("L", lead.getString("tier"), lead.toJSONString());
+        assertTrue(lead.getBooleanValue("heldForReview"), lead.toJSONString());
     }
 
     @Test
@@ -2777,6 +2806,25 @@ class RoundtableV2FlowIntegrationTest {
                 + "\"ids\":[\"candidate\"],\"links\":[\"https://example.org/candidate\"]},"
                 + "{\"phase\":\"review\",\"id\":\"candidate\",\"verdict\":\"UNKNOWN\","
                 + "\"reviewerVerdict\":\"UNKNOWN\",\"searchCount\":1}]}}");
+        packet.getJSONArray("provisionalClaims").getJSONObject(0).put("statement", statement);
+        packet.put("requestId", requestId);
+        packet.put("question", question);
+        packet.put("asOf", asOf);
+        return MeetingReviewedEvidenceService.acceptPacket(packet, requestId, question);
+    }
+
+    /** An API search packet with a company figure both models checked, held as a lead while company figures are on trial. */
+    private static MeetingReviewedEvidenceService.ReviewedEvidence apiHeld(
+            String requestId, String question, String asOf, String statement) {
+        JSONObject packet = JSON.parseObject("{\"schemaVersion\":\"general.evidence-search.v1\","
+                + "\"status\":\"UNVERIFIED\",\"claims\":[],"
+                + "\"audit\":{\"method\":\"API_TWO_MODEL_SOURCE_QUOTES\",\"searchCalls\":2,\"fetchCalls\":4},"
+                + "\"provisionalClaims\":[{\"id\":\"C1\",\"reviewMethod\":\"TWO_MODEL_HELD\","
+                + "\"sourceUrls\":[\"https://example.org/a\"],\"reviewLinks\":[\"https://example.org/b\"],"
+                + "\"quotes\":[{\"side\":\"A\",\"url\":\"https://example.org/a\",\"text\":\"订单约80亿元\"},"
+                + "{\"side\":\"B\",\"url\":\"https://example.org/b\",\"text\":\"在手订单80亿元\"}],"
+                + "\"reviewVerdict\":\"UNKNOWN\",\"confidenceBand\":\"LOW\",\"confidenceScore\":0.5,"
+                + "\"confidenceBasis\":\"UNCALIBRATED_POLICY_SCORE\",\"limitation\":\"公司和行业类数据在验证期，先作线索\"}]}");
         packet.getJSONArray("provisionalClaims").getJSONObject(0).put("statement", statement);
         packet.put("requestId", requestId);
         packet.put("question", question);

@@ -33,6 +33,8 @@ public class MeetingReviewedEvidenceService {
     static final String API_METHOD = "API_TWO_MODEL_SOURCE_QUOTES";
     static final String API_TWO_MODELS = "TWO_MODEL_SOURCE_QUOTES";
     static final String API_ONE_MODEL = "SINGLE_MODEL_SOURCE_QUOTES";
+    /** A company or industry figure both models checked, held as a lead while such figures are on trial. */
+    static final String API_HELD = "TWO_MODEL_HELD";
     private final boolean enabled;
     private final String endpoint;
     private final String token;
@@ -303,29 +305,33 @@ public class MeetingReviewedEvidenceService {
             JSONObject claim = provisional.getJSONObject(i);
             BigDecimal score = claim == null ? null : claim.getBigDecimal("confidenceScore");
             String side = claim == null ? null : quotedSide(claim);
+            boolean held = claim != null && API_HELD.equals(claim.getString("reviewMethod"));
             if (claim == null || blank(claim.getString("id")) || blank(claim.getString("statement"))
                     || !seenIds.add(claim.getString("id"))
-                    || !API_ONE_MODEL.equals(claim.getString("reviewMethod"))
+                    || (!held && !API_ONE_MODEL.equals(claim.getString("reviewMethod")))
                     || !"UNKNOWN".equals(claim.getString("reviewVerdict"))
                     || !"LOW".equals(claim.getString("confidenceBand"))
                     || !"UNCALIBRATED_POLICY_SCORE".equals(claim.getString("confidenceBasis"))
                     || blank(claim.getString("limitation")) || !validUrls(claim.getJSONArray("sourceUrls"))
                     || score == null || score.compareTo(BigDecimal.ZERO) <= 0
                     || score.compareTo(new BigDecimal("0.50")) > 0
-                    || (!"A".equals(side) && !"B".equals(side))
-                    || !quotesBack(claim, Map.of(side, claim.getJSONArray("sourceUrls")))) {
+                    || (held ? !validUrls(claim.getJSONArray("reviewLinks")) || !quotesBack(claim, Map.of(
+                            "A", claim.getJSONArray("sourceUrls"), "B", claim.getJSONArray("reviewLinks")))
+                        : (!"A".equals(side) && !"B".equals(side))
+                            || !quotesBack(claim, Map.of(side, claim.getJSONArray("sourceUrls"))))) {
                 throw new EvidenceRejected("API_PROVISIONAL_PROOF_INVALID");
             }
             confidenceScore = confidenceScore.compareTo(BigDecimal.ZERO) == 0 ? score : confidenceScore.min(score);
             WebSearchService.SearchResult result = new WebSearchService.SearchResult();
-            result.source = "API 单模型原文核对：" + claim.getString("id")
+            result.source = (held ? "API 双模型原文核对（验证期）：" : "API 单模型原文核对：") + claim.getString("id")
                     + "（证据评分 " + score + "，非事实概率）";
-            result.snippet = "【待核验，只有一个模型从原文核实，不能当作已证实事实】" + claim.getString("statement")
+            result.snippet = (held ? "【验证期：两个模型都从原文核实，公司和行业类数据先作线索】"
+                    : "【待核验，只有一个模型从原文核实，不能当作已证实事实】") + claim.getString("statement")
                     + "；范围=" + claim.getString("scope") + "；期间=" + claim.getString("period")
                     + "；数值=" + claim.getString("value") + "；单位=" + claim.getString("unit")
                     + "；未核验原因=" + claim.getString("limitation");
             result.url = claim.getJSONArray("sourceUrls").getString(0);
-            result.withTrace("api-single-model-provisional", "LOW_CONFIDENCE_SEARCH",
+            result.withTrace(held ? "api-two-model-held" : "api-single-model-provisional", "LOW_CONFIDENCE_SEARCH",
                     packet.getString("question"), claim.toJSONString());
             results.add(result);
         }

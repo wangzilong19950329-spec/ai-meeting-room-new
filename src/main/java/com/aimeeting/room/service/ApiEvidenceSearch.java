@@ -109,6 +109,9 @@ public class ApiEvidenceSearch {
 
     @Autowired(required = false)
     private MeetingCallLogService callLog;
+    /** Company and industry figures stay leads until hand checks in real meetings accept them. */
+    @Value("${AI_MEETING_API_SEARCH_HOLD_COMPANY:true}")
+    private boolean holdCompany = true;
 
     public ApiEvidenceSearch(ModelRegistryStore registry,
                              @Value("${AI_MEETING_API_SEARCH_BASE:https://api.deepseek.com}") String base,
@@ -273,6 +276,13 @@ public class ApiEvidenceSearch {
                 leads.add(lead(checked, "L1", "只有一个模型从原文核实；另一个模型" + other.why() + "；" + review.describe()));
             }
         }
+        // Facts outside the market and macro category are held as leads during their trial; an untagged question
+        // counts as a company one.
+        if ("CROSS_CHECKED".equals(status) && holdCompany && !"市场".equals(SourceQuoteCheck.questionCategory(run.question))) {
+            for (Object item : claims) leads.add(held((JSONObject) item));
+            claims = new JSONArray();
+            status = "UNVERIFIED";
+        }
         packet.put("status", status);
         packet.put("claims", claims);
         packet.put("provisionalClaims", leads);
@@ -306,6 +316,20 @@ public class ApiEvidenceSearch {
         quotes.addAll(a.quotes());
         quotes.addAll(b.quotes());
         claim.put("quotes", quotes);
+        return claim;
+    }
+
+    private static JSONObject held(JSONObject fact) {
+        JSONObject claim = new JSONObject(true);
+        claim.putAll(fact);
+        claim.put("reviewMethod", MeetingReviewedEvidenceService.API_HELD);
+        claim.put("reviewVerdict", "UNKNOWN");
+        claim.put("confidenceBand", "LOW");
+        claim.put("confidenceScore", new BigDecimal("0.5"));
+        claim.put("confidenceBasis", "UNCALIBRATED_POLICY_SCORE");
+        claim.put("limitation", "公司和行业类数据在验证期，先作线索：两个模型都从原文核实了这个数（"
+                + ("DIRECTED_REVIEW".equals(fact.getString("agreement")) ? "一个模型核实、另一个复核确认"
+                : "SHARED_PAGE_REVIEWED".equals(fact.getString("agreement")) ? "同一页面，复核确认" : "各自的页面") + "）");
         return claim;
     }
 

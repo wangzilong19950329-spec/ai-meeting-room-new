@@ -173,6 +173,7 @@ function factRow(fact, fromTopUp) {
   if (fact.referenceClass) badges.push('参照类')
   if (fact.tier === 'L') badges.push('低置信')
   if (fact.singleModel) badges.push('单模型核实')
+  if (fact.heldForReview) badges.push('验证期')
   if (fact.disputed) badges.push('核对有争议')
   else if (fact.sourceCheck) badges.push(SOURCE_CHECK_LABELS[fact.sourceCheck.status] || fact.sourceCheck.status)
   if (fact.corrects) badges.push(`原文对 ${fact.corrects} 的说法`)
@@ -202,7 +203,8 @@ function factNote(fact) {
   }
   if (check?.status === 'VERIFIED') {
     const quoted = `原文（${check.publishedAt}）：“${check.quote}”`
-    return fact.singleModel ? `${quoted}；只有一个模型核实口径，不能单独作依据` : quoted
+    if (fact.singleModel) return `${quoted}；只有一个模型核实口径，不能单独作依据`
+    return fact.heldForReview ? `${quoted}；公司类数据验证期，不能单独作依据` : quoted
   }
   // A rejected claim keeps its own wording; what the source says is the fact with the same id plus R.
   if (check?.status === 'CONTRADICTED') return `原文（${check.publishedAt}）：“${check.quote}”；原文的说法见 ${fact.id}R`

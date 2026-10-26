@@ -757,6 +757,15 @@ test('a lead only one model checked is marked as such, and a source check does n
   assert.deepEqual(view.facts.find(f => f.id === 'L-9').badges, ['低置信', '单模型核实'])
 })
 
+test('a company figure on trial is marked, and a source check that agrees says it still cannot stand alone', () => {
+  const v2 = clone(sample)
+  const verified = { factId: 'L-8', status: 'VERIFIED', statement: '在手订单约80亿元', quote: '订单约80亿元', sourceUrl: 'https://example.org/o', publishedAt: '2026-10-20' }
+  v2.facts.push({ id: 'L-8', tier: 'L', question: '最新订单规模是多少？', statement: '在手订单约80亿元', heldForReview: true, sourceCheck: verified })
+  const fact = buildRoundtableV2View(v2, null).facts.find(f => f.id === 'L-8')
+  assert.deepEqual(fact.badges, ['低置信', '验证期', '原文核实'])
+  assert.equal(fact.note, '原文（2026-10-20）：“订单约80亿元”；公司类数据验证期，不能单独作依据')
+})
+
 test('a contested verdict shows who appealed and what the recheck found, and a disputed fact says so', () => {
   const v2 = clone(sample)
   const disputed = {
