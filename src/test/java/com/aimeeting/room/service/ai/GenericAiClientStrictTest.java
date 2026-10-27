@@ -47,9 +47,12 @@ class GenericAiClientStrictTest {
         assertEquals("unseparable_builtin_search", result.modelStatus);
     }
 
-    /** deepseek-v4-pro counts its reasoning in max_tokens: a long think used all 4096 and returned no text. */
+    /**
+     * deepseek-v4-pro counts its reasoning in max_tokens: a long think used all 4096 and returned no text. The
+     * fuse is far above the longest think seen (20.9k) and still bounds what a runaway think can be billed.
+     */
     @Test
-    void uncappedStrictCallLeavesAReasoningModelRoomToAnswer() throws Exception {
+    void uncappedStrictCallLeavesAReasoningModelRoomToAnswerUnderAFuse() throws Exception {
         List<JSONObject> requests = new ArrayList<>();
         GenericAiClient client = client(reasoningServer(requests));
 
@@ -57,7 +60,101 @@ class GenericAiClientStrictTest {
 
         assertEquals("success", result.modelStatus);
         assertEquals("答案", result.content);
-        assertFalse(requests.get(0).containsKey("max_tokens"));
+        assertEquals(49_152, requests.get(0).getIntValue("max_tokens"));
+    }
+
+    @Test
+    void anOrdinaryCallKeepsItsDefaultCap() throws Exception {
+        List<JSONObject> requests = new ArrayList<>();
+        GenericAiClient client = client(reasoningServer(requests));
+
+        client.chatWithEvidence("selected", "system", "prompt", null);
+
+        assertEquals(4096, requests.get(0).getIntValue("max_tokens"));
+    }
+
+    /** DeepSeek sends a newline every 60 s while it thinks, so silence, not length, is what marks a hang. */
+    @Test
+    void keepAlivesKeepAThinkingModelAlive() throws Exception {
+        GenericAiClient client = client(keepAliveServer(8, 100, true));
+        shortLimits(client, 300, 5_000);
+
+        ChatResult result = client.chatWithEvidenceStrict("selected", "system", "prompt", null);
+
+        assertEquals("success", result.modelStatus);
+        assertEquals("答案", result.content);
+    }
+
+    @Test
+    void aSilentModelFailsAsAnIdleTimeout() throws Exception {
+        GenericAiClient client = client(keepAliveServer(0, 1_000, true));
+        shortLimits(client, 200, 5_000);
+
+        ChatResult result = client.chatWithEvidenceStrict("selected", "system", "prompt", null);
+
+        assertNull(result.content);
+        assertEquals("timeout_idle", result.modelStatus);
+    }
+
+    @Test
+    void aModelStillThinkingAtTheCeilingFailsAsTooSlow() throws Exception {
+        GenericAiClient client = client(keepAliveServer(30, 100, false));
+        shortLimits(client, 300, 1_000);
+
+        ChatResult result = client.chatWithEvidenceStrict("selected", "system", "prompt", null);
+
+        assertNull(result.content);
+        assertEquals("timeout_ceiling", result.modelStatus);
+    }
+
+    @Test
+    void anHttpErrorKeepsItsStatus() throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        GenericAiClient client = client("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions");
+
+        ChatResult result = client.chatWithEvidenceStrict("selected", "system", "prompt", null);
+
+        assertEquals("http_503", result.modelStatus);
+    }
+
+    private static void shortLimits(GenericAiClient client, long idleMs, long ceilingMs) {
+        ReflectionTestUtils.setField(client, "reasoningHttpClient", new okhttp3.OkHttpClient.Builder()
+                .readTimeout(idleMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                .callTimeout(ceilingMs, java.util.concurrent.TimeUnit.MILLISECONDS).build());
+    }
+
+    /**
+     * Sends the headers at once, then a newline every intervalMs for the given number of beats, like DeepSeek
+     * while it thinks; then the answer, unless the model is still thinking.
+     */
+    private String keepAliveServer(int beats, long intervalMs, boolean answers) throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            try (var output = exchange.getResponseBody()) {
+                if (beats == 0) Thread.sleep(intervalMs);
+                exchange.sendResponseHeaders(200, 0);
+                for (int beat = 0; beat < beats; beat++) {
+                    Thread.sleep(intervalMs);
+                    output.write('\n');
+                    output.flush();
+                }
+                if (answers) {
+                    output.write(("{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\","
+                            + "\"content\":\"答案\"}}]}").getBytes(StandardCharsets.UTF_8));
+                }
+            } catch (InterruptedException | java.io.IOException stopped) {
+                // The client gave up; nothing more to send.
+            }
+        });
+        server.start();
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions";
     }
 
     @Test
@@ -70,7 +167,10 @@ class GenericAiClientStrictTest {
         assertEquals(300, requests.get(0).getIntValue("max_tokens"));
     }
 
-    /** Meeting 100's answer took 144 s of thinking and the rewrite hit the ordinary 150 s call limit. */
+    /**
+     * Meeting 100's answers thought 107–144 s and one passed 300 s while DeepSeek still sent keep-alives every
+     * 60 s: 150 s of silence is a hang (luna's longest silent think was 75 s), 15 minutes is the ceiling.
+     */
     @Test
     void aStrictCallWaitsForALongThink() throws Exception {
         List<JSONObject> requests = new ArrayList<>();
@@ -82,15 +182,18 @@ class GenericAiClientStrictTest {
 
         assertEquals("success", result.modelStatus);
         okhttp3.OkHttpClient strict = (okhttp3.OkHttpClient) ReflectionTestUtils.getField(client, "reasoningHttpClient");
-        assertEquals(300_000, strict.callTimeoutMillis());
-        assertEquals(300_000, strict.readTimeoutMillis());
+        assertEquals(150_000, strict.readTimeoutMillis());
+        assertEquals(900_000, strict.callTimeoutMillis());
     }
 
     private String reasoningServer(List<JSONObject> requests) throws Exception {
         return reasoningServer(requests, 0);
     }
 
-    /** Replies like the real API: any output cap is spent on reasoning, finish_reason "length", empty content. */
+    /**
+     * Replies like the real API to a 5,000-token think: a cap below that is spent on reasoning and comes back as
+     * finish_reason "length" with empty content.
+     */
     private String reasoningServer(List<JSONObject> requests, long thinkMs) throws Exception {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/v1/chat/completions", exchange -> {
@@ -102,7 +205,7 @@ class GenericAiClientStrictTest {
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
-            boolean capped = request.containsKey("max_tokens");
+            boolean capped = request.containsKey("max_tokens") && request.getIntValue("max_tokens") < 5_000;
             String body = "{\"choices\":[{\"finish_reason\":\"" + (capped ? "length" : "stop")
                     + "\",\"message\":{\"role\":\"assistant\",\"reasoning_content\":\"想…\",\"content\":\""
                     + (capped ? "" : "答案") + "\"}}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":"

@@ -37,11 +37,18 @@ public class GenericAiClient implements AiModelClient {
             .protocols(java.util.Arrays.asList(okhttp3.Protocol.HTTP_1_1))  // 强制 HTTP/1.1，规避 HTTP/2 兼容问题
             .build();
 
-    /** Strict meeting calls: deepseek-v4-pro thought 144 s for one answer, so wait as long as reviewed search does. */
+    /**
+     * Strict meeting calls. deepseek-v4-pro thinks for minutes (one answer passed 300 s) and sends a newline every
+     * 60 s meanwhile, so silence, not length, marks a hang: 150 s without a byte (luna, which sends nothing until
+     * it has thought, took at most 75 s). The ceiling only stops a call the fuse below did not.
+     */
     private final OkHttpClient reasoningHttpClient = httpClient.newBuilder()
-            .readTimeout(5, TimeUnit.MINUTES)
-            .callTimeout(5, TimeUnit.MINUTES)
+            .readTimeout(150, TimeUnit.SECONDS)
+            .callTimeout(15, TimeUnit.MINUTES)
             .build();
+
+    /** Output cap of a strict call, thinking included: over twice the longest think seen (20.9k tokens). */
+    private static final int REASONING_FUSE_TOKENS = 49_152;
 
     private final OkHttpClient experimentalSearchClient = new OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -127,8 +134,10 @@ public class GenericAiClient implements AiModelClient {
     }
 
     /**
-     * roomToReason: reasoning models count their thinking in max_tokens and think for minutes, so no default
-     * cap is sent (a caller's own cap still is) and the call waits {@link #reasoningHttpClient}'s longer limit.
+     * roomToReason: reasoning models count their thinking in max_tokens and think for minutes, so without a
+     * caller's own cap the fuse is sent instead of the 4096 default, and the call waits on
+     * {@link #reasoningHttpClient}. A failed call says why in modelStatus: timeout_idle, timeout_ceiling,
+     * connection_failed or http_&lt;status&gt;.
      */
     private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
                                               Integer maxTokens, boolean roomToReason,
@@ -149,17 +158,17 @@ public class GenericAiClient implements AiModelClient {
         body.put("model", modelType);
         body.put("messages", messages);
         body.put("temperature", 0.7);
-        if (!roomToReason || (maxTokens != null && maxTokens > 0)) {
-            body.put("max_tokens", normalizeMaxTokens(maxTokens, 4096));
-        }
+        body.put("max_tokens", roomToReason && (maxTokens == null || maxTokens <= 0)
+                ? REASONING_FUSE_TOKENS : normalizeMaxTokens(maxTokens, 4096));
 
         // 直接调用，搜索在 MeetingDebateService Phase 1 中完成（Serper）
-        String raw = callApiOnce(entry, body, roomToReason ? reasoningHttpClient : httpClient);
-        if (raw == null) {
+        ApiReply reply = callApiOnce(entry, body, roomToReason ? reasoningHttpClient : httpClient);
+        if (reply.failure != null) {
             return new ChatResult(null, null, null,
                     searchMode, searchStatus, searchNote,
-                    "api_call_failed", "模型 API 调用失败、超时或返回非 2xx 状态。");
+                    reply.failure, failureNote(reply.failure));
         }
+        String raw = reply.body;
         try {
             JSONObject resp = JSON.parseObject(raw);
             JSONArray choices = resp.getJSONArray("choices");
@@ -186,7 +195,18 @@ public class GenericAiClient implements AiModelClient {
                 "blank_content", "模型返回了响应，但正文为空。");
     }
 
-    private String callApiOnce(ModelEntry entry, JSONObject body, OkHttpClient client) {
+    /** A response body, or why there is none. */
+    private static final class ApiReply {
+        private final String body;
+        private final String failure;
+
+        private ApiReply(String body, String failure) {
+            this.body = body;
+            this.failure = failure;
+        }
+    }
+
+    private ApiReply callApiOnce(ModelEntry entry, JSONObject body, OkHttpClient client) {
         String url = entry.getApiUrl();
         String modelId = body.getString("model");
         log.info("Calling API url={} model={}", url, modelId);
@@ -197,6 +217,7 @@ public class GenericAiClient implements AiModelClient {
                 .post(RequestBody.create(body.toJSONString(), JSON_TYPE))
                 .build();
         long started = System.nanoTime();
+        String failure;
         try (Response response = client.newCall(request).execute()) {
             String responseBody = response.body() != null ? response.body().string() : "";
             log.info("API response code={} bodyLen={}", response.code(), responseBody.length());
@@ -204,13 +225,31 @@ public class GenericAiClient implements AiModelClient {
                     body, responseBody);
             if (!response.isSuccessful()) {
                 log.warn("API error {} url={} body={}", response.code(), url, responseBody);
-                return null;
+                return new ApiReply(null, "http_" + response.code());
             }
-            return responseBody;
+            return new ApiReply(responseBody, null);
+        } catch (SocketTimeoutException silent) {
+            failure = "timeout_idle";  // no byte within the read timeout, keep-alives included
+        } catch (java.io.InterruptedIOException ceiling) {
+            failure = "timeout_ceiling";  // the call timeout ended a call that was still receiving bytes
         } catch (Exception e) {
-            log.warn("API call failed url={} error={}", url, e.getMessage());
-            recordCall(modelId, started, "call_failed", body, null);
-            return null;
+            failure = "connection_failed";
+        }
+        log.warn("API call failed url={} failure={}", url, failure);
+        recordCall(modelId, started, failure, body, null);
+        return new ApiReply(null, failure);
+    }
+
+    private static String failureNote(String failure) {
+        switch (failure) {
+            case "timeout_idle":
+                return "模型长时间没有任何响应，连接可能已卡死。";
+            case "timeout_ceiling":
+                return "模型仍在思考，但超过了单次调用的总时长上限。";
+            case "connection_failed":
+                return "连接模型 API 失败。";
+            default:
+                return "模型 API 返回 " + failure.replace("http_", "HTTP ") + "。";
         }
     }
 

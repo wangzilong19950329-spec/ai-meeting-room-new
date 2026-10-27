@@ -168,8 +168,13 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(prompt.contains("尚未发布"), prompt);
     }
 
+    /**
+     * Meeting 100 lost a member for good to one call that was still thinking at the time limit; with three
+     * members consensus needs 3/3, so a missing seat can only make a false consensus. Reaching a model is not
+     * the member's answer, so the meeting pauses without storing anything and resuming asks again.
+     */
     @Test
-    void memberWhoseModelIsDownIsSkippedWithTheRealReasonWhenTwoOthersAnswered() {
+    void memberWhoseModelStaysDownPausesTheMeetingInsteadOfBeingSkipped() {
         Fixture fixture = new Fixture();
         fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
         fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
@@ -178,17 +183,90 @@ class RoundtableV2FlowIntegrationTest {
 
         fixture.service.run(meetingId, EPOCH);
 
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
+        assertTrue(reason.getValue().contains("模型调用失败") && reason.getValue().contains("乙"), reason.getValue());
+        RoundtableV2ViewVO paused = controller.getRoundtableV2(meetingId).getData();
+        assertTrue(paused.getAnswers().stream().noneMatch(item -> "乙".equals(((JSONObject) item).getString("memberName"))),
+                paused.getAnswers().toJSONString());
+        verify(fixture.writer, never()).concludeIfCurrent(anyLong(), anyLong(), anyInt(), anyInt(),
+                nullable(String.class), anyString(), anyString(), anyString(), any(Date.class));
+
+        fixture.down.clear();
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+
         RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
-        JSONObject skipped = answerOf(view, "乙");
-        assertTrue(skipped.getBooleanValue("skipped"), skipped.toJSONString());
-        assertTrue(skipped.getString("reason").contains("模型调用失败"), skipped.toJSONString());
-        // A provider failure is not a format problem, so there is no rewrite attempt.
-        assertEquals(1, fixture.calls.stream().filter("divergence:乙"::equals).count(), fixture.calls.toString());
-        assertEquals(2, view.getResult().getIntValue("answeredCount"));
+        assertTrue(!answerOf(view, "乙").getBooleanValue("skipped"), answerOf(view, "乙").toJSONString());
+        assertEquals(3, view.getResult().getIntValue("answeredCount"));
     }
 
     @Test
-    void meetingPausesWhenFewerThanTwoMembersCanAnswerAndResumeAsksThemAgain() {
+    void aPassingFailureIsAskedAgainOnceAndTheMemberStillAnswers() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.failures.put("divergence:乙", new java.util.ArrayDeque<>(List.of("timeout_idle")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(2, fixture.calls.stream().filter("divergence:乙"::equals).count(), fixture.calls.toString());
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        assertTrue(!answerOf(view, "乙").getBooleanValue("skipped"), answerOf(view, "乙").toJSONString());
+        assertEquals(3, view.getResult().getIntValue("answeredCount"));
+    }
+
+    @Test
+    void aFailureThatOutlastsOneRetryPausesTheMeeting() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.failures.put("divergence:乙", new java.util.ArrayDeque<>(List.of("timeout_idle", "http_503")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        assertEquals(2, fixture.calls.stream().filter("divergence:乙"::equals).count(), fixture.calls.toString());
+        assertTrue(controller.getRoundtableV2(meetingId).getData().getAnswers().stream()
+                .noneMatch(item -> "乙".equals(((JSONObject) item).getString("memberName"))));
+    }
+
+    /** A model still thinking at the ceiling would only think as long again; a refused call is refused again. */
+    @ParameterizedTest
+    @CsvSource({"timeout_ceiling", "http_402", "http_401"})
+    void aSlowOrRefusedCallIsNotAskedAgain(String kind) {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.failures.put("divergence:乙", new java.util.ArrayDeque<>(List.of(kind)));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        assertEquals(1, fixture.calls.stream().filter("divergence:乙"::equals).count(), fixture.calls.toString());
+    }
+
+    @Test
+    void aPassingFailureInALaterStageIsAskedAgainToo() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "需求偏弱", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
+        fixture.failures.put("cross_exam:甲", new java.util.ArrayDeque<>(List.of("http_503")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertTrue(fixture.room.getStatus() != MeetingStatusEnum.PAUSED.getCode(), fixture.calls.toString());
+        JSONObject exam = controller.getRoundtableV2(meetingId).getData().getCrossExams().getJSONObject(0);
+        assertTrue(!exam.getBooleanValue("failed") && exam.getString("question") != null, exam.toJSONString());
+    }
+
+    @Test
+    void meetingPausesAtTheFirstUnreachableMemberAndResumeAsksThemAgain() {
         Fixture fixture = new Fixture();
         fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
         fixture.answers("乙", answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1"));
@@ -201,10 +279,9 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
         ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
         verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
-        assertTrue(reason.getValue().contains("模型调用失败") && reason.getValue().contains("甲")
-                && reason.getValue().contains("乙"), reason.getValue());
+        assertTrue(reason.getValue().contains("模型调用失败") && reason.getValue().contains("甲"), reason.getValue());
         RoundtableV2ViewVO paused = controller.getRoundtableV2(meetingId).getData();
-        assertEquals(1, paused.getAnswers().size(), paused.getAnswers().toJSONString());
+        assertEquals(0, paused.getAnswers().size(), paused.getAnswers().toJSONString());
         verify(fixture.writer, never()).concludeIfCurrent(anyLong(), anyLong(), anyInt(), anyInt(),
                 nullable(String.class), anyString(), anyString(), anyString(), any(Date.class));
 
@@ -2578,6 +2655,8 @@ class RoundtableV2FlowIntegrationTest {
         private final List<String> soloPrompts = new ArrayList<>();
         /** "stage:name" entries whose model call fails as if the provider were down. */
         private final java.util.Set<String> down = new java.util.HashSet<>();
+        /** "stage:name" to the failure kinds its calls hit, in order, before the model answers. */
+        private final Map<String, java.util.ArrayDeque<String>> failures = new HashMap<>();
         private final CodexSourceVerifier verifier = mock(CodexSourceVerifier.class);
         /** Source-check verdicts by fact id; a fact without one gets an unavailable check. */
         private final Map<String, JSONObject> sourceChecks = new HashMap<>();
@@ -2668,6 +2747,10 @@ class RoundtableV2FlowIntegrationTest {
                         if (down.contains(stage + ":" + name)) {
                             throw new IllegalStateException("meeting_selected_model_unavailable");
                         }
+                        java.util.ArrayDeque<String> failing = failures.get(stage + ":" + name);
+                        if (failing != null && !failing.isEmpty()) {
+                            throw new ModelCallFailed(failing.poll(), "测试注入的失败");
+                        }
                         switch (stage) {
                             case MeetingCallContext.RESEARCH_PLAN:
                                 List<String> research = researchReplies.get(name);
@@ -2705,6 +2788,7 @@ class RoundtableV2FlowIntegrationTest {
             ReflectionTestUtils.setField(service, "aiModelProperties", new AiModelProperties());
             ReflectionTestUtils.setField(service, "domains", List.of(new StockMeetingDomain(eastmoney)));
             ReflectionTestUtils.setField(service, "evidenceRetryWaitsMs", new long[]{0, 0, 0});
+            ReflectionTestUtils.setField(service, "modelRetryWaitMs", 0L);
         }
 
         private void checkSources() {

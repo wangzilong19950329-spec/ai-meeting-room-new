@@ -93,6 +93,8 @@ public class RoundtableV2Service {
     private static final int MAX_RESEARCH_ROUNDS = 3;
     /** Waits before re-asking reviewed search after an outage; then the meeting pauses. Tests set zeros. */
     private long[] evidenceRetryWaitsMs = {60_000L, 180_000L, 300_000L};
+    /** Waits before asking a model again after a passing failure; tests set zero. */
+    private long modelRetryWaitMs = 30_000L;
     private static final String RETRY_EXHAUSTED = "RETRY_EXHAUSTED:";
     /**
      * Research still running, per meeting and member, so the page can follow it question by question. Only
@@ -1040,12 +1042,12 @@ public class RoundtableV2Service {
         String error;
         JSONObject card;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.ISSUE_CARD)) {
-            String reply = orchestrator.callModelStrict(model, system, prompt, null);
+            String reply = strictCall(model, system, prompt);
             card = parseObject(reply);
             error = validateIssueCard(card);
             if (error != null) {
-                reply = orchestrator.callModelStrict(model, system, prompt + "\n\n【上一版问题卡不合格】" + error
-                        + "。请按要求重新输出完整 JSON。", null);
+                reply = strictCall(model, system, prompt + "\n\n【上一版问题卡不合格】" + error
+                        + "。请按要求重新输出完整 JSON。");
                 card = parseObject(reply);
                 error = validateIssueCard(card);
             }
@@ -1525,8 +1527,7 @@ public class RoundtableV2Service {
         String system = "你是本场会议的资料管理员，只判断现有资料是否已经能直接回答新问题，不回答问题本身。只输出 JSON。";
         String reply;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.RESEARCH_MATCH)) {
-            reply = orchestrator.callModelStrict(orchestrator.resolveMeetingModelType(meetingId), system,
-                    prompt.toString(), null);
+            reply = strictCall(orchestrator.resolveMeetingModelType(meetingId), system, prompt.toString());
         } catch (RuntimeException unavailable) {
             return matches;  // Without a judgment everything is searched: slower, never less accurate.
         }
@@ -1591,8 +1592,9 @@ public class RoundtableV2Service {
     }
 
     /**
-     * Returns the stored answer, or a new one. A member whose model cannot be reached gets an unsaved record
-     * marked unreachable, so the decision to skip them or pause the meeting is made once all members were asked.
+     * Returns the stored answer, or a new one. A model that cannot be reached is not the member's answer: the
+     * ModelUnavailable pauses the meeting with nothing stored, so resuming asks again. Only an answer still
+     * invalid after the rewrite gets an unsaved skipped record for {@link #settleSkipped}.
      */
     private JSONObject answer(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
         JSONObject stored = loadObject(meetingId, ANSWER, member.getId());
@@ -1604,28 +1606,17 @@ public class RoundtableV2Service {
         Map<String, String> standing = factStanding(facts);
         Answer parsed;
         String rewriteReason = null;
-        try {
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE)) {
+            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
+        }
+        if (parsed.error != null) {
+            rewriteReason = parsed.error;
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
-                    meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
+                    meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
+                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
             }
-            if (parsed.error != null) {
-                rewriteReason = parsed.error;
-                try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
-                        meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
-                    parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                            prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
-                }
-            }
-        } catch (ModelUnavailable unavailable) {
-            JSONObject record = new JSONObject(true);
-            record.put("memberId", member.getId());
-            record.put("memberName", member.getMemberName());
-            record.put("skipped", true);
-            record.put("unreachable", true);
-            record.put("reason", unavailable.getMessage());
-            record.put(UNSETTLED, true);
-            return record;
         }
         JSONObject record = new JSONObject(true);
         record.put("memberId", member.getId());
@@ -1652,9 +1643,9 @@ public class RoundtableV2Service {
     }
 
     /**
-     * Members without a valid answer (model unreachable, or still invalid after the rewrite) are skipped for
-     * good only if at least two others answered. Otherwise the meeting pauses without storing them, so a
-     * summary is never built from one person, and resuming asks them again.
+     * Members whose answer is still invalid after the rewrite are skipped for good only if at least two others
+     * answered. Otherwise the meeting pauses without storing them, so a summary is never built from one person,
+     * and resuming asks them again.
      */
     private void settleSkipped(Long meetingId, Long epoch, JSONArray answers, List<JSONObject> unsettled) {
         if (unsettled.isEmpty()) return;
@@ -1677,9 +1668,24 @@ public class RoundtableV2Service {
     /** A provider failure is not a bad answer: it surfaces as ModelUnavailable instead of an empty reply. */
     private String call(String model, String who, String system, String prompt) {
         try {
-            return orchestrator.callModelStrict(model, system, prompt, null);
+            return strictCall(model, system, prompt);
+        } catch (ModelCallFailed failure) {
+            throw new ModelUnavailable(who, firstNonBlank(failure.getNote(), failure.getMessage())
+                    + (failure.isTransient() ? "，已重试 1 次" : ""));
         } catch (RuntimeException failure) {
             throw new ModelUnavailable(who, failure.getMessage());
+        }
+    }
+
+    /** Every meeting call: a passing failure (silence, dropped connection, 5xx, 429) is asked again once. */
+    private String strictCall(String model, String system, String prompt) {
+        try {
+            return orchestrator.callModelStrict(model, system, prompt, null);
+        } catch (ModelCallFailed failure) {
+            if (!failure.isTransient()) throw failure;
+            log.warn("Model {} failed ({}), asking again in {} ms", model, failure.getKind(), modelRetryWaitMs);
+            pauseQuietly(modelRetryWaitMs);
+            return orchestrator.callModelStrict(model, system, prompt, null);
         }
     }
 

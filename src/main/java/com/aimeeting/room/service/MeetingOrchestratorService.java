@@ -169,7 +169,7 @@ public class MeetingOrchestratorService {
         if (result == null || result.content == null || result.content.isBlank()
                 || result.hasSearchEvidence()
                 || (result.modelStatus != null && !"success".equalsIgnoreCase(result.modelStatus))) {
-            throw new IllegalStateException("meeting_selected_model_unavailable");
+            throw new ModelCallFailed(result == null ? null : result.modelStatus, result == null ? null : result.modelNote);
         }
         return result.content;
     }
