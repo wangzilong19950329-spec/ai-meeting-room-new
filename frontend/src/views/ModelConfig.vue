@@ -27,16 +27,16 @@
             <span class="api-url">{{ row.apiUrl }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="格式" width="90" align="center">
+        <el-table-column label="格式" width="110" align="center">
           <template #default="{ row }">
-            <el-tag size="small" :type="row.apiFormat === 'claude' ? 'warning' : 'success'" effect="plain">
+            <el-tag size="small" :type="row.apiFormat === 'claude-cli' ? 'primary' : row.apiFormat === 'claude' ? 'warning' : 'success'" effect="plain">
               {{ row.apiFormat }}
             </el-tag>
           </template>
         </el-table-column>
         <el-table-column label="API Key" width="140" align="center">
           <template #default="{ row }">
-            <span class="key-mask">{{ row.apiKey || '未配置' }}</span>
+            <span class="key-mask">{{ row.apiFormat === 'claude-cli' ? '不需要' : (row.apiKey || '未配置') }}</span>
           </template>
         </el-table-column>
         <el-table-column label="状态" width="90" align="center">
@@ -108,10 +108,14 @@
           <el-input v-model="dialogForm.modelId" placeholder="如：deepseek-reasoner" />
           <div class="form-tip">发送给接口的 model 字段值，需与接口文档一致</div>
         </el-form-item>
-        <el-form-item label="接口地址" prop="apiUrl">
+        <el-form-item v-if="isClaudeCli" label="命令路径" prop="apiUrl">
+          <el-input v-model="dialogForm.apiUrl" placeholder="如：/Users/你的用户名/.local/bin/claude" />
+          <div class="form-tip">在终端运行 which claude 可查到；使用本机已登录的 Claude 订阅（claude /login），不需要 API Key</div>
+        </el-form-item>
+        <el-form-item v-else label="接口地址" prop="apiUrl">
           <el-input v-model="dialogForm.apiUrl" placeholder="如：https://api.deepseek.com/v1/chat/completions" />
         </el-form-item>
-        <el-form-item label="API Key" prop="apiKey">
+        <el-form-item v-if="!isClaudeCli" label="API Key" prop="apiKey">
           <el-input v-model="dialogForm.apiKey" :type="showKey ? 'text' : 'password'" placeholder="sk-...">
             <template #suffix>
               <el-icon style="cursor:pointer" @click="showKey = !showKey">
@@ -125,6 +129,7 @@
           <el-radio-group v-model="dialogForm.apiFormat">
             <el-radio value="openai">OpenAI 兼容（适用于 GPT、Qwen、DeepSeek 等绝大多数模型）</el-radio>
             <el-radio value="claude">Claude 原生（仅 Anthropic Claude 系列）</el-radio>
+            <el-radio value="claude-cli">本机 Claude 订阅（claude 命令行，如 claude-sonnet-5-5）</el-radio>
           </el-radio-group>
         </el-form-item>
         <el-form-item label="启用">
@@ -141,7 +146,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import { configApi } from '@/api/config'
@@ -159,10 +164,12 @@ const dialogForm = reactive({
   id: '', displayName: '', modelId: '', apiUrl: '', apiKey: '', apiFormat: 'openai', enabled: true
 })
 
+const isClaudeCli = computed(() => dialogForm.apiFormat === 'claude-cli')
+
 const dialogRules = {
   displayName: [{ required: true, message: '请输入显示名称' }],
   modelId:     [{ required: true, message: '请输入模型 ID'  }],
-  apiUrl:      [{ required: true, message: '请输入接口地址' }],
+  apiUrl:      [{ required: true, message: '请输入接口地址或命令路径' }],
   apiFormat:   [{ required: true }],
 }
 

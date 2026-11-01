@@ -54,6 +54,8 @@ public class ConfigController {
         if (entry.getApiUrl() == null || entry.getApiUrl().isBlank())
             return ApiResponse.fail("apiUrl 不能为空");
         if (entry.getApiFormat() == null) entry.setApiFormat("openai");
+        String binaryProblem = claudeCliBinaryProblem(entry);
+        if (binaryProblem != null) return ApiResponse.fail(binaryProblem);
 
         ModelEntry saved = registry.add(entry);
         log.info("Model added: {} ({})", saved.getDisplayName(), saved.getModelId());
@@ -65,6 +67,8 @@ public class ConfigController {
     public ApiResponse<Void> updateModel(@PathVariable String id, @RequestBody ModelEntry entry) {
         ModelEntry existing = registry.getById(id);
         if (existing == null) return ApiResponse.fail(404, "模型不存在");
+        String binaryProblem = claudeCliBinaryProblem(entry);
+        if (binaryProblem != null) return ApiResponse.fail(binaryProblem);
 
         // 未传入真实 key 时保留原 key
         if (entry.getApiKey() == null || entry.getApiKey().contains("***")) {
@@ -81,6 +85,14 @@ public class ConfigController {
         if (!registry.delete(id)) return ApiResponse.fail(404, "模型不存在");
         log.info("Model deleted: {}", id);
         return ApiResponse.ok(null);
+    }
+
+    /** claude-cli 的接口地址是本机 claude 命令的路径：路径写错在保存时就拒绝，而不是等到开会时议员连不上 */
+    private static String claudeCliBinaryProblem(ModelEntry entry) {
+        if (!"claude-cli".equalsIgnoreCase(entry.getApiFormat())) return null;
+        java.io.File binary = new java.io.File(entry.getApiUrl() == null ? "" : entry.getApiUrl().trim());
+        if (binary.isFile() && binary.canExecute()) return null;
+        return "找不到可执行的 claude 命令：" + entry.getApiUrl() + "（在终端运行 which claude 查看路径）";
     }
 
     /** 供创建会议时使用：返回所有已启用的模型列表 */
