@@ -14,11 +14,21 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
+import java.io.OutputStream;
 import java.net.SocketTimeoutException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 通用 AI 客户端：从 ModelRegistryStore 查找配置，支持 OpenAI 兼容接口和 Claude 接口。
+ * 通用 AI 客户端：从 ModelRegistryStore 查找配置，支持 OpenAI 兼容接口、Claude 接口，以及本机 claude 命令行（claude-cli）。
  * 优先级 @Order(0) 保证在旧客户端之前被路由器选中。
  */
 @Slf4j
@@ -49,6 +59,17 @@ public class GenericAiClient implements AiModelClient {
 
     /** Output cap of a strict call, thinking included: over twice the longest think seen (20.9k tokens). */
     private static final int REASONING_FUSE_TOKENS = 49_152;
+
+    /**
+     * claude-cli: a member on the user's own Claude subscription, answered by the unmodified local claude binary
+     * in headless mode (apiUrl holds its path). The binary prints nothing until it is done, so only the ceiling
+     * of a strict API call applies.
+     */
+    private long claudeCliCeilingMillis = TimeUnit.MINUTES.toMillis(15);
+    private static final String CLAUDE_CLI_EFFORT = "medium";
+    private static final Pattern CLAUDE_CLI_API_ERROR = Pattern.compile("API Error: (\\d{3})");
+    private static final Pattern CLAUDE_CLI_LIMIT = Pattern.compile("(?i)usage limit|rate limit|limit reached");
+    private volatile Path claudeCliWorkDir;
 
     private final OkHttpClient experimentalSearchClient = new OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -99,6 +120,9 @@ public class GenericAiClient implements AiModelClient {
                     "unavailable", "unseparable_builtin_search", "所选模型内置搜索无法与推理分离。",
                     "unseparable_builtin_search", "所选模型内置搜索无法与推理分离。");
         }
+        if ("claude-cli".equalsIgnoreCase(entry.getApiFormat())) {
+            return callClaudeCli(entry, systemPrompt, userPrompt);
+        }
         if ("claude".equalsIgnoreCase(entry.getApiFormat())) {
             String content = callClaude(entry, systemPrompt, userPrompt, maxTokens);
             return new ChatResult(content, null, null,
@@ -117,6 +141,9 @@ public class GenericAiClient implements AiModelClient {
             return new ChatResult(null, null, null,
                     "unavailable", "missing_model", "当前模型未启用或不存在。",
                     "missing_model", "当前模型未启用或不存在。");
+        }
+        if ("claude-cli".equalsIgnoreCase(entry.getApiFormat())) {
+            return callClaudeCli(entry, systemPrompt, userPrompt);
         }
         if ("claude".equalsIgnoreCase(entry.getApiFormat())) {
             return callClaudeWithEvidence(entry, systemPrompt, userPrompt, maxTokens);
@@ -263,6 +290,121 @@ public class GenericAiClient implements AiModelClient {
         } catch (RuntimeException accountingFailure) {
             log.warn("Model call usage could not be recorded: {}", accountingFailure.getMessage());
         }
+    }
+
+    // ---- 本机 Claude 订阅（claude 命令行） ----
+
+    /**
+     * Runs the local claude binary on the prompt alone: no tools, no user settings (their hooks and plugins add
+     * context the member must not see), no saved session, and a working directory with no project instructions.
+     * The prompt goes in on stdin; the system prompt replaces Claude Code's own. A failure keeps its kind:
+     * http_401 for an expired login, http_429 for a used-up subscription window, timeout_ceiling, cli_missing.
+     */
+    private ChatResult callClaudeCli(ModelEntry entry, String systemPrompt, String userPrompt) {
+        String binary = StringUtils.hasText(entry.getApiUrl()) ? entry.getApiUrl().trim() : "claude";
+        String model = entry.getModelId();
+        List<String> command = new ArrayList<>(Arrays.asList(binary, "-p", "--model", model,
+                "--effort", CLAUDE_CLI_EFFORT, "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
+                "--no-session-persistence", "--output-format", "json", "--system-prompt",
+                StringUtils.hasText(systemPrompt) ? systemPrompt : "只按用户的要求作答。"));
+        JSONObject logged = new JSONObject();
+        logged.put("model", model);
+        logged.put("system", systemPrompt);
+        logged.put("prompt", userPrompt);
+        long started = System.nanoTime();
+        Path output = null;
+        try {
+            output = Files.createTempFile("claude-cli-", ".json");
+            Process process;
+            try {
+                process = new ProcessBuilder(command).directory(claudeCliWorkDir().toFile())
+                        .redirectOutput(output.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            } catch (IOException missing) {
+                recordCall(model, started, "cli_missing", logged, null);
+                return claudeCliFailure("cli_missing", "找不到本机 claude 命令：" + binary + "。");
+            }
+            try (OutputStream stdin = process.getOutputStream()) {
+                stdin.write((userPrompt == null ? "" : userPrompt).getBytes(StandardCharsets.UTF_8));
+            } catch (IOException closedEarly) {
+                log.warn("claude closed its input early: {}", closedEarly.getMessage());
+            }
+            if (!process.waitFor(claudeCliCeilingMillis, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly();
+                recordCall(model, started, "timeout_ceiling", logged, null);
+                return claudeCliFailure("timeout_ceiling", failureNote("timeout_ceiling"));
+            }
+            String raw = new String(Files.readAllBytes(output), StandardCharsets.UTF_8).trim();
+            JSONObject reply;
+            try {
+                reply = JSON.parseObject(raw);
+            } catch (RuntimeException notJson) {
+                reply = null;
+            }
+            if (reply == null) {
+                String status = process.exitValue() == 0 ? "response_parse_failed" : "cli_failed";
+                recordCall(model, started, status, logged, raw);
+                return claudeCliFailure(status, "本机 claude 没有返回可解析的结果（退出码 " + process.exitValue() + "）。");
+            }
+            String text = reply.getString("result");
+            if (reply.getBooleanValue("is_error")) {
+                String status = claudeCliErrorKind(text);
+                recordCall(model, started, status, logged, raw);
+                return claudeCliFailure(status, "http_401".equals(status)
+                        ? "本机 Claude 登录已失效，请在终端运行 claude /login 后再继续。"
+                        : "http_429".equals(status) ? "Claude 订阅额度已用完或被限流：" + text : "本机 Claude 报错：" + text);
+            }
+            if (text == null || text.isBlank()) {
+                recordCall(model, started, "blank_content", logged, raw);
+                return claudeCliFailure("blank_content", "模型返回了响应，但正文为空。");
+            }
+            recordCall(model, started, "success", logged, raw);
+            return new ChatResult(text, null, null,
+                    "model_only", "no_builtin_search", "本次未启用内置联网搜索。",
+                    "success", "所选模型已返回正文。");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return claudeCliFailure("connection_failed", "调用本机 claude 时线程被中断。");
+        } catch (IOException io) {
+            recordCall(model, started, "connection_failed", logged, null);
+            return claudeCliFailure("connection_failed", "调用本机 claude 失败：" + io.getMessage());
+        } finally {
+            if (output != null) {
+                try {
+                    Files.deleteIfExists(output);
+                } catch (IOException ignored) {
+                    // a leftover temp file is harmless
+                }
+            }
+        }
+    }
+
+    private static String claudeCliErrorKind(String text) {
+        String message = text == null ? "" : text;
+        Matcher code = CLAUDE_CLI_API_ERROR.matcher(message);
+        if (code.find()) return "http_" + code.group(1);
+        if (CLAUDE_CLI_LIMIT.matcher(message).find()) return "http_429";
+        if (message.contains("authenticate") || message.contains("/login")) return "http_401";
+        return "cli_error";
+    }
+
+    private static ChatResult claudeCliFailure(String status, String note) {
+        return new ChatResult(null, null, null,
+                "model_only", "no_builtin_search", "本次未启用内置联网搜索。", status, note);
+    }
+
+    /** An empty directory, so the binary finds no CLAUDE.md or project settings. */
+    private Path claudeCliWorkDir() throws IOException {
+        Path dir = claudeCliWorkDir;
+        if (dir == null || !Files.isDirectory(dir)) {
+            synchronized (this) {
+                dir = claudeCliWorkDir;
+                if (dir == null || !Files.isDirectory(dir)) {
+                    dir = Files.createTempDirectory("claude-cli-member");
+                    claudeCliWorkDir = dir;
+                }
+            }
+        }
+        return dir;
     }
 
     // ---- Claude 原生格式 ----
