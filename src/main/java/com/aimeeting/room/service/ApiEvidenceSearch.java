@@ -118,7 +118,7 @@ public class ApiEvidenceSearch {
                              @Value("${AI_MEETING_API_SEARCH_KEY_MODEL:deepseek-v4-pro}") String keyModel,
                              @Value("${AI_MEETING_API_SEARCH_SIDE_A:deepseek-v4-pro}") String sideA,
                              @Value("${AI_MEETING_API_SEARCH_SIDE_A_NAME:}") String sideAName,
-                             @Value("${AI_MEETING_API_SEARCH_SIDE_B:gpt-5.6-luna}") String sideB,
+                             @Value("${AI_MEETING_API_SEARCH_SIDE_B:gpt-6.1-sol}") String sideB,
                              @Value("${AI_MEETING_API_SEARCH_SIDE_B_NAME:}") String sideBName) {
         this.registry = registry;
         this.base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;

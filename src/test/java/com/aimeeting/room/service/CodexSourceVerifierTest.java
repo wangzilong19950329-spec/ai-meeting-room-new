@@ -8,6 +8,7 @@ import com.alibaba.fastjson.JSONObject;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -289,12 +290,50 @@ class CodexSourceVerifierTest {
     @Test
     void aMissingModelEntryMeansTheCheckDidNotHappen() {
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
-        CodexSourceVerifier verifier = new CodexSourceVerifier(registry, null, mock(SourceDocumentFetcher.class), "gpt-5.6-luna");
+        CodexSourceVerifier verifier = new CodexSourceVerifier(registry, null, mock(SourceDocumentFetcher.class), "gpt-5.6-luna", "gpt-6.1-sol");
 
         JSONObject verdict = verifier.check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
 
         assertEquals(CodexSourceVerifier.UNAVAILABLE, verdict.getString("status"));
         assertEquals("SOURCE_CHECK_MODEL_MISSING", verdict.getString("reason"));
+    }
+
+    /** Finding and opening a page is simple work for luna; deciding whether the page supports the claim is not. */
+    @Test
+    void lunaFindsTheSourceAndSolJudgesIt() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        codex.readings = List.of(reading("SUPPORTED", QUOTE, "一致"));
+
+        verifier(codex.start(), DOC).check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals("gpt-5.6-luna", JSON.parseObject(codex.searchBodies.get(0)).getString("model"));
+        assertEquals("gpt-6.1-sol", JSON.parseObject(codex.readingBodies.get(0)).getString("model"));
+    }
+
+    /** Without its judge the check cannot finish, so no search is spent on it and luna does not stand in. */
+    @Test
+    void aMissingReadingModelMeansNothingIsSearched() throws Exception {
+        FakeCodex codex = new FakeCodex(codexSays("VERIFIED", SOURCE));
+        int port = codex.start();
+        ModelEntry finder = new ModelEntry();
+        finder.setModelId("gpt-5.6-luna");
+        finder.setApiUrl("http://127.0.0.1:" + port + "/v1/chat/completions");
+        finder.setEnabled(true);
+        ModelRegistryStore registry = mock(ModelRegistryStore.class);
+        when(registry.getByModelId("gpt-5.6-luna")).thenReturn(finder);
+        CodexSourceVerifier verifier = new CodexSourceVerifier(registry, null, mock(SourceDocumentFetcher.class), "gpt-5.6-luna", "gpt-6.1-sol");
+
+        JSONObject verdict = verifier.check("2026-10-18", claim("比亚迪2026年9月新能源汽车销量为463,561辆"));
+
+        assertEquals("SOURCE_CHECK_MODEL_MISSING", verdict.getString("reason"));
+        assertTrue(codex.searchBodies.isEmpty(), "no search without a judge");
+    }
+
+    @Test
+    void theDefaultsKeepLunaForTheSearchAndSolForTheJudgement() {
+        java.lang.reflect.Parameter[] parameters = CodexSourceVerifier.class.getConstructors()[0].getParameters();
+        assertEquals("${AI_MEETING_SOURCE_CHECK_MODEL:gpt-5.6-luna}", parameters[3].getAnnotation(Value.class).value());
+        assertEquals("${AI_MEETING_SOURCE_READ_MODEL:gpt-6.1-sol}", parameters[4].getAnnotation(Value.class).value());
     }
 
     // ---- acceptance 6: the old mechanical rules are gone ----
@@ -413,7 +452,13 @@ class CodexSourceVerifierTest {
         entry.setEnabled(true);
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
         when(registry.getByModelId("gpt-5.6-luna")).thenReturn(entry);
-        return new CodexSourceVerifier(registry, null, fetcher, "gpt-5.6-luna");
+        ModelEntry reader = new ModelEntry();
+        reader.setModelId("gpt-6.1-sol");
+        reader.setApiUrl(entry.getApiUrl());
+        reader.setApiKey("local-key");
+        reader.setEnabled(true);
+        when(registry.getByModelId("gpt-6.1-sol")).thenReturn(reader);
+        return new CodexSourceVerifier(registry, null, fetcher, "gpt-5.6-luna", "gpt-6.1-sol");
     }
 
     /**

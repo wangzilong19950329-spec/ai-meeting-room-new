@@ -22,9 +22,9 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Third evidence tier for one low-confidence fact or gap. The user's local Codex API (the Responses endpoint with
- * web search) finds the original source; the program fetches that source itself; a separate reading of the fetched
- * text — no search, nothing but the claim and the source — says whether it supports, contradicts, partly supports
- * or does not address the claim; and the program compares the amounts after converting units, since the reading
+ * web search, on luna) finds the original source; the program fetches that source itself; a separate reading of the
+ * fetched text on sol — no search, nothing but the claim and the source — says whether it supports, contradicts, partly
+ * supports or does not address the claim; and the program compares the amounts after converting units, since the reading
  * misses orders of magnitude. Codex's own quote is never taken on trust. A source the program cannot read makes
  * Codex look once more for a public copy; if that cannot be read either, or a call fails, the check did not happen.
  */
@@ -52,6 +52,7 @@ public class CodexSourceVerifier {
     private final MeetingCallLogService callLog;
     private final SourceDocumentFetcher fetcher;
     private final String selector;
+    private final String readSelector;
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.MINUTES)
@@ -59,11 +60,13 @@ public class CodexSourceVerifier {
             .build();
 
     public CodexSourceVerifier(ModelRegistryStore registry, MeetingCallLogService callLog, SourceDocumentFetcher fetcher,
-                               @Value("${AI_MEETING_SOURCE_CHECK_MODEL:gpt-5.6-luna}") String selector) {
+                               @Value("${AI_MEETING_SOURCE_CHECK_MODEL:gpt-5.6-luna}") String selector,
+                               @Value("${AI_MEETING_SOURCE_READ_MODEL:gpt-6.1-sol}") String readSelector) {
         this.registry = registry;
         this.callLog = callLog;
         this.fetcher = fetcher;
         this.selector = selector;
+        this.readSelector = readSelector;
     }
 
     /** Reasons a reply lacked what the check needs; Codex is asked once more with the reason. */
@@ -89,9 +92,8 @@ public class CodexSourceVerifier {
 
     private JSONObject verify(String asOf, JSONObject fact, String extra) {
         ModelEntry entry = registry.getByModelId(selector);
-        if (entry == null || !entry.isEnabled() || entry.getApiUrl() == null) {
-            return verdict(fact, UNAVAILABLE, "SOURCE_CHECK_MODEL_MISSING");
-        }
+        ModelEntry reader = registry.getByModelId(readSelector);
+        if (!usable(entry) || !usable(reader)) return verdict(fact, UNAVAILABLE, "SOURCE_CHECK_MODEL_MISSING");
         String input = prompt(asOf, fact) + extra;
         JSONObject reply = ask(entry, input, asOf, fact);
         String retry = RETRY_REASONS.get(String.valueOf(reply.getString("reason")));
@@ -110,7 +112,11 @@ public class CodexSourceVerifier {
             reply = other;
             text = otherText;
         }
-        return checkAgainstSource(entry, asOf, fact, reply, text);
+        return checkAgainstSource(reader, asOf, fact, reply, text);
+    }
+
+    private static boolean usable(ModelEntry entry) {
+        return entry != null && entry.isEnabled() && entry.getApiUrl() != null;
     }
 
     /** A separate call judges the claim against the source the program read, then the amounts are compared. */

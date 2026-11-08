@@ -114,6 +114,14 @@ class ApiEvidenceSearchTest {
         return entry;
     }
 
+    /** Side B writes queries, answers from pages and reviews the other side, which takes judgment: sol, not luna. */
+    @Test
+    void theGptSideDefaultsToSol() {
+        org.springframework.beans.factory.annotation.Value side = ApiEvidenceSearch.class.getConstructors()[0].getParameters()[5]
+                .getAnnotation(org.springframework.beans.factory.annotation.Value.class);
+        assertEquals("${AI_MEETING_API_SEARCH_SIDE_B:gpt-6.1-sol}", side.value());
+    }
+
     @Test
     void twoModelsQuotingTheSameFigureFromTheirOwnPagesMakeAFactAndEveryRequestIsSummarised() {
         api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
