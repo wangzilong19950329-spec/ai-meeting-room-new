@@ -9,6 +9,7 @@ import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import lombok.extern.slf4j.Slf4j;
 import okhttp3.*;
+import okio.BufferedSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -48,9 +49,10 @@ public class GenericAiClient implements AiModelClient {
             .build();
 
     /**
-     * Strict meeting calls. deepseek-v4-pro thinks for minutes (one answer passed 300 s) and sends a newline every
-     * 60 s meanwhile, so silence, not length, marks a hang: 150 s without a byte (luna, which sends nothing until
-     * it has thought, took at most 75 s). The ceiling only stops a call the fuse below did not.
+     * Strict meeting calls. deepseek-v4-pro thinks for minutes (one answer passed 300 s), so silence, not length,
+     * marks a hang: 150 s without a byte. These calls are streamed, because a model behind CLIProxy otherwise sends
+     * nothing until it has thought (gpt-6.1-sol took 160 s on a blind answer). The ceiling only stops a call the
+     * fuse below did not.
      */
     private final OkHttpClient reasoningHttpClient = httpClient.newBuilder()
             .readTimeout(150, TimeUnit.SECONDS)
@@ -163,8 +165,8 @@ public class GenericAiClient implements AiModelClient {
     /**
      * roomToReason: reasoning models count their thinking in max_tokens and think for minutes, so without a
      * caller's own cap the fuse is sent instead of the 4096 default, and the call waits on
-     * {@link #reasoningHttpClient}. A failed call says why in modelStatus: timeout_idle, timeout_ceiling,
-     * connection_failed or http_&lt;status&gt;.
+     * {@link #reasoningHttpClient} as a stream. A failed call says why in modelStatus: timeout_idle,
+     * timeout_ceiling, connection_failed or http_&lt;status&gt;.
      */
     private ChatResult callOpenAiWithEvidence(ModelEntry entry, String modelType, String systemPrompt, String userPrompt,
                                               Integer maxTokens, boolean roomToReason,
@@ -187,6 +189,10 @@ public class GenericAiClient implements AiModelClient {
         body.put("temperature", 0.7);
         body.put("max_tokens", roomToReason && (maxTokens == null || maxTokens <= 0)
                 ? REASONING_FUSE_TOKENS : normalizeMaxTokens(maxTokens, 4096));
+        if (roomToReason) {
+            body.put("stream", true);
+            body.put("stream_options", new JSONObject().fluentPut("include_usage", true));
+        }
 
         // 直接调用，搜索在 MeetingDebateService Phase 1 中完成（Serper）
         ApiReply reply = callApiOnce(entry, body, roomToReason ? reasoningHttpClient : httpClient);
@@ -246,7 +252,8 @@ public class GenericAiClient implements AiModelClient {
         long started = System.nanoTime();
         String failure;
         try (Response response = client.newCall(request).execute()) {
-            String responseBody = response.body() != null ? response.body().string() : "";
+            String responseBody = isEventStream(response) ? assembleStream(response.body().source())
+                    : response.body() != null ? response.body().string() : "";
             log.info("API response code={} bodyLen={}", response.code(), responseBody.length());
             recordCall(modelId, started, response.isSuccessful() ? "success" : "http_" + response.code(),
                     body, responseBody);
@@ -265,6 +272,41 @@ public class GenericAiClient implements AiModelClient {
         log.warn("API call failed url={} failure={}", url, failure);
         recordCall(modelId, started, failure, body, null);
         return new ApiReply(null, failure);
+    }
+
+    private static boolean isEventStream(Response response) {
+        MediaType type = response.isSuccessful() && response.body() != null ? response.body().contentType() : null;
+        return type != null && "event-stream".equals(type.subtype());
+    }
+
+    /**
+     * A streamed reply put back in the shape of an ordinary one, so parsing and the usage log stay as they are.
+     * Half an answer must never pass for an answer: a stream with no finish reason or with an error in it throws,
+     * and fails as connection_failed.
+     */
+    private static String assembleStream(BufferedSource source) throws IOException {
+        StringBuilder content = new StringBuilder();
+        String finishReason = null;
+        JSONObject usage = null;
+        String line;
+        while ((line = source.readUtf8Line()) != null) {
+            if (!line.startsWith("data:")) continue;  // blank separators and keep-alive comments
+            String data = line.substring(5).trim();
+            if (data.equals("[DONE]")) break;
+            JSONObject chunk = JSON.parseObject(data);
+            if (chunk.containsKey("error")) throw new IOException("error inside the stream: " + chunk.getString("error"));
+            if (chunk.getJSONObject("usage") != null) usage = chunk.getJSONObject("usage");
+            JSONArray choices = chunk.getJSONArray("choices");
+            if (choices == null || choices.isEmpty()) continue;
+            JSONObject choice = choices.getJSONObject(0);
+            JSONObject delta = choice.getJSONObject("delta");
+            if (delta != null && delta.getString("content") != null) content.append(delta.getString("content"));
+            if (choice.getString("finish_reason") != null) finishReason = choice.getString("finish_reason");
+        }
+        if (finishReason == null) throw new IOException("the stream ended before the answer did");
+        JSONObject message = new JSONObject().fluentPut("role", "assistant").fluentPut("content", content.toString());
+        JSONObject choice = new JSONObject().fluentPut("finish_reason", finishReason).fluentPut("message", message);
+        return new JSONObject().fluentPut("choices", new JSONArray().fluentAdd(choice)).fluentPut("usage", usage).toJSONString();
     }
 
     private static String failureNote(String failure) {
