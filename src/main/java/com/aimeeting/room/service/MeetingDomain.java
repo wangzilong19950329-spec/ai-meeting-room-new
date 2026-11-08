@@ -55,10 +55,12 @@ public interface MeetingDomain {
         public final String endDate;
         public final BigDecimal endClose;
         public final String source;
+        /** Where the closes come from and how they are adjusted, as shown next to a verdict. */
+        public final String priceCaliber;
         public final String reason;
 
         private OutcomeObservation(String status, int elapsedTradingDays, String baseDate, BigDecimal baseClose,
-                                   String endDate, BigDecimal endClose, String source, String reason) {
+                                   String endDate, BigDecimal endClose, String source, String priceCaliber, String reason) {
             this.status = status;
             this.elapsedTradingDays = elapsedTradingDays;
             this.baseDate = baseDate;
@@ -66,26 +68,27 @@ public interface MeetingDomain {
             this.endDate = endDate;
             this.endClose = endClose;
             this.source = source;
+            this.priceCaliber = priceCaliber;
             this.reason = reason;
         }
 
         public static OutcomeObservation due(int elapsed, String baseDate, BigDecimal baseClose,
-                                             String endDate, BigDecimal endClose, String source) {
-            return new OutcomeObservation(DUE, elapsed, baseDate, baseClose, endDate, endClose, source, null);
+                                             String endDate, BigDecimal endClose, String source, String priceCaliber) {
+            return new OutcomeObservation(DUE, elapsed, baseDate, baseClose, endDate, endClose, source, priceCaliber, null);
         }
 
         public static OutcomeObservation notDue(int elapsed) {
-            return new OutcomeObservation(NOT_DUE, elapsed, null, null, null, null, null, null);
+            return new OutcomeObservation(NOT_DUE, elapsed, null, null, null, null, null, null, null);
         }
 
         /** Not due yet, with the latest close so far (endDate/endClose) for watching the move before expiry. */
         public static OutcomeObservation notDue(int elapsed, String baseDate, BigDecimal baseClose,
                                                 String latestDate, BigDecimal latestClose, String source) {
-            return new OutcomeObservation(NOT_DUE, elapsed, baseDate, baseClose, latestDate, latestClose, source, null);
+            return new OutcomeObservation(NOT_DUE, elapsed, baseDate, baseClose, latestDate, latestClose, source, null, null);
         }
 
         public static OutcomeObservation unavailable(String reason) {
-            return new OutcomeObservation(UNAVAILABLE, 0, null, null, null, null, null, reason);
+            return new OutcomeObservation(UNAVAILABLE, 0, null, null, null, null, null, null, reason);
         }
     }
 

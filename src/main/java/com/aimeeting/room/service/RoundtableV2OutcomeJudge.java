@@ -111,6 +111,7 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         verdict.put("observedOptionId", options.getJSONObject(hit).getString("id"));
         verdict.put("observedLabel", options.getJSONObject(hit).getString("label"));
         verdict.put("source", observed.source);
+        verdict.put("priceCaliber", observed.priceCaliber);
 
         double[] pooled = new double[options.size()];
         JSONArray summary = result.getJSONObject("outcome").getJSONArray("options");
@@ -250,7 +251,7 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
                 .append(signed(verdict.getDoubleValue("returnPct"))).append("%（")
                 .append(verdict.getString("baseDate")).append(" 收盘 ").append(verdict.getBigDecimal("baseClose"))
                 .append(" → ").append(verdict.getString("endDate")).append(" 收盘 ").append(verdict.getBigDecimal("endClose"))
-                .append("，").append(verdict.getString("source")).append("前复权），落在「")
+                .append("，").append(priceCaliber(verdict)).append("），落在「")
                 .append(verdict.getString("observedLabel")).append("」。合议 RPS ")
                 .append(verdict.getJSONObject("pooled").getBigDecimal("rps")).append("（越低越好），均匀猜测基准 ")
                 .append(verdict.getJSONObject("uniform").getBigDecimal("rps"));
@@ -261,6 +262,12 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
                     .append(member.getBigDecimal("rps"));
         }
         return sb.append("。").toString();
+    }
+
+    /** A verdict stored before the series was recorded keeps the wording it was first shown with. */
+    private static String priceCaliber(JSONObject verdict) {
+        String caliber = verdict.getString("priceCaliber");
+        return caliber != null ? caliber : verdict.getString("source") + "前复权";
     }
 
     private static String signed(double value) {

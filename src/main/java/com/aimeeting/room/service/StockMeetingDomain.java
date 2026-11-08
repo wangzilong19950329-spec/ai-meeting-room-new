@@ -26,8 +26,6 @@ public class StockMeetingDomain implements MeetingDomain {
     private static final BigDecimal HUNDRED_MILLION = new BigDecimal("100000000");
     /** About five years of daily bars for the reference class. */
     private static final int HISTORY_BARS = 1300;
-    /** Volatility for the outcome intervals comes from the most recent year of daily returns. */
-    private static final int VOLATILITY_WINDOW = 250;
     private static final Set<String> MARKETS = Set.of("sh", "sz", "bj");
     private static final java.util.regex.Pattern HK_SUFFIXED = java.util.regex.Pattern.compile("(\\d{1,5})\\.(?i:hk)");
 
@@ -124,13 +122,15 @@ public class StockMeetingDomain implements MeetingDomain {
                 baseDate = text(bar.get("date"));
             }
         }
-        if (horizon <= 0 || closes.size() < horizon + VOLATILITY_WINDOW + 1) {
+        if (horizon <= 0 || closes.size() < horizon + PriceSeriesOutcome.VOLATILITY_WINDOW + 1) {
             facts.add(gap(label, "HISTORY_TOO_SHORT: " + closes.size() + " bars"));
             return new DomainEvidence(facts, null);
         }
         facts.add(referenceFact(closes, horizon, fetched));
-        return new DomainEvidence(facts, outcomeQuestion(closes, horizon,
-                baseDate == null ? issueCard.getString("asOf") : baseDate, fetched));
+        String startDate = baseDate == null ? issueCard.getString("asOf") : baseDate;
+        String title = "未来" + horizon + "个交易日收益率（以" + startDate + "收盘价为起点，"
+                + (fetched.adjusted ? "前复权）" : "不复权，未计分红）");
+        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, startDate, title));
     }
 
     /**
@@ -150,25 +150,7 @@ public class StockMeetingDomain implements MeetingDomain {
         } catch (IllegalStateException unavailable) {
             return OutcomeObservation.unavailable(unavailable.getMessage());
         }
-        List<Map<String, Object>> bars = fetched.bars == null ? List.of() : fetched.bars;
-        int base = -1;
-        for (int i = 0; i < bars.size(); i++) {
-            if (baseDate.equals(text(bars.get(i).get("date")))) base = i;
-        }
-        if (base < 0) return OutcomeObservation.unavailable("起点 " + baseDate + " 不在" + fetched.source + "日K序列中");
-        int elapsed = bars.size() - 1 - base;
-        if (elapsed < horizon) {
-            return OutcomeObservation.notDue(elapsed, baseDate, decimal(bars.get(base).get("close")),
-                    text(bars.get(bars.size() - 1).get("date")), decimal(bars.get(bars.size() - 1).get("close")),
-                    fetched.source);
-        }
-        Map<String, Object> end = bars.get(base + horizon);
-        BigDecimal baseClose = decimal(bars.get(base).get("close"));
-        BigDecimal endClose = decimal(end.get("close"));
-        if (baseClose == null || baseClose.signum() <= 0 || endClose == null) {
-            return OutcomeObservation.unavailable("起点或终点收盘价缺失");
-        }
-        return OutcomeObservation.due(elapsed, baseDate, baseClose, text(end.get("date")), endClose, fetched.source);
+        return PriceSeriesOutcome.observe(fetched.bars, baseDate, horizon, fetched.source, fetched.caliber());
     }
 
     private static final class History {
@@ -190,6 +172,11 @@ public class StockMeetingDomain implements MeetingDomain {
         /** How the series is described in labels: forward-adjusted, or unadjusted without dividends. */
         private String kind() {
             return adjusted ? "前复权" : "不复权";
+        }
+
+        /** How a verdict names the series; the unadjusted source already says so in its own name. */
+        private String caliber() {
+            return adjusted ? source + "前复权" : source;
         }
     }
 
@@ -237,78 +224,17 @@ public class StockMeetingDomain implements MeetingDomain {
     /** Reference class: the distribution of every rolling horizon-day return in the available history. */
     private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, History fetched) {
         String source = fetched.source;
-        List<Double> returns = new ArrayList<>();
-        for (int i = 0; i + horizon < closes.size(); i++) {
-            returns.add(closes.get(i + horizon).doubleValue() / closes.get(i).doubleValue() - 1);
-        }
-        java.util.Collections.sort(returns);
-        long up = returns.stream().filter(value -> value > 0).count();
         String label = "历史参照（近" + closes.size() + "个交易日，滚动" + horizon
                 + "个交易日涨跌幅，程序按" + (source.startsWith("腾讯证券") ? "腾讯" : "东财") + fetched.kind() + "日K计算"
                 + (fetched.adjusted ? "" : "，未计分红") + "）";
-        String statement = label + "：P10 " + pct(percentile(returns, 0.10)) + "，P25 " + pct(percentile(returns, 0.25))
-                + "，P50 " + pct(percentile(returns, 0.50)) + "，P75 " + pct(percentile(returns, 0.75))
-                + "，P90 " + pct(percentile(returns, 0.90)) + "，上涨占比 " + pct((double) up / returns.size());
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
-        fact.put("statement", statement);
+        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon));
         fact.put("source", source);
         fact.put("singleSource", true);
         fact.put("referenceClass", true);
         return fact;
-    }
-
-    /**
-     * Five return intervals cut symmetrically at ±0.5σ and ±1.5σ, where σ is the recent daily volatility scaled
-     * to the horizon. Bounds are whole percentage points and are stored for judging the outcome at expiry.
-     */
-    private static JSONObject outcomeQuestion(List<BigDecimal> closes, int horizon, String baseDate, History fetched) {
-        List<Double> daily = new ArrayList<>();
-        for (int i = closes.size() - VOLATILITY_WINDOW; i < closes.size(); i++) {
-            daily.add(closes.get(i).doubleValue() / closes.get(i - 1).doubleValue() - 1);
-        }
-        double mean = daily.stream().mapToDouble(Double::doubleValue).average().orElse(0);
-        double variance = daily.stream().mapToDouble(value -> (value - mean) * (value - mean)).sum() / (daily.size() - 1);
-        double sigmaPct = Math.sqrt(variance) * Math.sqrt(horizon) * 100;
-        int inner = Math.max(1, (int) Math.round(0.5 * sigmaPct));
-        int outer = Math.max(inner + 1, (int) Math.round(1.5 * sigmaPct));
-        com.alibaba.fastjson.JSONArray options = new com.alibaba.fastjson.JSONArray();
-        options.add(option("A", "跌幅超过" + outer + "%", null, -outer));
-        options.add(option("B", "下跌" + inner + "%–" + outer + "%", -outer, -inner));
-        options.add(option("C", "在±" + inner + "%以内", -inner, inner));
-        options.add(option("D", "上涨" + inner + "%–" + outer + "%", inner, outer));
-        options.add(option("E", "涨幅超过" + outer + "%", outer, null));
-        JSONObject question = new JSONObject(true);
-        question.put("id", "OUTCOME");
-        question.put("kind", "PROBABILITY");
-        question.put("title", "未来" + horizon + "个交易日收益率（以" + baseDate + "收盘价为起点，"
-                + (fetched.adjusted ? "前复权）" : "不复权，未计分红）"));
-        question.put("horizonTradingDays", horizon);
-        // The starting point for judging the outcome at expiry: the latest close actually available.
-        question.put("baseDate", baseDate);
-        question.put("baseClose", closes.get(closes.size() - 1));
-        question.put("sigmaPct", BigDecimal.valueOf(sigmaPct).setScale(2, RoundingMode.HALF_UP));
-        question.put("options", options);
-        return question;
-    }
-
-    private static JSONObject option(String id, String label, Integer lower, Integer upper) {
-        JSONObject option = new JSONObject(true);
-        option.put("id", id);
-        option.put("label", label);
-        option.put("lowerPct", lower);
-        option.put("upperPct", upper);
-        return option;
-    }
-
-    private static double percentile(List<Double> sorted, double p) {
-        int index = (int) Math.ceil(p * sorted.size()) - 1;
-        return sorted.get(Math.max(0, Math.min(sorted.size() - 1, index)));
-    }
-
-    private static String pct(double ratio) {
-        return BigDecimal.valueOf(ratio * 100).setScale(2, RoundingMode.HALF_UP).toPlainString() + "%";
     }
 
     private List<JSONObject> marketFacts(JSONObject issueCard) {

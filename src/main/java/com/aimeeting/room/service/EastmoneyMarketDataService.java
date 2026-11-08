@@ -37,6 +37,7 @@ public class EastmoneyMarketDataService {
 
     private static final ZoneId CHINA_ZONE = ZoneId.of("Asia/Shanghai");
     private static final String KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
+    private static final String SPOT_GOLD_SECID = "122.XAU";
     private static final String TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get";
     private static final String STOCK_DETAIL_URL = "https://push2.eastmoney.com/api/qt/stock/get";
     private static final String TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get";
@@ -220,8 +221,12 @@ public class EastmoneyMarketDataService {
     }
 
     private List<Map<String, Object>> fetchKlines(String symbol, String market, int klt, int limit) {
+        return fetchKlines(secid(symbol, market), klt, limit);
+    }
+
+    private List<Map<String, Object>> fetchKlines(String secid, int klt, int limit) {
         Map<String, String> params = new LinkedHashMap<>();
-        params.put("secid", secid(symbol, market));
+        params.put("secid", secid);
         params.put("fields1", "f1,f2,f3,f4,f5,f6");
         params.put("fields2", "f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61");
         params.put("klt", String.valueOf(klt));
@@ -257,6 +262,11 @@ public class EastmoneyMarketDataService {
     /** Front-adjusted daily bars, oldest first, for reference-class statistics over several years. */
     public List<Map<String, Object>> fetchDailyHistory(String symbol, String market, int bars) {
         return fetchKlines(symbol, normalizeMarket(market, symbol), 101, bars);
+    }
+
+    /** Spot gold in US dollars per ounce, daily bars, oldest first. The series has no adjustment and no volume. */
+    public List<Map<String, Object>> fetchSpotGoldDailyHistory(int bars) {
+        return fetchKlines(SPOT_GOLD_SECID, 101, bars);
     }
 
     /** Forward-adjusted daily bars from Tencent, the fallback when Eastmoney's history endpoint fails (sh/sz/hk). */

@@ -2045,6 +2045,84 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals("HUMAN", assumption.getOwnerType());
     }
 
+    /** From the moderator's card to the verdict: gold gets the same question, tracking item and scoring as a stock. */
+    @Test
+    void aGoldMeetingGetsAProgramBuiltOutcomeAndIsJudgedOnSpotGoldAtExpiry() {
+        Fixture fixture = new Fixture();
+        fixture.card = CARD.replace("\"referenceClass\":null", "\"referenceClass\":null,\"horizonTradingDays\":60,"
+                + "\"priceSeries\":\"XAU\"");
+        List<Map<String, Object>> meetingBars = goldBars(400, java.time.LocalDate.of(2026, 11, 6));
+        when(fixture.eastmoney.fetchSpotGoldDailyHistory(anyInt())).thenReturn(meetingBars);
+        ReflectionTestUtils.setField(fixture.service, "domains", List.of(new StockMeetingDomain(fixture.eastmoney),
+                new GoldMeetingDomain(fixture.eastmoney, goldClock(java.time.LocalDate.of(2026, 11, 9)))));
+        String base = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        fixture.answers("乙", withOutcome(base, "估值偏高", 0.1, 0.5, 0.3, 0.1, 0));
+        fixture.answers("丙", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        String prompt = fixture.moderatorPrompts.get(0);
+        assertTrue(prompt.substring(prompt.indexOf("只输出 JSON")).contains("\"priceSeries\":"), prompt);
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject outcome = view.getOutcomeQuestion();
+        assertEquals("2026-11-06", outcome.getString("baseDate"), outcome.toJSONString());
+        assertTrue(outcome.getString("title").contains("现货黄金"), outcome.toJSONString());
+        assertTrue(view.getFacts().toJSONString().contains("现货黄金收盘价"), view.getFacts().toJSONString());
+        assertTrue(view.getFacts().toJSONString().contains("历史参照"), view.getFacts().toJSONString());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<com.aimeeting.room.dto.ProgramTrackingItemSpec>> specs = ArgumentCaptor.forClass(List.class);
+        verify(fixture.workflow).markMeetingConcluded(any(), any(), specs.capture());
+        com.aimeeting.room.dto.ProgramTrackingItemSpec expiry = specs.getValue().get(0);
+        assertEquals("OUTCOME_EXPIRY", expiry.getItemType());
+        assertTrue(!expiry.getDescription().contains("复权"), expiry.getDescription());
+
+        // 60 bars later the close is 112.2 against the base close of 102: +10.00%, the interval above +8%.
+        List<Map<String, Object>> expiryBars = new ArrayList<>(meetingBars);
+        java.time.LocalDate day = java.time.LocalDate.of(2026, 11, 6);
+        for (int i = 1; i <= 60; i++) {
+            do {
+                day = day.plusDays(1);
+            } while (day.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || day.getDayOfWeek() == java.time.DayOfWeek.SUNDAY);
+            Map<String, Object> bar = new java.util.LinkedHashMap<>();
+            bar.put("date", day.toString());
+            bar.put("close", new java.math.BigDecimal(i == 60 ? "112.2" : "105"));
+            expiryBars.add(bar);
+        }
+        when(fixture.eastmoney.fetchSpotGoldDailyHistory(anyInt())).thenReturn(expiryBars);
+        RoundtableV2OutcomeJudge judge = new RoundtableV2OutcomeJudge(records, List.of(new StockMeetingDomain(fixture.eastmoney),
+                new GoldMeetingDomain(fixture.eastmoney, goldClock(day.plusDays(1)))));
+
+        JSONObject verdict = judge.judge(meetingId);
+
+        assertEquals("JUDGED", verdict.getString("status"), verdict.toJSONString());
+        assertEquals(day.toString(), verdict.getString("endDate"));
+        assertEquals(10.00, verdict.getDoubleValue("returnPct"), 0.001);
+        assertEquals("D", verdict.getString("observedOptionId"));
+        assertEquals("东方财富现货黄金 XAU/USD", verdict.getString("priceCaliber"));
+        assertEquals(0.095, memberScore(verdict, "甲").getDoubleValue("rps"), 0.0001);
+    }
+
+    private static java.time.Clock goldClock(java.time.LocalDate day) {
+        java.time.ZoneId market = java.time.ZoneId.of("Asia/Shanghai");
+        return java.time.Clock.fixed(day.atTime(10, 0).atZone(market).toInstant(), market);
+    }
+
+    /** Weekday bars ending on {@code last}, closes alternating 100/102 and ending at 102. */
+    private static List<Map<String, Object>> goldBars(int count, java.time.LocalDate last) {
+        List<Map<String, Object>> bars = new ArrayList<>();
+        java.time.LocalDate day = last;
+        for (int i = 0; i < count; day = day.minusDays(1)) {
+            if (day.getDayOfWeek() == java.time.DayOfWeek.SATURDAY || day.getDayOfWeek() == java.time.DayOfWeek.SUNDAY) continue;
+            Map<String, Object> bar = new java.util.LinkedHashMap<>();
+            bar.put("date", day.toString());
+            bar.put("close", new java.math.BigDecimal(i % 2 == 0 ? "102" : "100"));
+            bars.add(0, bar);
+            i++;
+        }
+        return bars;
+    }
+
     @Test
     void outcomeIsNotJudgedBeforeTheHorizonHasPassed() {
         Fixture fixture = judgedStockMeeting();

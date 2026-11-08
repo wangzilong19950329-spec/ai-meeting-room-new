@@ -532,7 +532,8 @@ function judgementView(verdict) {
     returnText: `${verdict.returnPct > 0 ? '+' : ''}${Number(verdict.returnPct).toFixed(2)}%`,
     observedLabel: verdict.observedLabel,
     priceText: `${verdict.baseDate} 收盘 ${verdict.baseClose} → ${verdict.endDate} 收盘 ${verdict.endClose}`
-      + `（${verdict.source}前复权，${verdict.horizonTradingDays} 个交易日）`,
+      // A verdict stored before the series was recorded keeps the wording it was first shown with.
+      + `（${verdict.priceCaliber ?? `${verdict.source}前复权`}，${verdict.horizonTradingDays} 个交易日）`,
     pooledRpsText: score(pooled),
     pooledBrierText: score(verdict.pooled?.brier),
     uniformRpsText: score(uniform),

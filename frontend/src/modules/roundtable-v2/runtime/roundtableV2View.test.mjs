@@ -292,6 +292,21 @@ test('after expiry the review shows the actual move, the pooled score against a 
   ])
 })
 
+test('a verdict names the price series it was judged on, and one stored before that field reads as before', () => {
+  const gold = clone(sample)
+  gold.outcomeJudgement = { ...judgement, priceCaliber: '东方财富现货黄金 XAU/USD' }
+  assert.equal(buildRoundtableV2View(gold, null).judgement.priceText,
+    '2026-10-16 收盘 102 → 2027-01-13 收盘 112.2（东方财富现货黄金 XAU/USD，60 个交易日）')
+  const unadjusted = clone(sample)
+  unadjusted.outcomeJudgement = { ...judgement, source: '腾讯证券（不复权）', priceCaliber: '腾讯证券（不复权）' }
+  assert.equal(buildRoundtableV2View(unadjusted, null).judgement.priceText,
+    '2026-10-16 收盘 102 → 2027-01-13 收盘 112.2（腾讯证券（不复权），60 个交易日）')
+  const older = clone(sample)
+  older.outcomeJudgement = judgement
+  assert.equal(buildRoundtableV2View(older, null).judgement.priceText,
+    '2026-10-16 收盘 102 → 2027-01-13 收盘 112.2（东方财富前复权，60 个交易日）')
+})
+
 const soloAnswer = {
   memberName: '单人分析', modelType: 'b6465a2d', skipped: false,
   answers: [

@@ -3297,7 +3297,7 @@ public class RoundtableV2Service {
             ProgramTrackingItemSpec spec = new ProgramTrackingItemSpec();
             spec.setItemType(RoundtableV2OutcomeJudge.OUTCOME_EXPIRY);
             spec.setTitle("结果到期判定：" + outcome.getString("title"));
-            spec.setDescription("到期后由程序用前复权日K判定实际涨跌落在哪一档，并给合议分布和每位议员打分（RPS 为主，Brier 为辅）");
+            spec.setDescription("到期后由程序按结果题的价格口径判定实际涨跌落在哪一档，并给合议分布和每位议员打分（RPS 为主，Brier 为辅）");
             spec.setOwnerType("SYSTEM");
             spec.setAutoRefresh(true);
             // Checked daily until expiry, so a move well beyond expectation can suggest a review in time.
