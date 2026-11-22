@@ -787,6 +787,82 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(view.getResult() != null, "the meeting goes on once the question is given up");
     }
 
+    // Meeting 101 (2026-11-09): each resume planned the member's research from round 1 again, so what round 1 had
+    // found was lost and the question that kept timing out came back in new words, pausing the meeting once more.
+    @Test
+    void aResumedMemberGoesOnWithTheQuestionsItHadAlreadyPlanned() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新季度出货同比增速是多少？\",\"全球黄金ETF持仓是多少吨？\"]}",
+                "{\"questions\":[]}")));
+        org.mockito.Mockito.doThrow(new MeetingReviewedEvidenceService.EvidenceRejected("N8N_REVIEW_ERROR"))
+                .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("ETF"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+
+        // The only plan after the resume is round 2's: it sees what round 1 found and what round 1 asked.
+        List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
+        assertEquals(2, plans.size(), fixture.calls.toString());
+        assertTrue(plans.get(1).contains("最新季度出货同比增长20%") && plans.get(1).contains("全球黄金ETF持仓是多少吨？"),
+                plans.get(1));
+        // The answered question is not searched again; the failing one is asked again as planned and given up.
+        verify(fixture.reviewed, times(1)).search(anyString(), org.mockito.ArgumentMatchers.contains("出货"),
+                anyString(), anyLong());
+        verify(fixture.reviewed, times(8)).search(anyString(), org.mockito.ArgumentMatchers.contains("ETF"),
+                anyString(), anyLong());
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONArray first = researchOf(view, "甲").getJSONArray("rounds").getJSONObject(0).getJSONArray("questions");
+        assertEquals(2, first.size(), first.toJSONString());
+        JSONObject gap = factWhoseQuestionContains(view, "ETF");
+        assertEquals("G", gap.getString("tier"), gap.toJSONString());
+        assertTrue(gap.getString("reason").contains("RETRIES_EXHAUSTED"), gap.toJSONString());
+        assertTrue(memberPrompt(fixture, "divergence:甲").contains("出货同比增长20%"));
+        assertTrue(view.getResult() != null, "the meeting goes on past the member");
+    }
+
+    @Test
+    void aResumeKeepsTheRoundsMatchesAndLeadsInsteadOfJudgingThemAgain() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新订单规模是多少？\",\"2025年营收是多少？\",\"全球黄金ETF持仓是多少吨？\"]}",
+                "{\"questions\":[\"最新订单规模是多少？\"]}",
+                "{\"questions\":[]}")));
+        fixture.matchReplies.add("{\"matches\":[{\"index\":1,\"factIds\":[\"L-1\"]},{\"index\":2,\"factIds\":[\"F-1\"]}]}");
+        org.mockito.Mockito.doThrow(new MeetingReviewedEvidenceService.EvidenceRejected("N8N_REVIEW_ERROR"))
+                .when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("ETF"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+
+        // Round 1's match is not asked for again, and round 2 is planned knowing L-1 is only a lead.
+        assertEquals(1, fixture.calls.stream().filter((MeetingCallContext.RESEARCH_MATCH + ":管理员")::equals).count(),
+                fixture.calls.toString());
+        List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
+        assertEquals(3, plans.size(), fixture.calls.toString());
+        assertTrue(plans.get(1).contains("【低置信线索（未核原文）】") && plans.get(1).contains("最新订单规模是多少？ → L-1"),
+                plans.get(1));
+        JSONArray rounds = researchOf(controller.getRoundtableV2(meetingId).getData(), "甲").getJSONArray("rounds");
+        JSONArray first = rounds.getJSONObject(0).getJSONArray("questions");
+        assertEquals(3, first.size(), first.toJSONString());
+        assertEquals(List.of("L-1"), first.getJSONObject(0).getJSONArray("leads").toJavaList(String.class), first.toJSONString());
+        assertEquals(List.of("F-1"), first.getJSONObject(1).getJSONArray("reused").toJavaList(String.class), first.toJSONString());
+        JSONObject again = rounds.getJSONObject(1).getJSONArray("questions").getJSONObject(0);
+        assertEquals(List.of("L-1"), again.getJSONArray("independentOf").toJavaList(String.class), again.toJSONString());
+    }
+
     @Test
     void anEmptyApiBalancePausesAtOnceAndNeverTurnsTheQuestionIntoAGap() {
         Fixture fixture = new Fixture();

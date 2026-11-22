@@ -15,6 +15,7 @@ import com.aimeeting.room.enums.MeetingStatusEnum;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
+import com.alibaba.fastjson.parser.Feature;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
@@ -73,6 +74,8 @@ public class RoundtableV2Service {
     /** Why a review may be worth it: member id 0 for a price move, the tracking item id for a key change. */
     static final String REVIEW_HINT = "REVIEW_HINT";
     static final String RESEARCH = "RESEARCH";
+    /** A member's research while it is still going, rewritten after each planned round and each finished question. */
+    static final String RESEARCH_PROGRESS = "RESEARCH_PROGRESS";
     static final String HUMAN = "HUMAN_";
     static final String LEDGER_MARK = "LEDGER_MARK_";
     static final String FACT_CHECK = "FACT_CHECK_";
@@ -1374,40 +1377,52 @@ public class RoundtableV2Service {
                                 AiMeetingMember member) {
         JSONObject stored = loadObject(meetingId, RESEARCH, member.getId());
         if (stored != null) return stored;
-        JSONArray own = new JSONArray();
-        List<String> visible = new ArrayList<>();
-        List<String> asked = new ArrayList<>();
-        Map<String, List<String>> leads = new LinkedHashMap<>();
-        JSONArray rounds = new JSONArray();
-        int[] next = {maxIndex(pool, "F"), maxIndex(pool, "L"), maxIndex(pool, "G")};
-        for (int round = 1; round <= MAX_RESEARCH_ROUNDS; round++) {
+        // A member paused mid-research goes on from its checkpoint: the round it was in, the questions it had planned
+        // for it, the lines already done and everything they found. Planning again would lose what was found and ask
+        // the failing question again in new words, so a question that keeps failing could pause the meeting forever.
+        ResearchProgress progress = loadProgress(meetingId, member.getId());
+        if (progress == null) progress = ResearchProgress.start(maxIndex(pool, "F"), maxIndex(pool, "L"), maxIndex(pool, "G"));
+        JSONArray own = progress.own;
+        List<String> visible = progress.visible;
+        List<String> asked = progress.asked;
+        Map<String, List<String>> leads = progress.leads;
+        JSONArray rounds = progress.rounds;
+        int[] next = progress.next;
+        for (int round = progress.round; round <= MAX_RESEARCH_ROUNDS; round++) {
             if (activeRoom(meetingId, epoch) == null) return null;
-            JSONArray seen = new JSONArray();
-            seen.addAll(shared);
-            for (Object item : concat(pool, own)) {
-                JSONObject fact = (JSONObject) item;
-                if (visible.contains(fact.getString("id")) && !seen.contains(fact)) seen.add(fact);
+            if (progress.questions == null) {
+                JSONArray seen = new JSONArray();
+                seen.addAll(shared);
+                for (Object item : concat(pool, own)) {
+                    JSONObject fact = (JSONObject) item;
+                    if (visible.contains(fact.getString("id")) && !seen.contains(fact)) seen.add(fact);
+                }
+                List<String> questions;
+                try {
+                    questions = researchQuestions(meetingId, card, seen, asked, leads, member);
+                } catch (ModelUnavailable unavailable) {
+                    // Not stored: answering will hit the same failure and the meeting decides there; a resume retries.
+                    return researchRecord(member, rounds, own, visible);
+                }
+                if (questions.isEmpty()) break;
+                asked.addAll(questions);
+                // A lead asked again is searched as asked: matching it would only find the same lead.
+                List<String> toMatch = new ArrayList<>();
+                for (String question : questions) if (!leads.containsKey(question)) toMatch.add(question);
+                Map<Integer, List<String>> matched = toMatch.isEmpty() ? Map.of() : matchExisting(meetingId, concat(pool, own), toMatch);
+                progress.plan(round, questions, toMatch, matched);
+                checkpoint(meetingId, epoch, member.getId(), progress);
             }
-            List<String> questions;
-            try {
-                questions = researchQuestions(meetingId, card, seen, asked, leads, member);
-            } catch (ModelUnavailable unavailable) {
-                // Not stored: answering will hit the same failure and the meeting decides there; a resume retries.
-                return researchRecord(member, rounds, own, visible);
-            }
-            if (questions.isEmpty()) break;
-            asked.addAll(questions);
-            // A lead asked again is searched as asked: matching it would only find the same lead.
-            List<String> toMatch = new ArrayList<>();
-            for (String question : questions) if (!leads.containsKey(question)) toMatch.add(question);
-            Map<Integer, List<String>> matched = toMatch.isEmpty() ? Map.of() : matchExisting(meetingId, concat(pool, own), toMatch);
+            List<String> questions = progress.questions;
+            List<String> toMatch = progress.toMatch;
+            Map<Integer, List<String>> matched = progress.matched;
             Map<String, JSONObject> byId = new HashMap<>();
             for (Object item : concat(pool, own)) byId.put(((JSONObject) item).getString("id"), (JSONObject) item);
-            JSONArray lines = new JSONArray();
+            JSONArray lines = progress.lines;
             JSONObject roundRecord = new JSONObject(true);
             roundRecord.put("round", round);
             roundRecord.put("questions", lines);
-            for (int i = 0; i < questions.size(); i++) {
+            for (int i = lines.size(); i < questions.size(); i++) {
                 String question = questions.get(i);
                 JSONObject line = new JSONObject(true);
                 line.put("question", question);
@@ -1436,14 +1451,32 @@ public class RoundtableV2Service {
                     if (leadIds != null) line.put("independentOf", leadIds);
                 }
                 lines.add(line);
+                checkpoint(meetingId, epoch, member.getId(), progress);
                 publishLive(meetingId, member, rounds, roundRecord, own, visible);
             }
             rounds.add(roundRecord);
+            progress.finishRound();
         }
         JSONObject saved = save(meetingId, RESEARCH, member.getId(), epoch, researchRecord(member, rounds, own, visible));
         Map<Long, JSONObject> live = liveResearch.get(meetingId);
         if (live != null) live.remove(member.getId());
         return saved;
+    }
+
+    private ResearchProgress loadProgress(Long meetingId, long memberId) {
+        AiMeetingV2Record stored = recordMapper.selectOne(meetingId, RESEARCH_PROGRESS, memberId);
+        return stored == null ? null : ResearchProgress.from(JSON.parseObject(stored.getPayload(), Feature.OrderedField));
+    }
+
+    /** Stores where a member's research stands, unless a newer run of the meeting has taken over since. */
+    private void checkpoint(Long meetingId, Long epoch, long memberId, ResearchProgress progress) {
+        AiMeetingRoom room = roomMapper.selectById(meetingId);
+        if (room == null) return;
+        long current = room.getRunEpoch() == null ? 0L : room.getRunEpoch();
+        if (epoch != null && current != epoch) return;
+        AiMeetingV2Record stored = recordMapper.selectOne(meetingId, RESEARCH_PROGRESS, memberId);
+        if (stored == null) save(meetingId, RESEARCH_PROGRESS, memberId, epoch, progress.toJson());
+        else recordMapper.updatePayload(stored.getId(), JSON.toJSONString(progress.toJson()));
     }
 
     private void publishLive(Long meetingId, AiMeetingMember member, JSONArray rounds, JSONObject current,
@@ -3454,6 +3487,113 @@ public class RoundtableV2Service {
     private static final class ModelUnavailable extends Blocked {
         private ModelUnavailable(String who, String detail) {
             super("「" + who + "」的模型调用失败（" + detail + "）");
+        }
+    }
+
+    /**
+     * One member's research so far: the finished rounds, what they found and showed the member, the next fact
+     * numbers, and the round in flight with its planned questions, their match against existing facts and the lines
+     * already done. A resume restores exactly this, so it goes on as if the pause had not happened.
+     */
+    private static final class ResearchProgress {
+        private int round = 1;
+        private final JSONArray rounds;
+        private final JSONArray own;
+        private final List<String> visible;
+        private final List<String> asked;
+        private final Map<String, List<String>> leads;
+        private final int[] next;
+        /** Null between rounds, when the next round still has to be planned. */
+        private List<String> questions;
+        private List<String> toMatch;
+        private Map<Integer, List<String>> matched;
+        private JSONArray lines = new JSONArray();
+
+        private ResearchProgress(JSONArray rounds, JSONArray own, List<String> visible, List<String> asked,
+                                 Map<String, List<String>> leads, int[] next) {
+            this.rounds = rounds;
+            this.own = own;
+            this.visible = visible;
+            this.asked = asked;
+            this.leads = leads;
+            this.next = next;
+        }
+
+        private static ResearchProgress start(int facts, int leads, int gaps) {
+            return new ResearchProgress(new JSONArray(), new JSONArray(), new ArrayList<>(), new ArrayList<>(),
+                    new LinkedHashMap<>(), new int[]{facts, leads, gaps});
+        }
+
+        private void plan(int round, List<String> questions, List<String> toMatch, Map<Integer, List<String>> matched) {
+            this.round = round;
+            this.questions = questions;
+            this.toMatch = toMatch;
+            this.matched = matched;
+            this.lines = new JSONArray();
+        }
+
+        private void finishRound() {
+            round++;
+            questions = null;
+            toMatch = null;
+            matched = null;
+            lines = new JSONArray();
+        }
+
+        private JSONObject toJson() {
+            JSONObject json = new JSONObject(true);
+            json.put("round", round);
+            json.put("rounds", rounds);
+            json.put("own", own);
+            json.put("visible", visible);
+            json.put("asked", asked);
+            json.put("leads", leads);
+            json.put("next", next);
+            json.put("questions", questions);
+            json.put("toMatch", toMatch);
+            if (matched != null) {
+                JSONObject byIndex = new JSONObject(true);
+                for (Map.Entry<Integer, List<String>> entry : matched.entrySet()) byIndex.put(String.valueOf(entry.getKey()), entry.getValue());
+                json.put("matched", byIndex);
+            }
+            json.put("lines", lines);
+            return json;
+        }
+
+        private static ResearchProgress from(JSONObject json) {
+            if (json == null) return null;
+            Map<String, List<String>> leads = new LinkedHashMap<>();
+            JSONObject storedLeads = json.getJSONObject("leads");
+            if (storedLeads != null) {
+                for (String question : storedLeads.keySet()) leads.put(question, strings(storedLeads.getJSONArray(question)));
+            }
+            JSONArray next = json.getJSONArray("next");
+            ResearchProgress progress = new ResearchProgress(orEmpty(json.getJSONArray("rounds")),
+                    orEmpty(json.getJSONArray("own")), strings(json.getJSONArray("visible")),
+                    strings(json.getJSONArray("asked")), leads,
+                    new int[]{next.getIntValue(0), next.getIntValue(1), next.getIntValue(2)});
+            progress.round = json.getIntValue("round");
+            JSONArray questions = json.getJSONArray("questions");
+            if (questions != null) {
+                Map<Integer, List<String>> matched = new LinkedHashMap<>();
+                JSONObject storedMatches = json.getJSONObject("matched");
+                if (storedMatches != null) {
+                    for (String index : storedMatches.keySet()) matched.put(Integer.valueOf(index), strings(storedMatches.getJSONArray(index)));
+                }
+                progress.plan(progress.round, strings(questions), strings(json.getJSONArray("toMatch")), matched);
+                progress.lines = orEmpty(json.getJSONArray("lines"));
+            }
+            return progress;
+        }
+
+        private static List<String> strings(JSONArray array) {
+            List<String> values = new ArrayList<>();
+            for (int i = 0; array != null && i < array.size(); i++) values.add(array.getString(i));
+            return values;
+        }
+
+        private static JSONArray orEmpty(JSONArray array) {
+            return array == null ? new JSONArray() : array;
         }
     }
 }
