@@ -959,7 +959,7 @@ public class RoundtableV2Service {
         if (!remaining.isEmpty()) {
             if (activeRoom(meetingId, epoch) == null) return;
             facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true));
-            classification = classify(meetingId, epoch, card, facts, remaining, firstCrossExams);
+            classification = classify(meetingId, epoch, CLASSIFY, card, facts, remaining, firstCrossExams);
             topUp = topUp(meetingId, epoch, card, facts, classification);
             if (topUp == null) return;
             allFacts = new JSONArray();
@@ -983,11 +983,19 @@ public class RoundtableV2Service {
         agreedButChanged.removeAll(disputed);
         boolean consensusChanged = !agreedButChanged.isEmpty();
         if (!reopened.isEmpty() || consensusChanged) {
+            JSONArray secondCrossExams = new JSONArray();
             JSONArray secondRound = deliberate(meetingId, epoch, 2, card, allFacts, finalAnswers, membersById,
-                    reopened, new JSONArray(), sourceCheckNotes(sourceCheck, allFacts), consensusChanged);
+                    reopened, secondCrossExams, sourceCheckNotes(sourceCheck, allFacts), consensusChanged);
             if (secondRound == null) return;
             finalAnswers = secondRound;
             loops = 2;
+            // A dispute that split only in the second round was never sent to classification: classify those once.
+            JSONArray unclassified = notYetClassified(summarize(card, finalAnswers).getJSONArray("disputes"), classification);
+            if (!unclassified.isEmpty()) {
+                if (activeRoom(meetingId, epoch) == null) return;
+                classification = withLateClassification(classification, classify(meetingId, epoch, CLASSIFY + SECOND_ROUND,
+                        card, allFacts, unclassified, concat(firstCrossExams, secondCrossExams)));
+            }
         }
         JSONObject result = result(meetingId, epoch, card, allFacts, finalAnswers, answers, classification, topUp, loops);
         conclude(meetingId, epoch, card, allFacts, result);
@@ -2299,9 +2307,30 @@ public class RoundtableV2Service {
      * The moderator names each remaining dispute's type, crux and (for fact disputes) the question that
      * would settle it. Invalid entries get one rewrite; whatever is still invalid stays UNCLASSIFIED.
      */
-    private JSONObject classify(Long meetingId, Long epoch, JSONObject card, JSONArray facts, JSONArray disputes,
-                                JSONArray crossExams) {
-        JSONObject stored = loadObject(meetingId, CLASSIFY, MEETING_LEVEL);
+    /** Disputes whose question no classification has seen yet; one that was tried and stayed UNCLASSIFIED counts as seen. */
+    private static JSONArray notYetClassified(JSONArray disputes, JSONObject classification) {
+        Set<String> seen = new HashSet<>();
+        if (classification != null) {
+            for (Object item : classification.getJSONArray("disputes")) seen.add(((JSONObject) item).getString("questionId"));
+        }
+        JSONArray unseen = new JSONArray();
+        for (Object item : disputes) {
+            if (!seen.contains(((JSONObject) item).getString("questionId"))) unseen.add(item);
+        }
+        return unseen;
+    }
+
+    private static JSONObject withLateClassification(JSONObject classification, JSONObject late) {
+        if (classification == null) return late;
+        JSONObject merged = new JSONObject(true);
+        merged.putAll(classification);
+        merged.put("disputes", concat(classification.getJSONArray("disputes"), late.getJSONArray("disputes")));
+        return merged;
+    }
+
+    private JSONObject classify(Long meetingId, Long epoch, String kind, JSONObject card, JSONArray facts,
+                                JSONArray disputes, JSONArray crossExams) {
+        JSONObject stored = loadObject(meetingId, kind, MEETING_LEVEL);
         if (stored != null) return stored;
         String model = orchestrator.resolveMeetingModelType(meetingId);
         String system = "你是中立的会议主持人，负责判断分歧的根源，不表达立场。只输出 JSON。";
@@ -2338,7 +2367,7 @@ public class RoundtableV2Service {
         }
         JSONObject record = new JSONObject(true);
         record.put("disputes", classified);
-        return save(meetingId, CLASSIFY, MEETING_LEVEL, epoch, record);
+        return save(meetingId, kind, MEETING_LEVEL, epoch, record);
     }
 
     private static Map<String, JSONObject> parseClassification(String reply, Set<String> expected) {

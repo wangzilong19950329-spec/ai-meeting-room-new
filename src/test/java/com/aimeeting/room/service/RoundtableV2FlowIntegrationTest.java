@@ -1149,6 +1149,37 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(move.getBooleanValue("unexplained"), move.toJSONString());
     }
 
+    // Meeting 100: Q4 split only after the second round, and the result showed it as unclassified because disputes
+    // were classified once, after the first round.
+    @Test
+    void aDisputeThatSplitsOnlyInTheSecondRoundIsClassifiedToo() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.finalAnswers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"),
+                withChangeReason(answer("B", "营收承压", "F-1", "A", "订单需求偏强", "L-1"), "Q1", "补证后认为营收承压"));
+        fixture.finalAnswers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"),
+                withChangeReason(answer("A", "营收稳健", "F-1", "A", "出货同比增长20%", "F-2"), "Q2", "补证显示出货同比增长20%"));
+        fixture.classifyReplies.add("{\"disputes\":[{\"questionId\":\"Q2\",\"type\":\"FACT\","
+                + "\"crux\":\"若最新季度出货同比为正，则需求偏强；否则偏弱\","
+                + "\"evidenceQuestion\":\"最新季度出货同比增速是多少？\"}]}");
+        fixture.classifyReplies.add("{\"disputes\":[{\"questionId\":\"Q1\",\"type\":\"INTERPRETATION\","
+                + "\"crux\":\"若营收承压会持续两个季度，则拖累股价；否则支撑股价\"}]}");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONObject result = controller.getRoundtableV2(meetingId).getData().getResult();
+        assertEquals(2, result.getIntValue("loops"), result.toJSONString());
+        JSONArray disputes = result.getJSONArray("disputes");
+        assertEquals(1, disputes.size(), disputes.toJSONString());
+        JSONObject late = disputes.getJSONObject(0);
+        assertEquals("Q1", late.getString("questionId"));
+        assertEquals("INTERPRETATION", late.getString("type"), late.toJSONString());
+        assertEquals("若营收承压会持续两个季度，则拖累股价；否则支撑股价", late.getString("crux"));
+        assertEquals(2, fixture.calls.stream().filter("classify:主持人"::equals).count(), fixture.calls.toString());
+    }
+
     private static JSONObject outcomeChangeOf(RoundtableV2ViewVO view, String memberName) {
         for (Object item : view.getResult().getJSONArray("changes")) {
             JSONObject change = (JSONObject) item;
