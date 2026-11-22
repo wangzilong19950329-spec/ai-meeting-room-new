@@ -1,6 +1,6 @@
 <template>
-  <el-card shadow="never" class="v2-card">
-    <template #header>
+  <el-card shadow="never" class="v2-card" :class="{ 'v2-embedded': embedded }">
+    <template v-if="!embedded" #header>
       <div class="v2-head">
         <span>🧭 圆桌研判结果</span>
         <span v-if="view.stats" class="v2-muted">
@@ -13,7 +13,7 @@
     <el-tabs v-model="activeTab" class="v2-tabs">
     <el-tab-pane label="会议结果" name="result">
     <!-- 复议：来自哪场会议、新情况、每道题从上一版到这次的变化 -->
-    <el-alert v-if="view.review" type="info" :closable="false" class="v2-skipped">
+    <el-alert v-if="show('main') && view.review" type="info" :closable="false" class="v2-skipped">
       <div>
         {{ view.review.headerText }}
         <router-link :to="`/meetings/${view.review.parentMeetingId}`">查看上一版</router-link>
@@ -24,12 +24,12 @@
       </div>
     </el-alert>
 
-    <el-alert v-if="view.skippedMembers.length" type="warning" :closable="false" class="v2-skipped">
+    <el-alert v-if="show('main') && view.skippedMembers.length" type="warning" :closable="false" class="v2-skipped">
       <div v-for="member in view.skippedMembers" :key="member.memberName">{{ member.memberName }} 作答无效：{{ member.reason }}</div>
     </el-alert>
 
     <!-- 问题卡 -->
-    <section class="v2-section">
+    <section v-if="show('main')" class="v2-section">
       <div class="v2-title">问题卡</div>
       <div class="v2-issue">
         <strong>{{ view.header.topic }}</strong>
@@ -47,7 +47,7 @@
     </section>
 
     <!-- 结果区间 -->
-    <section v-if="view.outcome" class="v2-section">
+    <section v-if="show('outcome') && view.outcome" class="v2-section">
       <div class="v2-title">结果区间与合议概率</div>
       <div class="v2-muted v2-caption">{{ view.outcome.title }} · {{ view.outcome.memberCount }} 人等权平均，括号内为议员给出的最低–最高</div>
       <div v-for="bar in view.outcome.bars" :key="bar.id" class="v2-bar-row" :class="{ mode: bar.isMode }">
@@ -70,7 +70,7 @@
     </section>
 
     <!-- 到期复盘 -->
-    <section v-if="view.judgement" class="v2-section">
+    <section v-if="show('outcome') && view.judgement" class="v2-section">
       <div class="v2-title">到期复盘</div>
       <div class="v2-judge-head">
         实际涨跌 <strong>{{ view.judgement.returnText }}</strong>，落在「{{ view.judgement.observedLabel }}」
@@ -93,7 +93,7 @@
     </section>
 
     <!-- 结论清单 -->
-    <section v-if="view.finished" class="v2-section">
+    <section v-if="show('main') && view.finished" class="v2-section">
       <div class="v2-title">结论清单 <span class="v2-count">{{ view.conclusions.length }}</span></div>
       <div v-if="!view.conclusions.length" class="v2-empty">没有达到共识门槛的结论</div>
       <div v-for="item in view.conclusions" :key="item.questionId" class="v2-item">
@@ -118,7 +118,7 @@
     </section>
 
     <!-- 分歧清单 -->
-    <section v-if="view.finished" class="v2-section">
+    <section v-if="show('main') && view.finished" class="v2-section">
       <div class="v2-title">分歧清单 <span class="v2-count">{{ view.disputes.length }}</span></div>
       <div v-if="!view.disputes.length" class="v2-empty">没有遗留分歧</div>
       <div v-for="item in view.disputes" :key="item.questionId" class="v2-item v2-dispute">
@@ -148,7 +148,7 @@
     </section>
 
     <!-- 会议过程：按时间顺序，每个环节谁做了什么 -->
-    <section class="v2-section">
+    <section v-if="show('main')" class="v2-section">
       <div class="v2-title">会议过程</div>
       <el-timeline class="v2-timeline">
         <el-timeline-item v-for="step in view.process" :key="step.key"
@@ -271,7 +271,7 @@
     </section>
 
     <!-- 复议：带着新情况重开已结束会议的部分子问题，生成子会议 -->
-    <section v-if="view.canReview || view.reviews.length" ref="reviewSection" class="v2-section">
+    <section v-if="show('review') && (view.canReview || view.reviews.length)" ref="reviewSection" class="v2-section">
       <div class="v2-title">复议</div>
       <div v-for="item in view.reviews" :key="item.meetingId" class="v2-muted">
         <router-link :to="`/meetings/${item.meetingId}`">会议 #{{ item.meetingId }}</router-link>：{{ item.text }}
@@ -296,7 +296,7 @@
     </section>
 
     <!-- 单人对照：按需生成 -->
-    <section v-if="view.solo || view.canRequestSolo" class="v2-section">
+    <section v-if="show('solo') && (view.solo || view.canRequestSolo)" class="v2-section">
       <div class="v2-title">单人对照</div>
       <template v-if="view.solo">
         <div class="v2-muted v2-caption">
@@ -334,8 +334,8 @@
     </section>
 
     <!-- 事实底稿与消耗 -->
-    <el-collapse class="v2-collapse">
-      <el-collapse-item name="facts">
+    <el-collapse v-if="show('facts') || show('usage')" class="v2-collapse">
+      <el-collapse-item v-if="show('facts')" name="facts">
         <template #title>
           事实底稿 · 已核实 {{ view.factCounts.F }} · 低置信 {{ view.factCounts.L }} · 缺口 {{ view.factCounts.G }}
         </template>
@@ -374,7 +374,7 @@
           仍缺资料：{{ view.openQuestions.join('；') }}
         </div>
       </el-collapse-item>
-      <el-collapse-item v-if="view.usage" name="usage">
+      <el-collapse-item v-if="show('usage') && view.usage" name="usage">
         <template #title>消耗 · {{ view.usage.totalText }}</template>
         <el-table :data="view.usage.stages" size="small">
           <el-table-column prop="stageLabel" label="环节" />
@@ -387,7 +387,7 @@
     </el-tab-pane>
 
     <!-- 被否定账本：会中被否定或没被采用的证据和论点，同一事实或论点一行，供会后人工核对 -->
-    <el-tab-pane v-if="ledger" name="ledger">
+    <el-tab-pane v-if="show('ledger') && ledger" name="ledger">
       <template #label>被否定账本 <span class="v2-count">{{ ledger.rows.length }}</span></template>
       <div class="v2-ledger-head">
         <span class="v2-muted">
@@ -478,8 +478,13 @@ const props = defineProps({
   markError: { type: Object, default: null },
   factCheckLoadingId: { type: String, default: '' },
   factCheckError: { type: Object, default: null },
-  factTally: { type: Object, default: null }
+  factTally: { type: Object, default: null },
+  // Embedded in the finished-meeting report: only these parts are shown ('main', 'outcome', 'review', 'solo',
+  // 'facts', 'usage', 'ledger'), without the card header and tab bar. Null shows everything, as before.
+  parts: { type: Array, default: null },
+  embedded: { type: Boolean, default: false }
 })
+const show = part => !props.parts || props.parts.includes(part)
 const emit = defineEmits(['request-solo', 'intervene', 'review', 'ledger-mark', 'fact-check'])
 
 const checkNotes = reactive({})
@@ -525,7 +530,7 @@ function submitMark(row, status) {
   })
 }
 
-const activeTab = ref('result')
+const activeTab = ref(props.parts && props.parts.every(part => part === 'ledger') ? 'ledger' : 'result')
 const ledgerGroups = computed(() => ['证据', '论点']
   .map(kind => ({ kind, rows: (props.ledger?.rows || []).filter(row => row.kind === kind) }))
   .filter(group => group.rows.length))
@@ -649,6 +654,9 @@ const MemberReasons = defineComponent({
 
 <style scoped>
 .v2-card { border-radius: 12px; }
+.v2-embedded { border: 0; border-radius: 0; }
+.v2-embedded :deep(.el-card__body) { padding: 0; }
+.v2-embedded :deep(.v2-tabs > .el-tabs__header) { display: none; }
 .v2-ledger-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .v2-ledger-actions { display: flex; gap: 8px; }
 .v2-ledger-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px dashed #eef1f6; font-size: 13px; }

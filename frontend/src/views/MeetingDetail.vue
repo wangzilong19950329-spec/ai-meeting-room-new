@@ -50,6 +50,7 @@
           <el-progress :percentage="progressPct" :stroke-width="5" striped striped-flow status="striped" />
         </div>
 
+        <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
         <div v-if="meeting.finalConclusion" class="final-conclusion-card">
           <div class="final-conclusion-head">
             <el-icon color="#67c23a"><CircleCheckFilled /></el-icon>
@@ -60,10 +61,16 @@
             本轮有议员使用未完全核验的资料发言。请结合发言中的资料限制阅读结论；证据评分是规则分，并非事实为真的概率。
           </div>
         </div>
+        </Teleport>
       </el-card>
 
       <template v-if="isRoundtableV2">
-        <RoundtableV2Result v-if="roundtableV2View" :view="roundtableV2View" :ledger="rejectedLedger" :solo-loading="soloLoading"
+        <RoundtableV2Report v-if="isV2Report && roundtableV2Report" :report="roundtableV2Report" :view="roundtableV2View" :ledger="rejectedLedger"
+          :members="meeting.members || []" :solo-loading="soloLoading" :solo-error="soloError" @request-solo="handleRequestSolo"
+          :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview"
+          :mark-loading-key="markLoadingKey" :mark-error="markError" @ledger-mark="handleLedgerMark"
+          :fact-check-loading-id="factCheckLoadingId" :fact-check-error="factCheckError" :fact-tally="factTally" @fact-check="handleFactCheck" />
+        <RoundtableV2Result v-else-if="roundtableV2View" :view="roundtableV2View" :ledger="rejectedLedger" :solo-loading="soloLoading"
           :solo-error="soloError" @request-solo="handleRequestSolo"
           :members="meeting.members || []" :intervene-loading="interveneLoading" :intervene-error="interveneError"
           :intervene-version="interveneVersion" @intervene="handleIntervene"
@@ -76,7 +83,7 @@
         </el-card>
       </template>
 
-      <el-row :gutter="16">
+      <el-row v-if="!isV2Report" :gutter="16">
 
         <!-- 左：聊天室主体（流程模板模式下隐藏讨论过程） -->
         <el-col v-if="!isWorkflowTemplateMode" :xs="24" :md="24" :lg="17">
@@ -599,6 +606,7 @@
           </el-card>
         </div>
 
+          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
           <el-card v-if="workflowSummary" shadow="never" class="workflow-card">
             <template #header><span>🧭 会议流程</span></template>
             <div class="workflow-layout">
@@ -780,6 +788,7 @@
             </div>
             </div>
           </el-card>
+          </Teleport>
 
           <el-dialog
             v-model="workflowCanvasDialogVisible"
@@ -1217,6 +1226,7 @@
           </el-card>
 
         <div v-if="contributions.length || meeting.summary" class="meeting-secondary-pair">
+          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
           <el-card v-if="contributions.length" shadow="never" class="contrib-card">
             <template #header><span>📊 贡献度</span></template>
             <div v-for="c in contributions" :key="c.memberId" class="contrib-item">
@@ -1225,6 +1235,7 @@
                            :color="c.inConsensusCluster ? '#67c23a' : '#909399'" />
             </div>
           </el-card>
+          </Teleport>
 
           <el-card v-if="meeting.summary" shadow="never">
             <template #header><span>📋 会议总结</span></template>
@@ -1232,6 +1243,7 @@
           </el-card>
         </div>
 
+          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
           <el-card v-if="decisionArtifact" shadow="never">
             <template #header><span>🧾 决策卡片</span></template>
             <div class="artifact-section">
@@ -1277,7 +1289,9 @@
               </ul>
             </div>
           </el-card>
+          </Teleport>
 
+          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
           <el-card v-if="meeting.conclusionHistory?.length" shadow="never">
             <template #header><span>🕰 结论版本链</span></template>
             <div class="conclusion-history-list">
@@ -1365,6 +1379,7 @@
               </div>
             </div>
           </el-card>
+          </Teleport>
       </div>
     </template>
 
@@ -1388,6 +1403,9 @@ import { getWorkflowSkillMeta } from '@/config/workflowSkills'
 import WorkflowCanvasView from '@/components/WorkflowCanvasView.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
+import RoundtableV2Report from '@/components/RoundtableV2Report.vue'
+import { buildRoundtableV2Report } from '@/modules/roundtable-v2/runtime/reportView.mjs'
+import { configApi } from '@/api/config'
 import { buildRoundtableV2View } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
 import { buildRejectedLedger } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
@@ -1599,6 +1617,20 @@ const roundtableV2View = computed(() => buildRoundtableV2View(roundtableV2.value
 const rejectedLedger = computed(() => buildRejectedLedger(roundtableV2.value))
 // 使用流程模板（非默认圆桌辩论）时：隐藏“讨论过程”，其余模块全宽平铺。
 const isWorkflowTemplateMode = computed(() => !!workflowSummary.value && !isDefaultWorkflow.value)
+// A finished v2 meeting reads as a report: summary, conclusions, evolution, member tracks, process, evidence.
+const isV2Report = computed(() => isRoundtableV2.value && Boolean(roundtableV2View.value?.finished))
+const modelNames = ref({})
+const roundtableV2Report = computed(() => isV2Report.value
+  ? buildRoundtableV2Report(roundtableV2.value, meeting.value, { modelNames: modelNames.value })
+  : null)
+async function loadModelNames() {
+  try {
+    const res = await configApi.availableModels()
+    modelNames.value = Object.fromEntries((res.data || []).map(m => [m.modelKey || m.modelId, m.displayName]))
+  } catch {
+    modelNames.value = {}
+  }
+}
 const workflowActionPlaceholder = computed(() => {
   if (workflowSummary.value?.currentStageGuide?.actionPlaceholder) return workflowSummary.value.currentStageGuide.actionPlaceholder
   if (canReviewWorkflowStage.value) return '填写审核意见；通过时可留空，打回时建议说明原因'
@@ -2264,6 +2296,7 @@ async function retryWorkflowAutoStage() {
 }
 
 onMounted(async () => {
+  loadModelNames()
   await loadDetail()
   if ([1, 6].includes(meeting.value?.status)) startPolling()
 })
@@ -2297,6 +2330,11 @@ onUnmounted(() => {
 
 /* 头部 */
 .meeting-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+/* On a phone the actions sit under the title, so the title is not squeezed to one character per line. */
+@media (max-width: 600px) {
+  .meeting-header { flex-direction: column; }
+  .header-actions { justify-content: flex-start; }
+}
 .header-left  { flex: 1; min-width: 0; }
 .header-title { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .header-title h2 { font-size: 17px; font-weight: 700; margin: 0; }
