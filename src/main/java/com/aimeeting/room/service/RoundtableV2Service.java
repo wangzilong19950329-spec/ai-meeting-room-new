@@ -2893,7 +2893,7 @@ public class RoundtableV2Service {
             if ("G".equals(fact.getString("tier"))) openQuestions.add(fact.getString("question"));
         }
         result.put("openQuestions", openQuestions);
-        result.put("changes", changes(firstAnswers, finalAnswers));
+        result.put("changes", changes(card, firstAnswers, finalAnswers));
         return save(meetingId, RESULT, MEETING_LEVEL, epoch, result);
     }
 
@@ -3004,35 +3004,75 @@ public class RoundtableV2Service {
         }
     }
 
-    private static JSONArray changes(JSONArray firstAnswers, JSONArray finalAnswers) {
-        Map<String, String> firstChoice = new LinkedHashMap<>();
+    /** An outcome distribution that moved less than this (in percentage points) only moved by rounding. */
+    private static final double RECORDED_OUTCOME_SHIFT_PP = 1.0;
+
+    /**
+     * Every change from a member's first answer to its final one. A member whose last re-estimate fell back still
+     * carries the answers of the round before, so the changes it made there are kept. A probability question
+     * records the two distributions and the largest gap between their cumulative probabilities, in points.
+     */
+    private static JSONArray changes(JSONObject card, JSONArray firstAnswers, JSONArray finalAnswers) {
+        Map<String, JSONObject> firstChoice = new LinkedHashMap<>();
         for (Object item : firstAnswers) {
             JSONObject answer = (JSONObject) item;
             if (answer.getBooleanValue("skipped")) continue;
             for (Object choice : answer.getJSONArray("answers")) {
                 JSONObject json = (JSONObject) choice;
-                firstChoice.put(answer.get("memberId") + "|" + json.getString("questionId"), json.getString("optionId"));
+                firstChoice.put(answer.get("memberId") + "|" + json.getString("questionId"), json);
             }
+        }
+        Map<String, JSONObject> questions = new HashMap<>();
+        for (Object item : card.getJSONArray("subQuestions")) {
+            JSONObject question = (JSONObject) item;
+            questions.put(question.getString("id"), question);
         }
         JSONArray changes = new JSONArray();
         for (Object item : finalAnswers) {
             JSONObject answer = (JSONObject) item;
-            if (answer.getBooleanValue("skipped") || answer.getBooleanValue("fallback")) continue;
+            if (answer.getBooleanValue("skipped")) continue;
             for (Object choice : answer.getJSONArray("answers")) {
                 JSONObject json = (JSONObject) choice;
-                String before = firstChoice.get(answer.get("memberId") + "|" + json.getString("questionId"));
-                if (before == null || before.equals(json.getString("optionId"))) continue;
+                JSONObject before = firstChoice.get(answer.get("memberId") + "|" + json.getString("questionId"));
+                if (before == null) continue;
                 JSONObject change = new JSONObject(true);
                 change.put("memberId", answer.get("memberId"));
                 change.put("memberName", answer.getString("memberName"));
                 change.put("questionId", json.getString("questionId"));
-                change.put("from", before);
-                change.put("to", json.getString("optionId"));
+                JSONObject question = questions.get(json.getString("questionId"));
+                if (question != null && isProbability(question)) {
+                    JSONObject from = before.getJSONObject("probabilities");
+                    JSONObject to = json.getJSONObject("probabilities");
+                    if (from == null || to == null) continue;
+                    double shift = cumulativeShiftPp(question, from, to);
+                    if (shift < RECORDED_OUTCOME_SHIFT_PP) continue;
+                    change.put("fromProbabilities", from);
+                    change.put("toProbabilities", to);
+                    change.put("shiftPp", shift);
+                } else {
+                    if (Objects.equals(before.getString("optionId"), json.getString("optionId"))) continue;
+                    change.put("from", before.getString("optionId"));
+                    change.put("to", json.getString("optionId"));
+                }
                 change.put("reason", json.getString("changeReason"));
                 changes.add(change);
             }
         }
         return changes;
+    }
+
+    /** The largest gap between two distributions' cumulative probabilities over the question's ordered options, in points. */
+    private static double cumulativeShiftPp(JSONObject question, JSONObject from, JSONObject to) {
+        double before = 0;
+        double after = 0;
+        double largest = 0;
+        for (Object item : question.getJSONArray("options")) {
+            String id = ((JSONObject) item).getString("id");
+            before += from.getDoubleValue(id);
+            after += to.getDoubleValue(id);
+            largest = Math.max(largest, Math.abs(after - before));
+        }
+        return Math.round(largest * 1000) / 10.0;
     }
 
     private JSONObject summarize(JSONObject card, JSONArray answers) {

@@ -1033,6 +1033,69 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals("质询后认可需求偏强", changes.getJSONObject(0).getString("reason"));
     }
 
+    // Meeting 100: the macro member's second-round re-estimate fell back, and the result lost the three changes it
+    // had made in the first round, because changes() skipped every member whose final answer was a fallback.
+    @Test
+    void aSecondRoundFallbackKeepsTheChangesTheMemberMadeInTheFirstRound() {
+        Fixture fixture = new Fixture();
+        fixture.answers("甲", answer("A", "营收稳健", "F-1", "A", "订单需求偏强", "L-1"));
+        fixture.answers("乙", answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"));
+        fixture.answers("丙", answer("A", "营收稳健", "F-1", "A", "需求回暖", "L-1"));
+        fixture.finalAnswers("乙", withChangeReason(answer("B", "营收承压", "F-1", "B", "增速放缓", "L-1"),
+                "Q1", "交锋后认为营收承压"), "不是 JSON", "还是不是 JSON");
+        fixture.classifyReplies.add("{\"disputes\":[{\"questionId\":\"Q2\",\"type\":\"FACT\","
+                + "\"crux\":\"若最新季度出货同比为正，则需求偏强；否则偏弱\","
+                + "\"evidenceQuestion\":\"最新季度出货同比增速是多少？\"}]}");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        assertEquals(2, view.getResult().getIntValue("loops"), view.getResult().toJSONString());
+        JSONObject second = null;
+        for (Object item : view.getSecondFinalAnswers()) {
+            if ("乙".equals(((JSONObject) item).getString("memberName"))) second = (JSONObject) item;
+        }
+        assertTrue(second != null && second.getBooleanValue("fallback"), view.getSecondFinalAnswers().toJSONString());
+        JSONObject change = null;
+        for (Object item : view.getResult().getJSONArray("changes")) {
+            JSONObject json = (JSONObject) item;
+            if ("乙".equals(json.getString("memberName")) && "Q1".equals(json.getString("questionId"))) change = json;
+        }
+        assertTrue(change != null, view.getResult().getJSONArray("changes").toJSONString());
+        assertEquals("A", change.getString("from"));
+        assertEquals("B", change.getString("to"));
+        assertEquals("交锋后认为营收承压", change.getString("reason"));
+    }
+
+    // Meetings 94, 96 and 99: all eight outcome distributions moved at the re-estimate, five by 5 points or more,
+    // and the result recorded none of it, since changes() only compared option ids.
+    @Test
+    void anOutcomeMoveIsRecordedWithItsSizeAndReason() {
+        Fixture fixture = stockFixtureWithHistory();
+        String base = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        fixture.answers("乙", withOutcome(answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"), "估值偏高", 0.1, 0.5, 0.3, 0.1, 0));
+        fixture.answers("丙", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        fixture.finalAnswers("甲", withChangeReason(withOutcome(base, "需求稳定", 0, 0.1, 0.3, 0.4, 0.2),
+                "OUTCOME", "交锋后认为需求回暖更快"));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        JSONArray changes = controller.getRoundtableV2(meetingId).getData().getResult().getJSONArray("changes");
+        List<JSONObject> outcome = new ArrayList<>();
+        for (Object item : changes) {
+            if ("OUTCOME".equals(((JSONObject) item).getString("questionId"))) outcome.add((JSONObject) item);
+        }
+        assertEquals(1, outcome.size(), changes.toJSONString());
+        JSONObject move = outcome.get(0);
+        assertEquals("甲", move.getString("memberName"));
+        // Cumulative before 0/10/60/90/100, after 0/10/40/80/100: the largest gap is 20 points, at the third cut.
+        assertEquals(20.0, move.getDoubleValue("shiftPp"), 1e-9, move.toJSONString());
+        assertEquals(0.5, move.getJSONObject("fromProbabilities").getDoubleValue("C"), 1e-9, move.toJSONString());
+        assertEquals(0.3, move.getJSONObject("toProbabilities").getDoubleValue("C"), 1e-9, move.toJSONString());
+        assertEquals("交锋后认为需求回暖更快", move.getString("reason"));
+    }
+
     @Test
     void crossExamQuestionWithUnsourcedNumberIsRewrittenOnceThenDropped() {
         Fixture fixture = new Fixture();

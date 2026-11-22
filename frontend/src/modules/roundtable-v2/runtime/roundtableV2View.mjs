@@ -375,7 +375,10 @@ function processView(v2, questions, research, crossExams, red) {
     },
     {
       key: 'reestimate', title: '匿名再估', done: Boolean(v2.classification) || Boolean(result), active: finals.length > 0,
-      members: finals.map(final => ({ memberName: final.memberName, changeText: changeText(final, firstByMember.get(final.memberName), questions) }))
+      members: finals.map(final => ({
+        memberName: final.memberName,
+        changeText: changeText(final, firstByMember.get(final.memberName), questions, v2.outcomeQuestion)
+      }))
     },
     ...(v2.sourceCheck || !result ? [verifyStep(v2)] : []),
     { key: 'summary', title: '程序汇总', done: Boolean(result), active: false }
@@ -499,7 +502,7 @@ function answerCard(answer, questions, outcomeQuestion) {
   return { memberName: answer.memberName, skipped: false, reasonText: '', choices, outcomeText }
 }
 
-function changeText(final, first, questions) {
+function changeText(final, first, questions, outcomeQuestion) {
   if (final.skipped) return '未参加再估'
   if (final.fallback) return '再估无效，沿用首轮'
   const before = new Map((first?.answers || []).map(item => [item.questionId, item.optionId]))
@@ -510,7 +513,27 @@ function changeText(final, first, questions) {
       return `${question?.title || item.questionId}：${label(before.get(item.questionId))} → ${label(item.optionId)}`
         + (item.changeReason ? `（${item.changeReason}）` : '')
     })
+  const outcomeMove = outcomeMoveText(final, first, outcomeQuestion)
+  if (outcomeMove) changes.push(outcomeMove)
   return changes.length ? changes.join('；') : '维持首轮选择'
+}
+
+/** The largest gap between the cumulative probabilities before and after, in points; under 1 point is rounding. */
+function outcomeMoveText(final, first, outcomeQuestion) {
+  const after = (final.answers || []).find(item => item.probabilities)
+  const earlier = (first?.answers || []).find(item => item.questionId === after?.questionId && item.probabilities)
+  if (!outcomeQuestion || !after || !earlier) return ''
+  let before = 0
+  let now = 0
+  let largest = 0
+  for (const option of outcomeQuestion.options || []) {
+    before += Number(earlier.probabilities[option.id] || 0)
+    now += Number(after.probabilities[option.id] || 0)
+    largest = Math.max(largest, Math.abs(now - before))
+  }
+  const points = Math.round(largest * 1000) / 10
+  if (points < 1) return ''
+  return `结果题：最大变动 ${points} 个百分点` + (after.changeReason ? `（${after.changeReason}）` : '')
 }
 
 function judgementPending(v2) {

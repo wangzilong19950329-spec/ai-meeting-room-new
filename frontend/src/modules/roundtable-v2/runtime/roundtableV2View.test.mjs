@@ -417,6 +417,21 @@ test('the meeting process lists every stage in order with what each member did',
   ])
 })
 
+test('the re-estimate shows how far a member moved its outcome probabilities and why', () => {
+  const moved = structuredClone(sample)
+  const first = moved.finalAnswers.find(a => a.memberName === '甲')
+  const outcome = first.answers.find(a => a.questionId === 'OUTCOME')
+  outcome.probabilities = { A: 0, B: 0.1, C: 0.3, D: 0.4, E: 0.2 }
+  outcome.changeReason = '交锋后认为需求回暖更快'
+  const view = buildRoundtableV2View(moved, usage)
+  // Cumulative before 0/10/60/90/100, after 0/10/40/80/100: the largest gap is 20 points.
+  assert.deepEqual(view.process[5].members.map(m => [m.memberName, m.changeText]), [
+    ['甲', '结果题：最大变动 20 个百分点（交锋后认为需求回暖更快）'],
+    ['乙', '维持首轮选择'],
+    ['丙', '订单与需求：偏强 → 偏弱（质询后认为订单增速放缓的证据更扎实）']
+  ])
+})
+
 test('a running meeting marks the stage in progress and shows research question by question', () => {
   const v2 = {
     issueCard: sample.issueCard, outcomeQuestion: sample.outcomeQuestion, facts: sample.facts,
