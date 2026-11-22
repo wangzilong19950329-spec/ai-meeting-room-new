@@ -432,6 +432,18 @@ test('the re-estimate shows how far a member moved its outcome probabilities and
   ])
 })
 
+test('an outcome move of 5 points or more with no reason is marked as unexplained, a smaller one is not', () => {
+  const moved = structuredClone(sample)
+  const outcomeOf = name => moved.finalAnswers.find(a => a.memberName === name).answers.find(a => a.questionId === 'OUTCOME')
+  outcomeOf('甲').probabilities = { A: 0, B: 0.1, C: 0.3, D: 0.4, E: 0.2 }
+  outcomeOf('乙').probabilities = { A: 0.1, B: 0.46, C: 0.34, D: 0.1, E: 0 }
+  const view = buildRoundtableV2View(moved, usage)
+  assert.deepEqual(view.process[5].members.slice(0, 2).map(m => m.changeText), [
+    '结果题：最大变动 20 个百分点（未说明理由）',
+    '结果题：最大变动 4 个百分点'
+  ])
+})
+
 test('a running meeting marks the stage in progress and shows research question by question', () => {
   const v2 = {
     issueCard: sample.issueCard, outcomeQuestion: sample.outcomeQuestion, facts: sample.facts,

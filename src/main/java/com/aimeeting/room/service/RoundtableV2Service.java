@@ -2193,6 +2193,16 @@ public class RoundtableV2Service {
                 meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE)) {
             parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
         }
+        // An outcome moved 5 points or more with no reason is asked for one once. The answer itself was valid, so a
+        // rewrite that breaks the format keeps it, and one that still gives no reason is kept and marked.
+        Answer valid = null;
+        if (parsed.error == null) {
+            Map<String, Double> unexplained = unexplainedOutcomeMoves(card, first.getJSONArray("answers"), parsed.answers);
+            if (!unexplained.isEmpty()) {
+                valid = parsed;
+                parsed = Answer.invalid(unexplainedOutcomeNote(unexplained));
+            }
+        }
         String rewriteReason = parsed.error;
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
@@ -2201,6 +2211,7 @@ public class RoundtableV2Service {
                         prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
             }
         }
+        if (parsed.error != null && valid != null) parsed = valid;
         record.put("skipped", false);
         if (parsed.error != null) {
             // A failed re-estimate must not erase a valid first-round position.
@@ -2210,6 +2221,8 @@ public class RoundtableV2Service {
         } else {
             record.put("fallback", false);
             record.put("answers", parsed.answers);
+            Map<String, Double> unexplained = unexplainedOutcomeMoves(card, first.getJSONArray("answers"), parsed.answers);
+            if (!unexplained.isEmpty()) record.put("unexplainedOutcome", new ArrayList<>(unexplained.keySet()));
         }
         if (rewriteReason != null) record.put("rewriteReason", rewriteReason);
         return save(meetingId, kind, member.getId(), epoch, record);
@@ -3049,6 +3062,7 @@ public class RoundtableV2Service {
                     change.put("fromProbabilities", from);
                     change.put("toProbabilities", to);
                     change.put("shiftPp", shift);
+                    if (shift >= OUTCOME_MOVE_NEEDS_REASON_PP && blank(json.getString("changeReason"))) change.put("unexplained", true);
                 } else {
                     if (Objects.equals(before.getString("optionId"), json.getString("optionId"))) continue;
                     change.put("from", before.getString("optionId"));
@@ -3059,6 +3073,41 @@ public class RoundtableV2Service {
             }
         }
         return changes;
+    }
+
+    /** An outcome move this large (in points) at a re-estimate must say why. */
+    private static final double OUTCOME_MOVE_NEEDS_REASON_PP = 5.0;
+
+    /** Probability questions whose answer moved by the line or more from the round before without a changeReason, with the move in points. */
+    private static Map<String, Double> unexplainedOutcomeMoves(JSONObject card, JSONArray before, JSONArray after) {
+        Map<String, JSONObject> earlier = new HashMap<>();
+        for (Object item : before) earlier.put(((JSONObject) item).getString("questionId"), (JSONObject) item);
+        Map<String, Double> moves = new LinkedHashMap<>();
+        for (Object item : card.getJSONArray("subQuestions")) {
+            JSONObject question = (JSONObject) item;
+            if (!isProbability(question)) continue;
+            JSONObject was = earlier.get(question.getString("id"));
+            JSONObject now = null;
+            for (Object answer : after) {
+                if (question.getString("id").equals(((JSONObject) answer).getString("questionId"))) now = (JSONObject) answer;
+            }
+            if (was == null || now == null || was.getJSONObject("probabilities") == null
+                    || now.getJSONObject("probabilities") == null || !blank(now.getString("changeReason"))) continue;
+            double shift = cumulativeShiftPp(question, was.getJSONObject("probabilities"), now.getJSONObject("probabilities"));
+            if (shift >= OUTCOME_MOVE_NEEDS_REASON_PP) moves.put(question.getString("id"), shift);
+        }
+        return moves;
+    }
+
+    private static String unexplainedOutcomeNote(Map<String, Double> moves) {
+        List<String> parts = new ArrayList<>();
+        for (Map.Entry<String, Double> move : moves.entrySet()) {
+            double points = move.getValue();
+            parts.add("结果题 " + move.getKey() + " 的概率比你上一轮最大移动了 "
+                    + (points == Math.rint(points) ? String.valueOf((long) points) : String.valueOf(points)) + " 个百分点");
+        }
+        return String.join("，", parts) + "，却没有写 changeReason。请在该题加 changeReason，说明是哪条事实、哪段交锋或红队论证让你改变；"
+                + "如果是参考匿名分布作的调整，也如实写明";
     }
 
     /** The largest gap between two distributions' cumulative probabilities over the question's ordered options, in points. */

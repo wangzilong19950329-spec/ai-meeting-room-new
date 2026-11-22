@@ -533,7 +533,9 @@ function outcomeMoveText(final, first, outcomeQuestion) {
   }
   const points = Math.round(largest * 1000) / 10
   if (points < 1) return ''
-  return `结果题：最大变动 ${points} 个百分点` + (after.changeReason ? `（${after.changeReason}）` : '')
+  // The re-estimate asks for a reason once a move reaches 5 points; one still missing is shown as such.
+  const reason = after.changeReason ? `（${after.changeReason}）` : (points >= 5 ? '（未说明理由）' : '')
+  return `结果题：最大变动 ${points} 个百分点` + reason
 }
 
 function judgementPending(v2) {

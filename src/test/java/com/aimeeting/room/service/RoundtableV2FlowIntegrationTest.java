@@ -1096,6 +1096,69 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals("交锋后认为需求回暖更快", move.getString("reason"));
     }
 
+    // None of the five outcome moves of 5 points or more in meetings 94, 96 and 99 gave a reason.
+    @Test
+    void anOutcomeMoveOfFivePointsOrMoreWithoutAReasonIsAskedForOneOnce() {
+        Fixture fixture = stockFixtureWithHistory();
+        String base = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        String split = answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1");
+        fixture.answers("甲", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        fixture.answers("乙", withOutcome(split, "估值偏高", 0.1, 0.5, 0.3, 0.1, 0));
+        fixture.answers("丙", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        String moved = withOutcome(base, "需求稳定", 0, 0.1, 0.3, 0.4, 0.2);
+        fixture.finalAnswers("甲", moved, withChangeReason(moved, "OUTCOME", "交锋后认为需求回暖更快"));
+        // 乙 moves 4 points (cumulative 10/60 → 10/56) with no reason: below the line, so no rewrite.
+        fixture.finalAnswers("乙", withOutcome(split, "估值偏高", 0.1, 0.46, 0.34, 0.1, 0));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(2, fixture.calls.stream().filter("reestimate:甲"::equals).count(), fixture.calls.toString());
+        assertEquals(1, fixture.calls.stream().filter("reestimate:乙"::equals).count(), fixture.calls.toString());
+        String rewrite = lastMemberPrompt(fixture, "reestimate:甲");
+        assertTrue(rewrite.contains("20") && rewrite.contains("changeReason"), rewrite);
+        JSONObject move = outcomeChangeOf(controller.getRoundtableV2(meetingId).getData(), "甲");
+        assertEquals("交锋后认为需求回暖更快", move.getString("reason"));
+        assertTrue(move.get("unexplained") == null, move.toJSONString());
+    }
+
+    @Test
+    void anOutcomeMoveStillUnexplainedAfterTheRewriteIsKeptAndMarked() {
+        Fixture fixture = stockFixtureWithHistory();
+        String base = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        fixture.answers("乙", withOutcome(answer("A", "营收稳健", "F-1", "B", "增速放缓", "L-1"), "估值偏高", 0.1, 0.5, 0.3, 0.1, 0));
+        fixture.answers("丙", withOutcome(base, "需求稳定", 0, 0.1, 0.5, 0.3, 0.1));
+        String moved = withOutcome(base, "需求稳定", 0, 0.1, 0.3, 0.4, 0.2);
+        fixture.finalAnswers("甲", moved, moved);
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject final甲 = null;
+        for (Object item : view.getFinalAnswers()) {
+            if ("甲".equals(((JSONObject) item).getString("memberName"))) final甲 = (JSONObject) item;
+        }
+        assertTrue(final甲 != null && !final甲.getBooleanValue("fallback"), view.getFinalAnswers().toJSONString());
+        JSONObject outcome = null;
+        for (Object item : final甲.getJSONArray("answers")) {
+            if ("OUTCOME".equals(((JSONObject) item).getString("questionId"))) outcome = (JSONObject) item;
+        }
+        assertEquals(0.3, outcome.getJSONObject("probabilities").getDoubleValue("C"), 1e-9, "the new answer is kept: " + outcome);
+        assertEquals(List.of("OUTCOME"), final甲.getJSONArray("unexplainedOutcome").toJavaList(String.class));
+        JSONObject move = outcomeChangeOf(view, "甲");
+        assertTrue(move.getBooleanValue("unexplained"), move.toJSONString());
+    }
+
+    private static JSONObject outcomeChangeOf(RoundtableV2ViewVO view, String memberName) {
+        for (Object item : view.getResult().getJSONArray("changes")) {
+            JSONObject change = (JSONObject) item;
+            if (memberName.equals(change.getString("memberName")) && "OUTCOME".equals(change.getString("questionId"))) {
+                return change;
+            }
+        }
+        throw new AssertionError("no outcome change by " + memberName + " in " + view.getResult().getJSONArray("changes"));
+    }
+
     @Test
     void crossExamQuestionWithUnsourcedNumberIsRewrittenOnceThenDropped() {
         Fixture fixture = new Fixture();
