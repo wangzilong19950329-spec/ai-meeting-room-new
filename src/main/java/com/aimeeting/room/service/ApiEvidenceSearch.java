@@ -19,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
@@ -40,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -66,6 +68,8 @@ public class ApiEvidenceSearch {
     private static final long SEARCH_CALL_MS = TimeUnit.SECONDS.toMillis(60);
     private static final long FETCH_CALL_MS = TimeUnit.SECONDS.toMillis(90);
     private static final long RETRY_WAIT_MS = 1000;
+    private static final long BUSY_WAIT_MS = 15_000;
+    private static final long MAX_BUSY_WAIT_MS = 120_000;
     private static final BigDecimal LEAD_SCORE = new BigDecimal("0.25");
     private static final String UNPAID_CHANNEL = "reviewed_search";
 
@@ -119,6 +123,10 @@ public class ApiEvidenceSearch {
     private SourceDocumentFetcher fetcher;
     @Autowired(required = false)
     private GenericAiClient aiClient;
+    @Autowired(required = false)
+    private Clock clock = Clock.systemUTC();
+    @Autowired(required = false)
+    private LongConsumer sleeper = ApiEvidenceSearch::sleep;
     @Value("${AI_MEETING_API_SEARCH_ENGINE:deepseek}")
     private String engine = "deepseek";
     @Value("${AI_MEETING_API_SEARCH_MODEL:gpt-6.1-sol}")
@@ -144,8 +152,8 @@ public class ApiEvidenceSearch {
     }
 
     /**
-     * Returns a general.evidence-search.v1 packet. An empty balance, a model that fails twice, every search failing
-     * or the deadline passing are reported as rejections, never as a packet that found nothing.
+     * Returns a general.evidence-search.v1 packet. Busy GPT endpoints wait within the question deadline;
+     * an empty balance, ordinary failures or the deadline are rejections, never packets that found nothing.
      */
     public JSONObject search(String requestId, String question, String asOf, long timeoutMs) {
         Side a = side("A", sideA, sideAName);
@@ -160,6 +168,9 @@ public class ApiEvidenceSearch {
             SideResult rb = run.join(second);
             if (run.searchesOk.get() == 0 && run.lastSearchError.get() != null) {
                 throw new MeetingReviewedEvidenceService.EvidenceRejected(run.lastSearchError.get());
+            }
+            if (run.gpt() && run.lastSearchError.get() != null) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_OUTCOME_UNKNOWN");
             }
             return finish(requestId, run, ra, rb);
         } finally {
@@ -205,7 +216,7 @@ public class ApiEvidenceSearch {
                     || (!cli(b) && !allowedGptUrl(b.entry.getApiUrl()))) {
                 throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_INVALID");
             }
-            return new Run(question, asOf, null, searchEntry, System.currentTimeMillis() + timeoutMs);
+            return new Run(question, asOf, null, searchEntry, clock.millis() + timeoutMs);
         }
         if (!"deepseek".equalsIgnoreCase(engine.trim())) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_ENGINE_INVALID");
@@ -214,7 +225,7 @@ public class ApiEvidenceSearch {
         if (keyEntry == null || blank(keyEntry.getApiKey())) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
         }
-        return new Run(question, asOf, keyEntry.getApiKey().trim(), null, System.currentTimeMillis() + timeoutMs);
+        return new Run(question, asOf, keyEntry.getApiKey().trim(), null, clock.millis() + timeoutMs);
     }
 
     private static boolean cli(Side side) {
@@ -492,6 +503,15 @@ public class ApiEvidenceSearch {
         return value == null || value.isBlank();
     }
 
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new SideFailed("interrupted");
+        }
+    }
+
     private static final class Side {
         final String name;
         final ModelEntry entry;
@@ -679,7 +699,7 @@ public class ApiEvidenceSearch {
 
         SideResult join(Future<SideResult> future) {
             try {
-                return future.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                return future.get(Math.max(1, deadline - clock.millis()), TimeUnit.MILLISECONDS);
             } catch (ExecutionException failed) {
                 Throwable cause = failed.getCause();
                 if (cause instanceof BalanceExhausted) {
@@ -749,6 +769,7 @@ public class ApiEvidenceSearch {
                 for (SourceQuoteCheck.Page page : gather(reviewer, queries, new HashSet<>(cited), FOLLOW_UP_PAGES)) {
                     pages.add(new SourceQuoteCheck.Page("P" + (pages.size() + 1), page.url, page.date, page.content));
                 }
+                if (gpt() && lastSearchError.get() != null) throw new SideFailed("review search failed twice");
                 JSONObject reply = ask(reviewer, "review", REVIEW_PROMPT.replace("{asof}", asOf).replace("{question}", question)
                         .replace("{claim}", claim).replace("{quotes}", quotes.toString()).replace("{pages}", pageBlock(pages)));
                 if (reply == null) return new Review(reviewer, null, "回复无法解析", null);
@@ -781,6 +802,7 @@ public class ApiEvidenceSearch {
             Set<String> listed = new HashSet<>();
             for (String query : queries) {
                 JSONArray results = search(side, query);
+                if (gpt() && results == null) return List.of();
                 for (int i = 0; results != null && i < results.size(); i++) {
                     JSONObject result = results.getJSONObject(i);
                     String date = gpt() ? publicationDate(result.getString("date")) : beijingDate(result.getString("date"));
@@ -826,7 +848,7 @@ public class ApiEvidenceSearch {
 
         private JSONObject fetched(Future<JSONObject> fetch) {
             try {
-                return fetch.get(Math.max(1, deadline - System.currentTimeMillis()), TimeUnit.MILLISECONDS);
+                return fetch.get(Math.max(1, deadline - clock.millis()), TimeUnit.MILLISECONDS);
             } catch (ExecutionException failed) {
                 if (failed.getCause() instanceof BalanceExhausted) throw (BalanceExhausted) failed.getCause();
                 throw new SideFailed("fetch failed: " + failed.getCause());
@@ -845,7 +867,8 @@ public class ApiEvidenceSearch {
             body.put("instructions", "使用 web_search 搜索公开原文。只输出要求的 JSON，不凭记忆编造链接。");
             body.put("input", input);
             body.put("tools", List.of(Map.of("type", "web_search")));
-            for (int attempt = 0; attempt < 2; attempt++) {
+            Retry retry = new Retry();
+            while (true) {
                 Reply reply = post(responsesUrl(searchEntry.getApiUrl()), searchEntry.getApiKey(), body, SEARCH_CALL_MS, false);
                 JSONArray results = reply.ok() ? usableResults(searchReply(reply.text)) : null;
                 JSONObject summary = summary(side, "search", "gpt-web-search", reply);
@@ -856,15 +879,16 @@ public class ApiEvidenceSearch {
                     summary.put("results", results);
                     searchesOk.incrementAndGet();
                 } else {
-                    lastSearchError.set(reply.ok() ? "API_SEARCH_NO_RESULTS" : "API_HTTP_" + reply.status);
                     if (reply.ok()) summary.put("status", "invalid_reply");
                 }
                 requests.add(summary);
                 record("gpt-web-search", summary);
-                if (reply.ok() || reply.status.startsWith("4") || attempt == 1) return results;
-                pause();
+                if (results != null && !results.isEmpty()) return results;
+                if (!retry.again(summary, true)) {
+                    lastSearchError.set(reply.ok() ? "API_SEARCH_NO_RESULTS" : "API_HTTP_" + reply.status);
+                    return null;
+                }
             }
-            return null;
         }
 
         private JSONArray usableResults(JSONObject reply) {
@@ -893,11 +917,12 @@ public class ApiEvidenceSearch {
         }
 
         private JSONObject fetchProgram(String url) {
-            if (deadline <= System.currentTimeMillis()) throw new SideFailed("deadline passed");
-            long started = System.currentTimeMillis();
+            long remaining = remaining();
+            long started = clock.millis();
             String content = null;
             try {
-                content = SourceDocumentFetcher.withPolicy(Math.min(deadline, started + FETCH_CALL_MS),
+                // The fetcher's policy uses wall time; translate the injected clock's remaining budget.
+                content = SourceDocumentFetcher.withPolicy(System.currentTimeMillis() + Math.min(remaining, FETCH_CALL_MS),
                         ApiEvidenceSearch.this::allowedGptUrl, () -> fetcher.fetchText(url));
             } catch (RuntimeException unreadable) {
                 // An unreadable source is skipped, never replaced with a model's description of it.
@@ -907,7 +932,7 @@ public class ApiEvidenceSearch {
             summary.put("model", "program-fetch");
             summary.put("url", url);
             summary.put("status", blank(content) ? "error" : "200");
-            summary.put("ms", System.currentTimeMillis() - started);
+            summary.put("ms", clock.millis() - started);
             if (!blank(content)) {
                 fetchesOk.incrementAndGet();
                 summary.put("chars", content.length());
@@ -925,19 +950,19 @@ public class ApiEvidenceSearch {
             JSONObject body = new JSONObject(true);
             body.put("model", side.model);
             body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
-            for (int attempt = 0; attempt < 2; attempt++) {
-                long remaining = deadline - System.currentTimeMillis();
-                if (remaining <= 0) throw new SideFailed("deadline passed");
+            Retry retry = new Retry();
+            while (true) {
+                long remaining = remaining();
                 Reply reply;
                 String content = null;
                 if (cli(side)) {
-                    long started = System.currentTimeMillis();
+                    long started = clock.millis();
                     ChatResult result = aiClient.chatClaudeCli(side.entry, side.model, "只按用户的要求作答。", prompt,
                             Math.min(MODEL_CALL_MS, remaining));
                     content = result.content;
                     String status = "success".equals(result.modelStatus) ? "200"
                             : String.valueOf(result.modelStatus).replaceFirst("^http_", "");
-                    reply = new Reply(status, System.currentTimeMillis() - started, content);
+                    reply = new Reply(status, clock.millis() - started, content);
                 } else {
                     reply = post(side.entry.getApiUrl(), side.entry.getApiKey(), body, MODEL_CALL_MS, false);
                     try {
@@ -955,9 +980,8 @@ public class ApiEvidenceSearch {
                 requests.add(summary);
                 record(side.model, summary);
                 if (parsed != null) return parsed;
-                if (attempt == 0) pause();
+                if (!retry.again(summary, !cli(side))) throw new SideFailed(side.model + " failed twice");
             }
-            throw new SideFailed(side.model + " failed twice");
         }
 
         private JSONObject summary(Side side, String kind, String model, Reply reply) {
@@ -1082,20 +1106,19 @@ public class ApiEvidenceSearch {
             if (gpt() && !allowedGptUrl(url)) throw new SideFailed("DeepSeek is disabled in gpt mode");
             Reply reply = null;
             for (int attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
-                long remaining = deadline - System.currentTimeMillis();
-                if (remaining <= 0) throw new SideFailed("deadline passed");
+                long remaining = remaining();
                 Request.Builder request = new Request.Builder().url(url)
                         .post(RequestBody.create(body.toJSONString(), JSON_TYPE));
                 if (!blank(key)) request.header("Authorization", "Bearer " + key.trim());
-                long started = System.currentTimeMillis();
+                long started = clock.millis();
                 OkHttpClient bounded = client.newBuilder().callTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS)
                         .followRedirects(!gpt()).followSslRedirects(!gpt())
                         .readTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS).build();
                 try (Response response = bounded.newCall(request.build()).execute()) {
                     String text = response.body() == null ? null : response.body().string();
-                    reply = new Reply(String.valueOf(response.code()), System.currentTimeMillis() - started, text);
+                    reply = new Reply(String.valueOf(response.code()), clock.millis() - started, text);
                 } catch (Exception failure) {
-                    reply = new Reply("error", System.currentTimeMillis() - started, null);
+                    reply = new Reply("error", clock.millis() - started, null);
                 }
                 if (!gpt() && "402".equals(reply.status)) throw new BalanceExhausted();
                 if (reply.ok() || reply.status.startsWith("4")) break;
@@ -1107,8 +1130,9 @@ public class ApiEvidenceSearch {
         private void record(String model, JSONObject summary) {
             if (callLog == null) return;
             try {
+                String status = summary.getString("status");
                 callLog.record(gpt() ? UNPAID_CHANNEL : MeetingCallLogService.CHANNEL_API_SEARCH, model, summary.getLongValue("ms"),
-                        "200".equals(summary.getString("status")) ? "ok" : "http_" + summary.getString("status"),
+                        "retry_wait".equals(summary.getString("kind")) ? status : "200".equals(status) ? "ok" : "http_" + status,
                         null, null, null, summary.getInteger("promptChars"), summary.getInteger("completionChars"));
             } catch (RuntimeException accountingFailure) {
                 // Usage accounting must never change a search outcome.
@@ -1116,13 +1140,49 @@ public class ApiEvidenceSearch {
         }
 
         private void pause() {
-            try {
-                long wait = gpt() ? Math.min(RETRY_WAIT_MS, deadline - System.currentTimeMillis()) : RETRY_WAIT_MS;
-                if (wait <= 0) throw new SideFailed("deadline passed");
-                Thread.sleep(wait);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new SideFailed("interrupted");
+            sleeper.accept(Math.min(RETRY_WAIT_MS, remaining()));
+        }
+
+        private long remaining() {
+            if (Thread.currentThread().isInterrupted()) throw new SideFailed("interrupted");
+            long remaining = deadline - clock.millis();
+            if (remaining <= 0) throw new SideFailed("deadline passed");
+            return remaining;
+        }
+
+        /** Busy HTTP responses spend time, not the allowance for consecutive ordinary failures. */
+        private final class Retry {
+            private int failures;
+            private long busyWait = BUSY_WAIT_MS;
+
+            boolean again(JSONObject failed, boolean busyAllowed) {
+                String status = failed.getString("status");
+                if (busyAllowed && ("503".equals(status) || "500".equals(status) || "429".equals(status))) {
+                    failures = 0;
+                    long wait = Math.min(busyWait, remaining());
+                    long started = clock.millis();
+                    JSONObject summary = new JSONObject(true);
+                    summary.put("side", failed.getString("side"));
+                    summary.put("kind", "retry_wait");
+                    summary.put("requestKind", failed.getString("kind"));
+                    summary.put("model", failed.getString("model"));
+                    summary.put("query", failed.getString("query"));
+                    summary.put("status", "busy_wait_http_" + status);
+                    try {
+                        sleeper.accept(wait);
+                    } finally {
+                        summary.put("ms", Math.max(0, clock.millis() - started));
+                        requests.add(summary);
+                        record(summary.getString("model"), summary);
+                    }
+                    remaining();
+                    busyWait = Math.min(MAX_BUSY_WAIT_MS, busyWait * 2);
+                    return true;
+                }
+                busyWait = BUSY_WAIT_MS;
+                if (++failures == 2) return false;
+                pause();
+                return true;
             }
         }
     }

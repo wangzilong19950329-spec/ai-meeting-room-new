@@ -191,11 +191,11 @@ class ApiEvidenceSearchGptTest {
     @Test
     void failingGptSearchHasTheSameRejectionAsFailingDeepSeekSearch() {
         addDeepSeekKey();
-        api.searchStatus = 503;
+        api.searchStatus = 400;
         ApiEvidenceSearch legacy = context(Map.of(), fetcher).getBean(ApiEvidenceSearch.class);
         String legacyReason = assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
                 () -> legacy.search(REQUEST_ID, QUESTION, ASOF, 10_000)).getMessage();
-        assertEquals("API_HTTP_503", legacyReason);
+        assertEquals("API_HTTP_400", legacyReason);
         api.deepRequests.clear();
         rows.clear();
         ApiEvidenceSearch gpt = context(Map.of("AI_MEETING_API_SEARCH_ENGINE", "gpt"), fetcher)
@@ -213,7 +213,7 @@ class ApiEvidenceSearchGptTest {
         assertEquals(4, rows.stream().filter(row -> "gpt-web-search".equals(row.getModel())).count(),
                 "every failed attempt must be recorded");
         assertTrue(rows.stream().filter(row -> "gpt-web-search".equals(row.getModel()))
-                .allMatch(row -> "http_503".equals(row.getStatus())));
+                .allMatch(row -> "http_400".equals(row.getStatus())));
     }
 
     @ParameterizedTest
