@@ -1439,6 +1439,7 @@ public class RoundtableV2Service {
             JSONObject roundRecord = new JSONObject(true);
             roundRecord.put("round", round);
             roundRecord.put("questions", lines);
+            publishLive(meetingId, member, progress);
             for (int i = lines.size(); i < questions.size(); i++) {
                 String question = questions.get(i);
                 JSONObject line = new JSONObject(true);
@@ -1469,7 +1470,7 @@ public class RoundtableV2Service {
                 }
                 lines.add(line);
                 checkpoint(meetingId, epoch, member.getId(), progress);
-                publishLive(meetingId, member, rounds, roundRecord, own, visible);
+                publishLive(meetingId, member, progress);
             }
             rounds.add(roundRecord);
             progress.finishRound();
@@ -1496,13 +1497,9 @@ public class RoundtableV2Service {
         else recordMapper.updatePayload(stored.getId(), JSON.toJSONString(progress.toJson()));
     }
 
-    private void publishLive(Long meetingId, AiMeetingMember member, JSONArray rounds, JSONObject current,
-                             JSONArray own, List<String> visible) {
-        JSONArray soFar = new JSONArray();
-        soFar.addAll(rounds);
-        soFar.add(current);
-        JSONObject snapshot = JSON.parseObject(JSON.toJSONString(researchRecord(member, soFar, own, visible)));
-        snapshot.put("inProgress", true);
+    private void publishLive(Long meetingId, AiMeetingMember member, ResearchProgress progress) {
+        // Detach the published view from the next question's mutations.
+        JSONObject snapshot = JSON.parseObject(JSON.toJSONString(progress.toResearchRecord(member)));
         liveResearch.computeIfAbsent(meetingId, id -> new java.util.concurrent.ConcurrentHashMap<>())
                 .put(member.getId(), snapshot);
     }

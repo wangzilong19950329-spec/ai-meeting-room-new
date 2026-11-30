@@ -148,7 +148,8 @@
     </section>
 
     <!-- 会议过程：按时间顺序，每个环节谁做了什么 -->
-    <section v-if="show('main')" class="v2-section">
+    <section v-if="show('main') || show('intervention')" class="v2-section">
+      <template v-if="show('main')">
       <div class="v2-title">会议过程</div>
       <el-timeline class="v2-timeline">
         <el-timeline-item v-for="step in view.process" :key="step.key"
@@ -238,6 +239,7 @@
           </template>
         </el-timeline-item>
       </el-timeline>
+      </template>
 
       <!-- 人为介入：排队到下一个环节开始前处理 -->
       <div v-if="view.canIntervene || view.interventions.length" class="v2-intervene">
@@ -479,8 +481,8 @@ const props = defineProps({
   factCheckLoadingId: { type: String, default: '' },
   factCheckError: { type: Object, default: null },
   factTally: { type: Object, default: null },
-  // Embedded in the finished-meeting report: only these parts are shown ('main', 'outcome', 'review', 'solo',
-  // 'facts', 'usage', 'ledger'), without the card header and tab bar. Null shows everything, as before.
+  // Embedded views select parts ('main', 'intervention', 'outcome', 'review', 'solo', 'facts', 'usage', 'ledger').
+  // Null shows everything; embedded hides the card header and tab bar.
   parts: { type: Array, default: null },
   embedded: { type: Boolean, default: false }
 })

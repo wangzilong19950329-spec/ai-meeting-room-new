@@ -634,6 +634,46 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
+    void runningResearchShowsPendingQuestionsInTheRoundInFlight() {
+        Fixture fixture = new Fixture();
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新季度出货同比增速是多少？\"]}",
+                "{\"questions\":[\"海外业务营收是多少？\",\"全球黄金ETF持仓是多少吨？\",\"央行最新黄金储备是多少吨？\"]}")));
+        List<RoundtableV2ViewVO> snapshots = new ArrayList<>();
+        // Read while the next search is in flight, after round 1 and one line of round 2 were published.
+        org.mockito.Mockito.doAnswer(invocation -> {
+            assertEquals(MeetingStatusEnum.IN_PROGRESS.getCode(), fixture.room.getStatus());
+            snapshots.add(fixture.service.view(meetingId));
+            fixture.room.setStatus(MeetingStatusEnum.PAUSED.getCode());
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                    "全球黄金ETF持仓为3000吨");
+        }).when(fixture.reviewed).search(anyString(), org.mockito.ArgumentMatchers.contains("ETF"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(1, snapshots.size(), "the view was captured during the running member's second round");
+        RoundtableV2ViewVO view = snapshots.get(0);
+        assertEquals(1, view.getResearch().size(), "the other members have not started");
+        assertTrue(view.getAnswers().isEmpty(), "the researching member has not answered yet");
+        JSONObject live = researchOf(view, "甲");
+        assertTrue(live.getBooleanValue("inProgress"), live.toJSONString());
+        JSONArray rounds = live.getJSONArray("rounds");
+        assertEquals(2, rounds.size(), "both the completed round and the round in flight remain visible");
+        assertEquals(1, rounds.getJSONObject(0).getIntValue("round"));
+        assertEquals("最新季度出货同比增速是多少？",
+                rounds.getJSONObject(0).getJSONArray("questions").getJSONObject(0).getString("question"));
+        JSONObject current = rounds.getJSONObject(1);
+        assertEquals(2, current.getIntValue("round"));
+        JSONArray done = current.getJSONArray("questions");
+        assertEquals(1, done.size(), "only the completed line belongs in questions");
+        assertEquals("海外业务营收是多少？", done.getJSONObject(0).getString("question"));
+        assertFalse(done.getJSONObject(0).getJSONArray("searched").isEmpty());
+        assertEquals(JSON.parseArray("[\"全球黄金ETF持仓是多少吨？\",\"央行最新黄金储备是多少吨？\"]"),
+                current.getJSONArray("pending"),
+                "pending includes the in-flight search and later planned questions, excluding completed lines");
+    }
+
+    @Test
     void userFactIsTrustedAndSeenByEveryMemberWhoAnswersAfterIt() {
         Fixture fixture = new Fixture();
         String cites = answer("A", "三季度营收同比增长37%", "F-2", "A", "需求偏强", "L-1");

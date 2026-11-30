@@ -70,7 +70,13 @@
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview"
           :mark-loading-key="markLoadingKey" :mark-error="markError" @ledger-mark="handleLedgerMark"
           :fact-check-loading-id="factCheckLoadingId" :fact-check-error="factCheckError" :fact-tally="factTally" @fact-check="handleFactCheck" />
-        <RoundtableV2Result v-else-if="roundtableV2View" :view="roundtableV2View" :ledger="rejectedLedger" :solo-loading="soloLoading"
+        <template v-else>
+        <RoundtableV2Live :live="roundtableV2Live" :view="roundtableV2View" :members="meeting.members || []"
+          :intervene-loading="interveneLoading" :intervene-error="interveneError" :intervene-version="interveneVersion"
+          @intervene="handleIntervene" />
+        <details v-if="roundtableV2View" class="v2-full-record">
+          <summary>完整记录</summary>
+        <RoundtableV2Result :view="roundtableV2View" :ledger="rejectedLedger" :solo-loading="soloLoading"
           :solo-error="soloError" @request-solo="handleRequestSolo"
           :members="meeting.members || []" :intervene-loading="interveneLoading" :intervene-error="interveneError"
           :intervene-version="interveneVersion" @intervene="handleIntervene"
@@ -78,9 +84,8 @@
           :fact-check-loading-id="factCheckLoadingId" :fact-check-error="factCheckError" :fact-tally="factTally"
           @fact-check="handleFactCheck"
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview" />
-        <el-card v-else-if="[1, 6].includes(meeting.status)" shadow="never" class="header-card">
-          <span class="v2-waiting">主持人正在拟定问题卡…</span>
-        </el-card>
+        </details>
+        </template>
       </template>
 
       <el-row v-if="!isV2Report" :gutter="16">
@@ -1404,7 +1409,9 @@ import WorkflowCanvasView from '@/components/WorkflowCanvasView.vue'
 import MarkdownView from '@/components/MarkdownView.vue'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
 import RoundtableV2Report from '@/components/RoundtableV2Report.vue'
+import RoundtableV2Live from '@/components/RoundtableV2Live.vue'
 import { buildRoundtableV2Report } from '@/modules/roundtable-v2/runtime/reportView.mjs'
+import { buildRoundtableV2Live } from '@/modules/roundtable-v2/runtime/liveView.mjs'
 import { configApi } from '@/api/config'
 import { buildRoundtableV2View } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
 import { buildRejectedLedger } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
@@ -1620,6 +1627,7 @@ const isWorkflowTemplateMode = computed(() => !!workflowSummary.value && !isDefa
 // A finished v2 meeting reads as a report: summary, conclusions, evolution, member tracks, process, evidence.
 const isV2Report = computed(() => isRoundtableV2.value && Boolean(roundtableV2View.value?.finished))
 const modelNames = ref({})
+const roundtableV2Live = computed(() => buildRoundtableV2Live(roundtableV2.value, meeting.value, { modelNames: modelNames.value }))
 const roundtableV2Report = computed(() => isV2Report.value
   ? buildRoundtableV2Report(roundtableV2.value, meeting.value, { modelNames: modelNames.value })
   : null)
@@ -2314,7 +2322,8 @@ onUnmounted(() => {
 <style scoped>
 .meeting-detail { display: flex; flex-direction: column; gap: 14px; }
 .header-card, .chat-card, .members-card, .contrib-card { border-radius: 12px; }
-.v2-waiting { color: #8492a6; font-size: 13px; }
+.v2-full-record { margin-bottom: 16px; min-width: 0; }
+.v2-full-record > summary { cursor: pointer; color: var(--el-color-primary); font-size: 14px; padding: 12px 0; }
 .meeting-secondary { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .meeting-secondary-pair {
   display: grid;

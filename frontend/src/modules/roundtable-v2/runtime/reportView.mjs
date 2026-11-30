@@ -43,7 +43,7 @@ export function cumulativeShiftPp(options, before, after) {
 }
 
 export function buildRoundtableV2Report(v2, meeting, { modelNames = {} } = {}) {
-  const ctx = context(v2 || {}, meeting || {})
+  const ctx = roundtableContext(v2 || {}, meeting || {})
   const flags = auditFlags(ctx)
   return {
     header: header(ctx, modelNames),
@@ -69,7 +69,7 @@ export function buildRoundtableV2Report(v2, meeting, { modelNames = {} } = {}) {
   }
 }
 
-function context(v2, meeting) {
+export function roundtableContext(v2, meeting) {
   const card = v2.issueCard || {}
   const outcomeQuestion = v2.outcomeQuestion || null
   const outcomeId = outcomeQuestion?.id || 'OUTCOME'
@@ -83,7 +83,7 @@ function context(v2, meeting) {
   const stages = [{ key: 'blind', label: '盲答', list: v2.answers || [] }]
   if ((v2.informedAnswers || []).length) stages.push({ key: 'informed', label: '对照上一版', list: v2.informedAnswers })
   if ((v2.finalAnswers || []).length) stages.push({ key: 'r1', label: '第 1 轮再估', list: v2.finalAnswers })
-  if (result.loops === 2 && (v2.secondFinalAnswers || []).length) stages.push({ key: 'r2', label: '第 2 轮再估', list: v2.secondFinalAnswers })
+  if ((v2.secondFinalAnswers || []).length) stages.push({ key: 'r2', label: '第 2 轮再估', list: v2.secondFinalAnswers })
   const active = (v2.answers || []).filter(a => !a.skipped).map(a => a.memberName)
   const choiceOf = (stage, member, qid) => {
     const record = stage.list.find(x => x.memberName === member)
@@ -195,7 +195,7 @@ function changes(ctx) {
 }
 
 /** What one stage's answer changed from the answer before it, one line per change. */
-function changeLines(ctx, final, first) {
+export function changeLines(ctx, final, first) {
   if (!final || final.skipped) return ['未参加']
   const before = new Map((first?.answers || []).map(a => [a.questionId, a]))
   const lines = []
@@ -279,7 +279,7 @@ function outcomeCell(ctx, stage) {
  * Places the program marks for a human to check. They are signals, not verdicts: "all changes went to one other
  * member" does not prove herding. Each carries the stage after which it becomes knowable, for the live view.
  */
-function auditFlags(ctx) {
+export function auditFlags(ctx) {
   const flags = []
   const { stages, active, choiceOf, optionText, title } = ctx
   const qids = [...ctx.questions.keys()]
