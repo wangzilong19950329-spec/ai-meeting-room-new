@@ -860,14 +860,23 @@ public class RoundtableV2Service {
                 view.setOutcomeJudgement(JSON.parseObject(record.getPayload()));
             }
         }
-        // A member still researching is shown from the live progress until its record is stored.
+        // Finished records win over live snapshots, then checkpoints recover any remaining members.
+        Set<Long> shown = new HashSet<>();
+        for (Object item : view.getResearch()) shown.add(((JSONObject) item).getLong("memberId"));
         Map<Long, JSONObject> live = liveResearch.get(meetingId);
         if (live != null) {
-            Set<Long> done = new HashSet<>();
-            for (Object item : view.getResearch()) done.add(((JSONObject) item).getLong("memberId"));
             for (Map.Entry<Long, JSONObject> entry : live.entrySet()) {
-                if (!done.contains(entry.getKey())) view.getResearch().add(entry.getValue());
+                if (shown.add(entry.getKey())) view.getResearch().add(entry.getValue());
             }
+        }
+        for (AiMeetingV2Record record : stored) {
+            if (!RESEARCH_PROGRESS.equals(record.getKind()) || shown.contains(record.getMemberId())) continue;
+            ResearchProgress progress = ResearchProgress.from(JSON.parseObject(record.getPayload(), Feature.OrderedField));
+            if (progress == null) continue;
+            AiMeetingMember member = memberMapper.selectById(record.getMemberId());
+            if (member == null) continue;
+            view.getResearch().add(progress.toResearchRecord(member));
+            shown.add(record.getMemberId());
         }
         // The fact list shows every fact: the shared base, what the user added, then each member's research.
         for (Object item : view.getInterventions()) {
@@ -3656,6 +3665,23 @@ public class RoundtableV2Service {
             toMatch = null;
             matched = null;
             lines = new JSONArray();
+        }
+
+        private JSONObject toResearchRecord(AiMeetingMember member) {
+            JSONArray soFar = new JSONArray();
+            soFar.addAll(rounds);
+            if (questions != null) {
+                JSONObject current = new JSONObject(true);
+                current.put("round", round);
+                current.put("questions", lines);
+                JSONArray pending = new JSONArray();
+                for (int i = lines.size(); i < questions.size(); i++) pending.add(questions.get(i));
+                current.put("pending", pending);
+                soFar.add(current);
+            }
+            JSONObject record = researchRecord(member, soFar, own, visible);
+            record.put("inProgress", true);
+            return record;
         }
 
         private JSONObject toJson() {
