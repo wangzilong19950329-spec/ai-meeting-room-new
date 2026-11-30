@@ -2,10 +2,13 @@ package com.aimeeting.room.service;
 
 import com.aimeeting.room.config.ModelEntry;
 import com.aimeeting.room.config.ModelRegistryStore;
+import com.aimeeting.room.dto.ChatResult;
+import com.aimeeting.room.service.ai.GenericAiClient;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -16,6 +19,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
@@ -24,6 +28,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -39,8 +44,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reviewed search without web accounts. Two models of different families each write their own queries; the program
- * searches DeepSeek's search API as of the meeting date and fetches the pages itself; each model answers only from
+ * Two models of different families each write their own queries. DeepSeek tools or GPT web search with program
+ * fetching find pages as of the meeting date; each model answers only from
  * its own pages, quoting them; {@link SourceQuoteCheck} checks every quote, figure and date. Both models checked and
  * agreeing is a fact, one checked is a lead, and two checked figures that disagree are two leads. Every request is
  * summarised in the packet's audit, which the ledger keeps, so what each search returned can be read later.
@@ -62,6 +67,7 @@ public class ApiEvidenceSearch {
     private static final long FETCH_CALL_MS = TimeUnit.SECONDS.toMillis(90);
     private static final long RETRY_WAIT_MS = 1000;
     private static final BigDecimal LEAD_SCORE = new BigDecimal("0.25");
+    private static final String UNPAID_CHANNEL = "reviewed_search";
 
     static final String PLAN_PROMPT = "你在为下面的问题找可核对的公开数据。截至日 {asof}。\n问题：{question}\n"
             + "写 1–3 条搜索词（每条不超过 60 字，中文或英文都行，不要写日期运算符）。只输出 JSON：{\"queries\":[\"...\"]}";
@@ -109,6 +115,14 @@ public class ApiEvidenceSearch {
 
     @Autowired(required = false)
     private MeetingCallLogService callLog;
+    @Autowired(required = false)
+    private SourceDocumentFetcher fetcher;
+    @Autowired(required = false)
+    private GenericAiClient aiClient;
+    @Value("${AI_MEETING_API_SEARCH_ENGINE:deepseek}")
+    private String engine = "deepseek";
+    @Value("${AI_MEETING_API_SEARCH_MODEL:gpt-6.1-sol}")
+    private String searchModel = "gpt-6.1-sol";
     /** Company and industry figures stay leads until hand checks in real meetings accept them. */
     @Value("${AI_MEETING_API_SEARCH_HOLD_COMPANY:true}")
     private boolean holdCompany = true;
@@ -134,13 +148,9 @@ public class ApiEvidenceSearch {
      * or the deadline passing are reported as rejections, never as a packet that found nothing.
      */
     public JSONObject search(String requestId, String question, String asOf, long timeoutMs) {
-        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
         Side a = side("A", sideA, sideAName);
         Side b = side("B", sideB, sideBName);
-        if (keyEntry == null || blank(keyEntry.getApiKey()) || a == null || b == null) {
-            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
-        }
-        Run run = new Run(question, asOf, keyEntry.getApiKey().trim(), System.currentTimeMillis() + timeoutMs);
+        Run run = newRun(question, asOf, timeoutMs, a, b);
         MeetingCallContext.Frame frame = MeetingCallContext.current();
         ExecutorService sides = Executors.newFixedThreadPool(2);
         try {
@@ -164,14 +174,66 @@ public class ApiEvidenceSearch {
     JSONObject replay(String requestId, String question, String asOf, JSONObject extractionA,
                       List<SourceQuoteCheck.Page> pagesA, JSONObject extractionB, List<SourceQuoteCheck.Page> pagesB,
                       long timeoutMs) {
-        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
         Side a = side("A", sideA, sideAName);
         Side b = side("B", sideB, sideBName);
-        if (keyEntry == null || blank(keyEntry.getApiKey()) || a == null || b == null) {
+        Run run = newRun(question, asOf, timeoutMs, a, b);
+        return finish(requestId, run, stored(a, question, asOf, extractionA, pagesA), stored(b, question, asOf, extractionB, pagesB));
+    }
+
+    private Run newRun(String question, String asOf, long timeoutMs, Side a, Side b) {
+        if (a == null || b == null) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
         }
-        Run run = new Run(question, asOf, keyEntry.getApiKey().trim(), System.currentTimeMillis() + timeoutMs);
-        return finish(requestId, run, stored(a, question, asOf, extractionA, pagesA), stored(b, question, asOf, extractionB, pagesB));
+        if ("gpt".equalsIgnoreCase(engine.trim())) {
+            if (blank(a.model) || blank(b.model) || blank(a.entry.getModelId()) || blank(b.entry.getModelId())) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            }
+            if (a.model.equalsIgnoreCase(b.model) || a.entry.getModelId().equalsIgnoreCase(b.entry.getModelId())) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_SAME_MODEL");
+            }
+            if (family(a.model).equals(family(b.model))) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_SAME_MODEL_FAMILY");
+            }
+            ModelEntry searchEntry = usable(registry.getByModelId(searchModel));
+            if (searchEntry == null || blank(searchEntry.getModelId()) || fetcher == null || ((cli(a) || cli(b)) && aiClient == null)) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            }
+            if (!"gpt".equals(family(searchEntry.getModelId())) || !allowedGptUrl(searchEntry.getApiUrl())
+                    || "claude-cli".equalsIgnoreCase(searchEntry.getApiFormat())
+                    || "deepseek".equals(family(a.model)) || "deepseek".equals(family(b.model))
+                    || (!cli(a) && !allowedGptUrl(a.entry.getApiUrl()))
+                    || (!cli(b) && !allowedGptUrl(b.entry.getApiUrl()))) {
+                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_INVALID");
+            }
+            return new Run(question, asOf, null, searchEntry, System.currentTimeMillis() + timeoutMs);
+        }
+        if (!"deepseek".equalsIgnoreCase(engine.trim())) {
+            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_ENGINE_INVALID");
+        }
+        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
+        if (keyEntry == null || blank(keyEntry.getApiKey())) {
+            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+        }
+        return new Run(question, asOf, keyEntry.getApiKey().trim(), null, System.currentTimeMillis() + timeoutMs);
+    }
+
+    private static boolean cli(Side side) {
+        return "claude-cli".equalsIgnoreCase(side.entry.getApiFormat());
+    }
+
+    private static String family(String model) {
+        String name = model.trim().toLowerCase(Locale.ROOT);
+        if (name.startsWith("claude") || name.equals("sonnet") || name.equals("opus")) return "claude";
+        if (name.startsWith("gpt") || name.matches("o[134](?:-.*)?")) return "gpt";
+        return name.split("[-/]")[0];
+    }
+
+    /** A free run must not reach the configured DeepSeek API, including through an accidental side selection. */
+    private boolean allowedGptUrl(String url) {
+        HttpUrl target = url == null ? null : HttpUrl.parse(url);
+        HttpUrl deepSeek = HttpUrl.parse(base);
+        return target != null && !target.host().equals("deepseek.com") && !target.host().endsWith(".deepseek.com")
+                && (deepSeek == null || !target.host().equals(deepSeek.host()) || target.port() != deepSeek.port());
     }
 
     private static SideResult stored(Side side, String question, String asOf, JSONObject extraction,
@@ -368,6 +430,44 @@ public class ApiEvidenceSearch {
         }
     }
 
+    private static String publicationDate(String stamp) {
+        if (blank(stamp)) return null;
+        try {
+            return LocalDate.parse(stamp.trim()).toString();
+        } catch (DateTimeParseException timestamp) {
+            return beijingDate(stamp.trim());
+        }
+    }
+
+    private static String responsesUrl(String apiUrl) {
+        String url = apiUrl.replaceAll("/+$", "");
+        if (url.endsWith("/chat/completions")) return url.substring(0, url.length() - "/chat/completions".length()) + "/responses";
+        return url.endsWith("/responses") ? url : url + "/responses";
+    }
+
+    /** Only assistant text is a search result; tool activity alone is not an answer. */
+    private static JSONObject searchReply(String raw) {
+        try {
+            JSONObject response = parseObject(raw);
+            JSONArray output = response == null ? null : response.getJSONArray("output");
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; output != null && i < output.size(); i++) {
+                JSONObject item = output.getJSONObject(i);
+                if (!"message".equals(item.getString("type"))) continue;
+                JSONArray content = item.getJSONArray("content");
+                for (int j = 0; content != null && j < content.size(); j++) {
+                    JSONObject part = content.getJSONObject(j);
+                    if ("output_text".equals(part.getString("type")) && part.getString("text") != null) {
+                        text.append(part.getString("text"));
+                    }
+                }
+            }
+            return parseObject(text.toString());
+        } catch (RuntimeException invalid) {
+            return null;
+        }
+    }
+
     private static JSONObject parseObject(String text) {
         Matcher m = OBJECT.matcher(text == null ? "" : text);
         if (!m.find()) return null;
@@ -560,18 +660,22 @@ public class ApiEvidenceSearch {
         final String question;
         final String asOf;
         final String toolKey;
+        final ModelEntry searchEntry;
         final long deadline;
         final List<JSONObject> requests = Collections.synchronizedList(new ArrayList<>());
         final AtomicInteger searchesOk = new AtomicInteger();
         final AtomicInteger fetchesOk = new AtomicInteger();
         final AtomicReference<String> lastSearchError = new AtomicReference<>();
 
-        Run(String question, String asOf, String toolKey, long deadline) {
+        Run(String question, String asOf, String toolKey, ModelEntry searchEntry, long deadline) {
             this.question = question;
             this.asOf = asOf;
             this.toolKey = toolKey;
+            this.searchEntry = searchEntry;
             this.deadline = deadline;
         }
+
+        boolean gpt() { return searchEntry != null; }
 
         SideResult join(Future<SideResult> future) {
             try {
@@ -655,6 +759,7 @@ public class ApiEvidenceSearch {
                 }
                 return new Review(reviewer, reply.getString("verdict"), reply.getString("reason"), result);
             } catch (SideFailed failed) {
+                if (gpt()) throw new MeetingReviewedEvidenceService.EvidenceRejected("API_OUTCOME_UNKNOWN", failed);
                 return new Review(reviewer, null, "调用失败", null);
             }
         }
@@ -678,7 +783,7 @@ public class ApiEvidenceSearch {
                 JSONArray results = search(side, query);
                 for (int i = 0; results != null && i < results.size(); i++) {
                     JSONObject result = results.getJSONObject(i);
-                    String date = beijingDate(result.getString("date"));
+                    String date = gpt() ? publicationDate(result.getString("date")) : beijingDate(result.getString("date"));
                     String url = result.getString("url");
                     if ((date != null && date.compareTo(asOf) > 0) || blank(url) || seen.contains(url) || !listed.add(url)) continue;
                     JSONObject hit = new JSONObject(true);
@@ -697,13 +802,17 @@ public class ApiEvidenceSearch {
                 List<Future<JSONObject>> fetches = new ArrayList<>();
                 for (JSONObject hit : chosen) {
                     seen.add(hit.getString("url"));
-                    fetches.add(fetchers.submit(() -> fetch(hit.getString("url"))));
+                    fetches.add(fetchers.submit(inContext(MeetingCallContext.current(), () -> {
+                        JSONObject done = fetch(hit.getString("url"));
+                        if (gpt()) record("program-fetch", done);
+                        return done;
+                    })));
                 }
                 for (int i = 0; i < chosen.size(); i++) {
                     JSONObject done = fetched(fetches.get(i));
                     done.put("side", side.name);
                     requests.add(done);
-                    record("deepseek-fetch", done);
+                    if (!gpt()) record("deepseek-fetch", done);
                     if (done.getString("content") != null) {
                         pages.add(new SourceQuoteCheck.Page("", chosen.get(i).getString("url"),
                                 chosen.get(i).getString("date"), (String) done.remove("content")));
@@ -726,7 +835,143 @@ public class ApiEvidenceSearch {
             }
         }
 
+        private JSONArray searchGpt(Side side, String query) {
+            String input = "搜索词：" + query + "\n问题：" + question + "\n截至日：" + asOf
+                    + "。只返回截至日当天或之前发布的页面，最多 " + SEARCH_RESULTS + " 条，优先一手来源。"
+                    + "发布日期已知时写 YYYY-MM-DD，未知时写 null，不要猜测日期。"
+                    + "只输出 JSON：{\"results\":[{\"url\":\"原文网址\",\"title\":\"标题\",\"date\":null}]}";
+            JSONObject body = new JSONObject(true);
+            body.put("model", searchEntry.getModelId());
+            body.put("instructions", "使用 web_search 搜索公开原文。只输出要求的 JSON，不凭记忆编造链接。");
+            body.put("input", input);
+            body.put("tools", List.of(Map.of("type", "web_search")));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                Reply reply = post(responsesUrl(searchEntry.getApiUrl()), searchEntry.getApiKey(), body, SEARCH_CALL_MS, false);
+                JSONArray results = reply.ok() ? usableResults(searchReply(reply.text)) : null;
+                JSONObject summary = summary(side, "search", "gpt-web-search", reply);
+                summary.put("query", query);
+                summary.put("promptChars", input.length());
+                if (results != null && !results.isEmpty()) {
+                    summary.put("count", results.size());
+                    summary.put("results", results);
+                    searchesOk.incrementAndGet();
+                } else {
+                    lastSearchError.set(reply.ok() ? "API_SEARCH_NO_RESULTS" : "API_HTTP_" + reply.status);
+                    if (reply.ok()) summary.put("status", "invalid_reply");
+                }
+                requests.add(summary);
+                record("gpt-web-search", summary);
+                if (reply.ok() || reply.status.startsWith("4") || attempt == 1) return results;
+                pause();
+            }
+            return null;
+        }
+
+        private JSONArray usableResults(JSONObject reply) {
+            JSONArray usable = new JSONArray();
+            try {
+                JSONArray results = reply == null ? null : reply.getJSONArray("results");
+                Set<String> seen = new HashSet<>();
+                for (int i = 0; results != null && i < results.size() && usable.size() < SEARCH_RESULTS; i++) {
+                    if (!(results.get(i) instanceof JSONObject)) continue;
+                    JSONObject result = results.getJSONObject(i);
+                    String url = result.getString("url");
+                    String stamp = result.getString("date");
+                    String date = publicationDate(stamp);
+                    if (!allowedGptUrl(url) || (!blank(stamp) && date == null)
+                            || (date != null && date.compareTo(asOf) > 0) || !seen.add(url)) continue;
+                    JSONObject hit = new JSONObject(true);
+                    hit.put("url", url);
+                    hit.put("title", result.getString("title"));
+                    hit.put("date", date);
+                    usable.add(hit);
+                }
+            } catch (RuntimeException invalid) {
+                return new JSONArray();
+            }
+            return usable;
+        }
+
+        private JSONObject fetchProgram(String url) {
+            if (deadline <= System.currentTimeMillis()) throw new SideFailed("deadline passed");
+            long started = System.currentTimeMillis();
+            String content = null;
+            try {
+                content = SourceDocumentFetcher.withPolicy(Math.min(deadline, started + FETCH_CALL_MS),
+                        ApiEvidenceSearch.this::allowedGptUrl, () -> fetcher.fetchText(url));
+            } catch (RuntimeException unreadable) {
+                // An unreadable source is skipped, never replaced with a model's description of it.
+            }
+            JSONObject summary = new JSONObject(true);
+            summary.put("kind", "fetch");
+            summary.put("model", "program-fetch");
+            summary.put("url", url);
+            summary.put("status", blank(content) ? "error" : "200");
+            summary.put("ms", System.currentTimeMillis() - started);
+            if (!blank(content)) {
+                fetchesOk.incrementAndGet();
+                summary.put("chars", content.length());
+                summary.put("completionChars", content.length());
+                if (content.length() > PAGE_CHARS) {
+                    int half = PAGE_CHARS / 2;
+                    content = content.substring(0, half) + "\n…（中间省略）…\n" + content.substring(content.length() - half);
+                }
+                summary.put("content", content);
+            }
+            return summary;
+        }
+
+        private JSONObject askGptSide(Side side, String kind, String prompt) {
+            JSONObject body = new JSONObject(true);
+            body.put("model", side.model);
+            body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) throw new SideFailed("deadline passed");
+                Reply reply;
+                String content = null;
+                if (cli(side)) {
+                    long started = System.currentTimeMillis();
+                    ChatResult result = aiClient.chatClaudeCli(side.entry, side.model, "只按用户的要求作答。", prompt,
+                            Math.min(MODEL_CALL_MS, remaining));
+                    content = result.content;
+                    String status = "success".equals(result.modelStatus) ? "200"
+                            : String.valueOf(result.modelStatus).replaceFirst("^http_", "");
+                    reply = new Reply(status, System.currentTimeMillis() - started, content);
+                } else {
+                    reply = post(side.entry.getApiUrl(), side.entry.getApiKey(), body, MODEL_CALL_MS, false);
+                    try {
+                        JSONObject response = parseObject(reply.text);
+                        content = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+                    } catch (RuntimeException invalid) {
+                        // A successful transport without a usable answer still failed this attempt.
+                    }
+                }
+                JSONObject parsed = reply.ok() ? parseObject(content) : null;
+                JSONObject summary = summary(side, kind, side.model, reply);
+                summary.put("promptChars", prompt.length());
+                summary.put("completionChars", content == null ? null : content.length());
+                if (reply.ok() && parsed == null) summary.put("status", "invalid_reply");
+                requests.add(summary);
+                record(side.model, summary);
+                if (parsed != null) return parsed;
+                if (attempt == 0) pause();
+            }
+            throw new SideFailed(side.model + " failed twice");
+        }
+
+        private JSONObject summary(Side side, String kind, String model, Reply reply) {
+            JSONObject summary = new JSONObject(true);
+            summary.put("side", side.name);
+            summary.put("kind", kind);
+            summary.put("model", model);
+            summary.put("status", reply.status);
+            summary.put("ms", reply.ms);
+            return summary;
+        }
+
         private JSONArray search(Side side, String query) {
+            if (gpt()) return searchGpt(side, query);
             String suffix = " before:" + asOf;
             String text = query.length() > QUERY_CHARS - suffix.length() ? query.substring(0, QUERY_CHARS - suffix.length()) : query;
             JSONObject body = new JSONObject(true);
@@ -769,6 +1014,7 @@ public class ApiEvidenceSearch {
         }
 
         private JSONObject fetch(String url) {
+            if (gpt()) return fetchProgram(url);
             JSONObject body = new JSONObject(true);
             body.put("url", url);
             Reply reply = post(base + "/v1/tools/fetch", toolKey, body, FETCH_CALL_MS, true);
@@ -793,6 +1039,7 @@ public class ApiEvidenceSearch {
 
         /** One model call; two failures in a row, or the deadline, end the question as an unknown outcome. */
         private JSONObject ask(Side side, String kind, String prompt) {
+            if (gpt()) return askGptSide(side, kind, prompt);
             JSONObject body = new JSONObject(true);
             body.put("model", side.model);
             body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
@@ -832,6 +1079,7 @@ public class ApiEvidenceSearch {
 
         /** A balance error stops everything at once; other failures are retried once when {@code retry} is set. */
         private Reply post(String url, String key, JSONObject body, long callMs, boolean retry) {
+            if (gpt() && !allowedGptUrl(url)) throw new SideFailed("DeepSeek is disabled in gpt mode");
             Reply reply = null;
             for (int attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
                 long remaining = deadline - System.currentTimeMillis();
@@ -841,6 +1089,7 @@ public class ApiEvidenceSearch {
                 if (!blank(key)) request.header("Authorization", "Bearer " + key.trim());
                 long started = System.currentTimeMillis();
                 OkHttpClient bounded = client.newBuilder().callTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS)
+                        .followRedirects(!gpt()).followSslRedirects(!gpt())
                         .readTimeout(Math.min(callMs, remaining), TimeUnit.MILLISECONDS).build();
                 try (Response response = bounded.newCall(request.build()).execute()) {
                     String text = response.body() == null ? null : response.body().string();
@@ -848,7 +1097,7 @@ public class ApiEvidenceSearch {
                 } catch (Exception failure) {
                     reply = new Reply("error", System.currentTimeMillis() - started, null);
                 }
-                if ("402".equals(reply.status)) throw new BalanceExhausted();
+                if (!gpt() && "402".equals(reply.status)) throw new BalanceExhausted();
                 if (reply.ok() || reply.status.startsWith("4")) break;
                 if (attempt == 0 && retry) pause();
             }
@@ -858,9 +1107,9 @@ public class ApiEvidenceSearch {
         private void record(String model, JSONObject summary) {
             if (callLog == null) return;
             try {
-                callLog.record(MeetingCallLogService.CHANNEL_API_SEARCH, model, summary.getLongValue("ms"),
+                callLog.record(gpt() ? UNPAID_CHANNEL : MeetingCallLogService.CHANNEL_API_SEARCH, model, summary.getLongValue("ms"),
                         "200".equals(summary.getString("status")) ? "ok" : "http_" + summary.getString("status"),
-                        null, null, null, null, null);
+                        null, null, null, summary.getInteger("promptChars"), summary.getInteger("completionChars"));
             } catch (RuntimeException accountingFailure) {
                 // Usage accounting must never change a search outcome.
             }
@@ -868,7 +1117,9 @@ public class ApiEvidenceSearch {
 
         private void pause() {
             try {
-                Thread.sleep(RETRY_WAIT_MS);
+                long wait = gpt() ? Math.min(RETRY_WAIT_MS, deadline - System.currentTimeMillis()) : RETRY_WAIT_MS;
+                if (wait <= 0) throw new SideFailed("deadline passed");
+                Thread.sleep(wait);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
                 throw new SideFailed("interrupted");

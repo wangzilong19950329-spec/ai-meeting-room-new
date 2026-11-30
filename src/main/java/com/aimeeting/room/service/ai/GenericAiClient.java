@@ -24,7 +24,11 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -343,8 +347,21 @@ public class GenericAiClient implements AiModelClient {
      * http_401 for an expired login, http_429 for a used-up subscription window, timeout_ceiling, cli_missing.
      */
     private ChatResult callClaudeCli(ModelEntry entry, String systemPrompt, String userPrompt) {
+        return callClaudeCli(entry, entry.getModelId(), systemPrompt, userPrompt, claudeCliCeilingMillis, true);
+    }
+
+    /** A bounded CLI call whose caller owns usage recording, including subscription calls with no paid tokens. */
+    public ChatResult chatClaudeCli(ModelEntry entry, String model, String systemPrompt, String userPrompt, long timeoutMs) {
+        if (entry == null || !entry.isEnabled() || !"claude-cli".equalsIgnoreCase(entry.getApiFormat())) {
+            return claudeCliFailure("missing_model", "所选本机 Claude 模型不可用。");
+        }
+        if (timeoutMs <= 0) return claudeCliFailure("timeout_ceiling", failureNote("timeout_ceiling"));
+        return callClaudeCli(entry, model, systemPrompt, userPrompt, Math.min(timeoutMs, claudeCliCeilingMillis), false);
+    }
+
+    private ChatResult callClaudeCli(ModelEntry entry, String model, String systemPrompt, String userPrompt,
+                                    long timeoutMs, boolean recordUsage) {
         String binary = StringUtils.hasText(entry.getApiUrl()) ? entry.getApiUrl().trim() : "claude";
-        String model = entry.getModelId();
         List<String> command = new ArrayList<>(Arrays.asList(binary, "-p", "--model", model,
                 "--effort", CLAUDE_CLI_EFFORT, "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
                 "--no-session-persistence", "--output-format", "json", "--system-prompt",
@@ -354,25 +371,40 @@ public class GenericAiClient implements AiModelClient {
         logged.put("system", systemPrompt);
         logged.put("prompt", userPrompt);
         long started = System.nanoTime();
+        BiConsumer<String, String> record = (status, raw) -> {
+            if (recordUsage) recordCall(model, started, status, logged, raw);
+        };
         Path output = null;
+        Process process = null;
+        ScheduledExecutorService timer = null;
+        AtomicBoolean timedOut = new AtomicBoolean();
         try {
             output = Files.createTempFile("claude-cli-", ".json");
-            Process process;
             try {
                 process = new ProcessBuilder(command).directory(claudeCliWorkDir().toFile())
                         .redirectOutput(output.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD).start();
             } catch (IOException missing) {
-                recordCall(model, started, "cli_missing", logged, null);
+                record.accept("cli_missing", null);
                 return claudeCliFailure("cli_missing", "找不到本机 claude 命令：" + binary + "。");
             }
+            Process running = process;
+            timer = Executors.newSingleThreadScheduledExecutor();
+            // Include writing stdin in the ceiling: a child that stops reading must not hold the caller forever.
+            timer.schedule(() -> {
+                if (running.isAlive()) {
+                    timedOut.set(true);
+                    running.destroyForcibly();
+                }
+            }, Math.max(1, timeoutMs - (System.nanoTime() - started) / 1_000_000L), TimeUnit.MILLISECONDS);
             try (OutputStream stdin = process.getOutputStream()) {
                 stdin.write((userPrompt == null ? "" : userPrompt).getBytes(StandardCharsets.UTF_8));
             } catch (IOException closedEarly) {
                 log.warn("claude closed its input early: {}", closedEarly.getMessage());
             }
-            if (!process.waitFor(claudeCliCeilingMillis, TimeUnit.MILLISECONDS)) {
+            long remaining = timeoutMs - (System.nanoTime() - started) / 1_000_000L;
+            if (timedOut.get() || remaining <= 0 || !process.waitFor(remaining, TimeUnit.MILLISECONDS) || timedOut.get()) {
                 process.destroyForcibly();
-                recordCall(model, started, "timeout_ceiling", logged, null);
+                record.accept("timeout_ceiling", null);
                 return claudeCliFailure("timeout_ceiling", failureNote("timeout_ceiling"));
             }
             String raw = new String(Files.readAllBytes(output), StandardCharsets.UTF_8).trim();
@@ -384,22 +416,22 @@ public class GenericAiClient implements AiModelClient {
             }
             if (reply == null) {
                 String status = process.exitValue() == 0 ? "response_parse_failed" : "cli_failed";
-                recordCall(model, started, status, logged, raw);
+                record.accept(status, raw);
                 return claudeCliFailure(status, "本机 claude 没有返回可解析的结果（退出码 " + process.exitValue() + "）。");
             }
             String text = reply.getString("result");
             if (reply.getBooleanValue("is_error")) {
                 String status = claudeCliErrorKind(text);
-                recordCall(model, started, status, logged, raw);
+                record.accept(status, raw);
                 return claudeCliFailure(status, "http_401".equals(status)
                         ? "本机 Claude 登录已失效，请在终端运行 claude /login 后再继续。"
                         : "http_429".equals(status) ? "Claude 订阅额度已用完或被限流：" + text : "本机 Claude 报错：" + text);
             }
             if (text == null || text.isBlank()) {
-                recordCall(model, started, "blank_content", logged, raw);
+                record.accept("blank_content", raw);
                 return claudeCliFailure("blank_content", "模型返回了响应，但正文为空。");
             }
-            recordCall(model, started, "success", logged, raw);
+            record.accept("success", raw);
             return new ChatResult(text, null, null,
                     "model_only", "no_builtin_search", "本次未启用内置联网搜索。",
                     "success", "所选模型已返回正文。");
@@ -407,9 +439,11 @@ public class GenericAiClient implements AiModelClient {
             Thread.currentThread().interrupt();
             return claudeCliFailure("connection_failed", "调用本机 claude 时线程被中断。");
         } catch (IOException io) {
-            recordCall(model, started, "connection_failed", logged, null);
+            record.accept("connection_failed", null);
             return claudeCliFailure("connection_failed", "调用本机 claude 失败：" + io.getMessage());
         } finally {
+            if (timer != null) timer.shutdownNow();
+            if (process != null && process.isAlive()) process.destroyForcibly();
             if (output != null) {
                 try {
                     Files.deleteIfExists(output);

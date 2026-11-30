@@ -1,6 +1,7 @@
 package com.aimeeting.room.service;
 
 import lombok.extern.slf4j.Slf4j;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -12,7 +13,10 @@ import org.jsoup.Jsoup;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 /**
  * Fetches the page or PDF a source check cites and returns its readable text. The program reads the source itself
@@ -26,6 +30,7 @@ public class SourceDocumentFetcher {
             + "(KHTML, like Gecko) Chrome/128.0 Safari/537.36";
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private static final int MIN_TEXT = 200;
+    private static final ThreadLocal<FetchPolicy> POLICY = new ThreadLocal<>();
 
     private final OkHttpClient client = new OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -38,7 +43,7 @@ public class SourceDocumentFetcher {
                 .header("User-Agent", USER_AGENT)
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 .build();
-        try (Response response = client.newCall(request).execute()) {
+        try (Response response = fetch(request, POLICY.get())) {
             ResponseBody body = response.body();
             if (!response.isSuccessful() || body == null || body.contentLength() > MAX_BYTES) return null;
             byte[] bytes = body.bytes();
@@ -50,6 +55,49 @@ public class SourceDocumentFetcher {
         } catch (Exception failure) {
             log.warn("Could not read source {}: {}", url, failure.getMessage());
             return null;
+        }
+    }
+
+    /** Restricts one synchronous read without changing the shared fetcher or its other callers. */
+    static <T> T withPolicy(long deadline, Predicate<String> allowed, Supplier<T> read) {
+        FetchPolicy previous = POLICY.get();
+        POLICY.set(new FetchPolicy(deadline, allowed));
+        try {
+            return read.get();
+        } finally {
+            if (previous == null) POLICY.remove();
+            else POLICY.set(previous);
+        }
+    }
+
+    private Response fetch(Request request, FetchPolicy policy) throws IOException {
+        if (policy == null) return client.newCall(request).execute();
+        for (int redirects = 0; redirects <= 10; redirects++) {
+            long remaining = policy.deadline - System.currentTimeMillis();
+            if (remaining <= 0 || !policy.allowed.test(request.url().toString())) {
+                throw new IOException("Source is outside this search's fetch policy");
+            }
+            OkHttpClient bounded = client.newBuilder().followRedirects(false).followSslRedirects(false)
+                    .callTimeout(Math.min(60_000, remaining), TimeUnit.MILLISECONDS)
+                    .readTimeout(Math.min(40_000, remaining), TimeUnit.MILLISECONDS).build();
+            Response response = bounded.newCall(request).execute();
+            if (!response.isRedirect()) return response;
+            String location = response.header("Location");
+            HttpUrl next = location == null ? null : request.url().resolve(location);
+            response.close();
+            if (next == null) throw new IOException("Source redirect has no readable location");
+            request = request.newBuilder().url(next).build();
+        }
+        throw new IOException("Too many source redirects");
+    }
+
+    private static final class FetchPolicy {
+        final long deadline;
+        final Predicate<String> allowed;
+
+        FetchPolicy(long deadline, Predicate<String> allowed) {
+            this.deadline = deadline;
+            this.allowed = allowed;
         }
     }
 
