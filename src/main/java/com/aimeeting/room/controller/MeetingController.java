@@ -133,6 +133,16 @@ public class MeetingController {
         return ApiResponse.ok(roundtableV2Service.view(id));
     }
 
+    @GetMapping("/meetings/{id}/roundtable-v2/reestimate-input")
+    public ApiResponse<com.alibaba.fastjson.JSONObject> getReestimateInput(@PathVariable Long id,
+            @RequestParam Long memberId, @RequestParam int round) {
+        try {
+            return ApiResponse.ok(roundtableV2Service.reestimateInput(id, memberId, round));
+        } catch (IllegalArgumentException refused) {
+            return ApiResponse.fail(refused.getMessage());
+        }
+    }
+
     @PostMapping("/meetings/{id}/roundtable-v2/confirm-card")
     public ApiResponse<Void> confirmIssueCard(@PathVariable Long id,
             @RequestBody(required = false) com.alibaba.fastjson.JSONObject request) {

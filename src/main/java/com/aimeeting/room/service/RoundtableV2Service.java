@@ -62,6 +62,7 @@ public class RoundtableV2Service {
     static final String CROSS_EXAM = "CROSS_EXAM_";
     static final String RED_TEAM = "RED_TEAM";
     static final String FINAL_ANSWER = "FINAL_ANSWER";
+    static final String REESTIMATE_INPUT = "REESTIMATE_INPUT";
     static final String SECOND_ROUND = "_2";
     static final String SECOND_CROSS_EXAM = "CROSS_EXAM_R2_";
     static final String CLASSIFY = "CLASSIFY";
@@ -1029,6 +1030,19 @@ public class RoundtableV2Service {
         return recordMapper.selectVersion(meetingId) + "-" + (live == null ? 0 : JSON.toJSONString(live).hashCode());
     }
 
+    /** Large prompt snapshots are read on demand, separately from the polled view. */
+    public JSONObject reestimateInput(Long meetingId, Long memberId, int round) {
+        if (round != 1 && round != 2) throw new IllegalArgumentException("复估轮次只能是 1 或 2");
+        JSONObject stored = loadObject(meetingId, round == 1 ? REESTIMATE_INPUT : REESTIMATE_INPUT + SECOND_ROUND, memberId);
+        JSONObject result = stored == null ? new JSONObject(true) : stored;
+        result.put("recorded", stored != null);
+        if (stored == null) result.put("message", "未记录");
+        // Persistence omits null map values; the API keeps the absent red team explicit.
+        JSONObject summary = result.getJSONObject("summary");
+        if (summary != null && !summary.containsKey("redTeam")) summary.put("redTeam", null);
+        return result;
+    }
+
     public RoundtableV2ViewVO view(Long meetingId) {
         RoundtableV2ViewVO view = new RoundtableV2ViewVO();
         List<AiMeetingV2Record> stored = recordMapper.selectByMeetingId(meetingId);
@@ -1462,7 +1476,7 @@ public class RoundtableV2Service {
             }
             if (activeRoom(meetingId, epoch) == null) return null;
             after.add(finalAnswer(meetingId, epoch, kind, card, facts, previous, crossExamsOut, redTeam,
-                    before, member, roundNotes + humanNotes(meetingId)));
+                    before, member, roundNotes, humanNotes(meetingId)));
             boundary = interventionBoundary(round == 1 ? "r1" : "r2", member,
                     member.getMemberName() + "第 " + round + " 轮匿名再估之后");
         }
@@ -2095,17 +2109,21 @@ public class RoundtableV2Service {
         Set<String> factIds = factIds(facts);
         Map<String, String> standing = factStanding(facts);
         Answer parsed;
+        String firstReply;
+        String rewriteReply = null;
         String rewriteReason = null;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
+            firstReply = call(member.getModelType(), member.getMemberName(), system, prompt);
+            parsed = parseAnswer(firstReply, card, factIds, standing, corpora);
         }
         if (parsed.error != null) {
             rewriteReason = parsed.error;
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
+                rewriteReply = call(member.getModelType(), member.getMemberName(), system,
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。");
+                parsed = parseAnswer(rewriteReply, card, factIds, standing, corpora);
             }
         }
         JSONObject record = new JSONObject(true);
@@ -2114,6 +2132,7 @@ public class RoundtableV2Service {
         if (parsed.error != null) {
             record.put("skipped", true);
             record.put("reason", "「" + member.getMemberName() + "」作答不合格：" + parsed.error);
+            saveRawReplies(record, firstReply, rewriteReply);
         } else {
             record.put("skipped", false);
             record.put("answers", parsed.answers);
@@ -2125,6 +2144,13 @@ public class RoundtableV2Service {
             return record;
         }
         return save(meetingId, ANSWER, member.getId(), epoch, record);
+    }
+
+    private static void saveRawReplies(JSONObject record, String first, String rewrite) {
+        JSONObject replies = new JSONObject(true);
+        if (first != null) replies.put("first", first);
+        if (rewrite != null) replies.put("rewrite", rewrite);
+        if (!replies.isEmpty()) record.put("rawReplies", replies);
     }
 
     private static String memberSystem(AiMeetingMember member) {
@@ -2653,7 +2679,7 @@ public class RoundtableV2Service {
 
     private JSONObject finalAnswer(Long meetingId, Long epoch, String kind, JSONObject card, JSONArray facts,
                                    JSONArray answers, JSONArray crossExams, JSONObject redTeam, JSONObject first,
-                                   AiMeetingMember member, String humanNotes) {
+                                   AiMeetingMember member, String roundNotes, String humanNotes) {
         JSONObject stored = loadObject(meetingId, kind, member.getId());
         if (stored != null) return stored;
         facts = currentFacts(meetingId, facts);
@@ -2665,17 +2691,48 @@ public class RoundtableV2Service {
             record.put("reason", "首轮作答无效，未参加再估");
             return save(meetingId, kind, member.getId(), epoch, record);
         }
+        int round = (FINAL_ANSWER + SECOND_ROUND).equals(kind) ? 2 : 1;
+        String inputKind = round == 1 ? REESTIMATE_INPUT : REESTIMATE_INPUT + SECOND_ROUND;
+        Set<String> addedAfterAnswer = factsAddedAfterAnswer(meetingId, member.getId());
         String system = memberSystem(member) + "这是匿名再估：你能看到其他人选择的分布和交锋记录，但看不到是谁选的。只输出 JSON。";
-        String prompt = answerPrompt(card, facts, factsAddedAfterAnswer(meetingId, member.getId()))
+        String prompt = answerPrompt(card, facts, addedAfterAnswer)
                 + "\n\n【再估任务】" + reestimateContext(card, answers, crossExams, redTeam, first)
-                + humanNotes + "请重新作答全部子问题，格式同上；如果某题改了选项，在该题加 changeReason 说明原因。";
+                + roundNotes + humanNotes + "请重新作答全部子问题，格式同上；如果某题改了选项，在该题加 changeReason 说明原因。";
+        JSONObject input = loadObject(meetingId, inputKind, member.getId());
+        if (input == null) {
+            input = new JSONObject(true);
+            input.put("memberId", member.getId());
+            input.put("memberName", member.getMemberName());
+            input.put("round", round);
+            input.put("system", system);
+            input.put("prompt", prompt);
+            JSONObject summary = new JSONObject(true);
+            summary.put("factCount", facts.size());
+            JSONArray marked = new JSONArray();
+            for (Object item : facts) {
+                String id = ((JSONObject) item).getString("id");
+                if (addedAfterAnswer.contains(id)) marked.add(id);
+            }
+            summary.put("addedAfterAnswerIds", marked);
+            summary.put("crossExams", crossExams);
+            summary.put("redTeam", redTeam != null && !redTeam.getBooleanValue("failed") ? redTeam : null);
+            summary.put("userNotesIncluded", !blank(humanNotes));
+            input.put("summary", summary);
+            input = save(meetingId, inputKind, member.getId(), epoch, input);
+        }
+        // A resumed attempt uses the first stored input, even if later interventions added facts.
+        system = input.getString("system");
+        prompt = input.getString("prompt");
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
         Map<String, String> standing = factStanding(facts);
         Answer parsed;
+        String firstReply;
+        String rewriteReply = null;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
-                meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE)) {
-            parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system, prompt), card, factIds, standing, corpora);
+                meetingId, round, member.getId(), MeetingCallContext.REESTIMATE)) {
+            firstReply = call(member.getModelType(), member.getMemberName(), system, prompt);
+            parsed = parseAnswer(firstReply, card, factIds, standing, corpora);
         }
         // An outcome moved 5 points or more with no reason is asked for one once. The answer itself was valid, so a
         // rewrite that breaks the format keeps it, and one that still gives no reason is kept and marked.
@@ -2690,9 +2747,10 @@ public class RoundtableV2Service {
         String rewriteReason = parsed.error;
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
-                    meetingId, 1, member.getId(), MeetingCallContext.REESTIMATE_REWRITE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
+                    meetingId, round, member.getId(), MeetingCallContext.REESTIMATE_REWRITE)) {
+                rewriteReply = call(member.getModelType(), member.getMemberName(), system,
+                        prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。");
+                parsed = parseAnswer(rewriteReply, card, factIds, standing, corpora);
             }
         }
         if (parsed.error != null && valid != null) parsed = valid;
@@ -2701,6 +2759,7 @@ public class RoundtableV2Service {
             // A failed re-estimate must not erase a valid first-round position.
             record.put("fallback", true);
             record.put("reason", parsed.error);
+            saveRawReplies(record, firstReply, rewriteReply);
             record.put("answers", first.getJSONArray("answers"));
         } else {
             record.put("fallback", false);
@@ -4082,7 +4141,7 @@ public class RoundtableV2Service {
     /** The model could not be reached; nothing is stored for the step, so resuming the meeting retries it. */
     private static final class ModelUnavailable extends Blocked {
         private ModelUnavailable(String who, String detail) {
-            super("「" + who + "」的模型调用失败（" + detail + "）");
+            super("「" + who + "」的模型调用失败（" + detail + "），未返回回复");
         }
     }
 

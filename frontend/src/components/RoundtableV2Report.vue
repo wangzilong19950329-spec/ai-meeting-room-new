@@ -153,8 +153,8 @@
             </div>
             <div class="rv2-h">这份记录还缺什么</div>
             <ul class="rv2-reasons">
-              <li>再估时每个人实际看到的内容（匿名分布、交锋记录、红队文字）没有保存，只能按记录重算。</li>
-              <li>作答无效时议员原本的回复没有保存，只存了错误原因。</li>
+              <li>议员轨迹中的“看到的材料”可查看再估时保存的材料，旧会议可能没有记录。</li>
+              <li>作答无效时，已保存的模型文字可在议员轨迹的“原始回复”中核对；没有记录的回复无法还原。</li>
               <li>改判理由是自由文本，没有指明是交锋里哪句话或哪条新事实让他改的，“改得有没有依据”只能人工读。</li>
             </ul>
           </div>
@@ -175,6 +175,7 @@
                 <div class="rv2-stage-body">
                   <strong>{{ item.title }}</strong>
                   <div v-if="item.line" class="rv2-muted">{{ item.line }}</div>
+                  <RoundtableV2Audit :materials="item.materials" :raw-replies="item.rawReplies" />
                   <details v-if="item.questions"><summary>问题清单</summary>
                     <ul class="rv2-reasons"><li v-for="(q, k) in item.questions" :key="k">{{ q.text }} <Chips :ids="q.facts" /></li></ul>
                   </details>
@@ -311,6 +312,7 @@
 import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
+import RoundtableV2Audit from './RoundtableV2Audit.vue'
 import { shortName } from '@/modules/roundtable-v2/runtime/reportView.mjs'
 
 const props = defineProps({

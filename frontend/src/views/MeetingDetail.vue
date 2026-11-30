@@ -1629,9 +1629,13 @@ const isWorkflowTemplateMode = computed(() => !!workflowSummary.value && !isDefa
 // A finished v2 meeting reads as a report: summary, conclusions, evolution, member tracks, process, evidence.
 const isV2Report = computed(() => isRoundtableV2.value && Boolean(roundtableV2View.value?.finished))
 const modelNames = ref({})
-const roundtableV2Live = computed(() => buildRoundtableV2Live(roundtableV2.value, meeting.value, { modelNames: modelNames.value }))
+async function loadReestimateInput({ meetingId, memberId, round }) {
+  return (await meetingApi.getRoundtableV2ReestimateInput(meetingId, memberId, round)).data
+}
+const roundtableV2Live = computed(() => buildRoundtableV2Live(roundtableV2.value, meeting.value,
+  { modelNames: modelNames.value, loadReestimateInput }))
 const roundtableV2Report = computed(() => isV2Report.value
-  ? buildRoundtableV2Report(roundtableV2.value, meeting.value, { modelNames: modelNames.value })
+  ? buildRoundtableV2Report(roundtableV2.value, meeting.value, { modelNames: modelNames.value, loadReestimateInput })
   : null)
 async function loadModelNames() {
   try {

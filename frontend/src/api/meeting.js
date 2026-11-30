@@ -7,6 +7,8 @@ export const meetingApi = {
   start: (id) => http.post(`/meetings/${id}/start`),
   getDetail: (id) => http.get(`/meetings/${id}`),
   getRoundtableV2: (id) => http.get(`/meetings/${id}/roundtable-v2`, { suppressErrorMessage: true }),
+  getRoundtableV2ReestimateInput: (id, memberId, round) => http.get(`/meetings/${id}/roundtable-v2/reestimate-input`,
+    { params: { memberId, round }, suppressErrorMessage: true }),
   confirmRoundtableV2Card: (id, payload) => http.post(`/meetings/${id}/roundtable-v2/confirm-card`, payload,
     { suppressErrorMessage: true }),
   getUsage: (id) => http.get(`/meetings/${id}/usage`, { suppressErrorMessage: true }),

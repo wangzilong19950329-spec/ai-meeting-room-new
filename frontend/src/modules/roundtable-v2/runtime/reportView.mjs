@@ -5,6 +5,8 @@
  * human to check. Pure data in, plain objects out; the page only renders them.
  */
 
+import { rawRepliesOf, reestimateMaterials } from './reestimateAudit.mjs'
+
 export const TIER_NAMES = { F: '已核实', L: '低置信', G: '缺口' }
 export const CHECK_LABELS = {
   VERIFIED: ['原文一致', 'ok'], PARTIAL: ['部分一致', 'warn'], NOT_FOUND: ['原文没找到', 'bad'],
@@ -42,7 +44,7 @@ export function cumulativeShiftPp(options, before, after) {
   return Math.round(largest * 1000) / 10
 }
 
-export function buildRoundtableV2Report(v2, meeting, { modelNames = {} } = {}) {
+export function buildRoundtableV2Report(v2, meeting, { modelNames = {}, loadReestimateInput } = {}) {
   const ctx = roundtableContext(v2 || {}, meeting || {})
   const flags = auditFlags(ctx)
   return {
@@ -61,7 +63,7 @@ export function buildRoundtableV2Report(v2, meeting, { modelNames = {} } = {}) {
     changes: changes(ctx),
     evolution: evolution(ctx),
     flags,
-    tracks: Object.fromEntries((v2.answers || []).map(a => [a.memberName, track(ctx, a.memberName)])),
+    tracks: Object.fromEntries((v2.answers || []).map(a => [a.memberName, track(ctx, a.memberName, loadReestimateInput)])),
     process: processSteps(ctx),
     evidence: evidence(ctx),
     tierOf: ctx.tierOf,
@@ -296,7 +298,9 @@ export function auditFlags(ctx) {
       const record = cur.list.find(x => x.memberName === m)
       if (!record || record.skipped) continue
       if (record.fallback) {
-        flags.push({ level: 'warn', after: cur.key, member: m, text: `${m}的${cur.label}作答无效，沿用上一轮答案；他这一轮原本的回复没有保存，看不到他想改什么。` })
+        const replyNote = rawRepliesOf(record) ? '原始回复已保存，可在议员轨迹中查看。'
+          : '他这一轮原本的回复没有保存，看不到他想改什么。'
+        flags.push({ level: 'warn', after: cur.key, member: m, text: `${m}的${cur.label}作答无效，沿用上一轮答案；${replyNote}` })
         continue
       }
       const moved = []
@@ -405,10 +409,11 @@ function examView(e) {
   }
 }
 
-function track(ctx, member) {
+function track(ctx, member, loadReestimateInput) {
   const items = []
   const blind = (ctx.v2.answers || []).find(a => a.memberName === member)
-  if (!blind || blind.skipped) return [{ title: '没有作答', kind: 'warn', line: plainFailure(blind?.reason) }]
+  if (!blind || blind.skipped) return [{ title: '没有作答', kind: 'warn', line: plainFailure(blind?.reason),
+    rawReplies: rawRepliesOf(blind) }]
   const research = (ctx.v2.research || []).find(r => r.memberName === member)
   if (research) {
     const qs = research.rounds.flatMap(x => x.questions || [])
@@ -458,8 +463,12 @@ function track(ctx, member) {
       if (line.changed && !record.fallback) line.changeReason = a.changeReason || ''
       return line
     }).filter(Boolean)
+    const rawReplies = record.fallback || record.skipped ? rawRepliesOf(record) : null
     items.push({ title: s.label, kind: record.fallback ? 'warn' : 'stage', fallback: Boolean(record.fallback),
-      line: record.fallback ? '作答无效，沿用上一轮答案；原本的回复没有保存' : '', lines })
+      line: record.fallback ? `作答无效，沿用上一轮答案；${rawReplies ? '原始回复见下方' : '原本的回复没有保存'}` : '',
+      lines, rawReplies,
+      ...(!record.skipped && ['r1', 'r2'].includes(s.key) ? { materials: reestimateMaterials(
+        ctx.meeting.id, record.memberId, s.key === 'r1' ? 1 : 2, loadReestimateInput) } : {}) })
   })
   if (!checksShown) {
     const checks = myChecks(ctx.stages.length)

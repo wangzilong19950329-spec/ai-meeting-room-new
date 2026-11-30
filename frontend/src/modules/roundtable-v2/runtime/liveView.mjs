@@ -1,5 +1,6 @@
 import { auditFlags, changeLines, CHECK_LABELS, factView, plainFailure, roundtableContext } from './reportView.mjs'
 import { interventionView } from './roundtableV2View.mjs'
+import { rawRepliesOf, reestimateMaterials } from './reestimateAudit.mjs'
 
 const PHASE_LABELS = {
   card: '问题卡', base: '共享底稿取证', research: '自主取证', blind: '背靠背作答', informed: '对照上一版',
@@ -9,7 +10,7 @@ const stripTags = text => String(text || '').replace(/^【.*?】【.*?】/, '')
 const memberName = record => record.memberName || '议员'
 
 /** Stored records in phase order; unfinished work is shown only when a research checkpoint names it. */
-export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
+export function buildRoundtableV2Live(v2, meeting, { modelNames = {}, loadReestimateInput } = {}) {
   v2 = v2 || {}
   meeting = meeting || {}
   const ctx = roundtableContext(v2, meeting)
@@ -78,7 +79,8 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
       const targets = reasons.map(a => ({ type: 'CHALLENGE', targetMemberId: record.memberId, targetName: memberName(record),
         target: { stage: phase, questionId: a.questionId, quote: a.reasons.map(r => r.text).filter(Boolean).join('\n') } }))
       const before = previous.find(a => a.memberName === record.memberName)
-      const fallback = phase === 'r2' ? '再估作答无效，沿用第 1 轮答案；原本的回复没有保存'
+      const rawReplies = record.fallback || skipped ? rawRepliesOf(record) : null
+      const fallback = phase === 'r2' ? `再估作答无效，沿用第 1 轮答案；${rawReplies ? '原始回复见下方' : '原本的回复没有保存'}`
         : phase === 'informed' ? '对照作答无效，沿用盲答' : '再估作答无效，沿用首轮答案'
       add({ kind: skipped ? 'fail' : kind, actor: memberName(record), memberId: record.memberId, phase,
         tag: skipped ? `${PHASE_LABELS[phase]} · 未参加` : PHASE_LABELS[phase],
@@ -86,6 +88,9 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
           : record.fallback ? fallback : phase === 'blind' ? choices(ctx, record)
             : changeLines(ctx, record, before).join('\n'),
         detail: skipped ? '' : answerDetail(ctx, record),
+        rawReplies,
+        ...(kind === 'reestimate' && !skipped ? { materials: reestimateMaterials(
+          meeting.id, record.memberId, phase === 'r1' ? 1 : 2, loadReestimateInput) } : {}),
         facts: [...new Set((record.answers || []).flatMap(a => (a.reasons || []).flatMap(r => r.factIds || [])))],
         ...(canChallengeReason && !skipped && !record.fallback && targets.length
           ? { challenge: targets[0], challenges: targets } : {}) })

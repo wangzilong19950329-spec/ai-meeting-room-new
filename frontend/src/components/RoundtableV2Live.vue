@@ -110,6 +110,7 @@
 import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElButton, ElTag } from 'element-plus'
 import RoundtableV2Result from './RoundtableV2Result.vue'
+import RoundtableV2Audit from './RoundtableV2Audit.vue'
 
 const props = defineProps({
   live: { type: Object, required: true },
@@ -227,6 +228,7 @@ const LiveEvent = defineComponent({
           h(ElTag, { size: 'small', type, effect: 'plain' }, () => e.tag),
           e.model ? h('span', { class: 'lv2-muted' }, e.model) : null]),
         h('div', { class: 'lv2-text' }, e.text),
+        h(RoundtableV2Audit, { materials: e.materials, rawReplies: e.rawReplies }),
         e.facts?.length ? h('div', { class: 'lv2-chips' }, e.facts.map(id => h('button', {
           type: 'button', class: ['lv2-chip', `tier-${props.live.tierOf(id)}`], 'aria-label': `查看事实 ${id}`,
           onClick: event => openFact(event, id)
