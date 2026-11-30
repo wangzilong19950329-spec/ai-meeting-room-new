@@ -90,7 +90,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {}, loadReesti
         detail: skipped ? '' : answerDetail(ctx, record),
         rawReplies,
         ...(kind === 'reestimate' && !skipped ? { materials: reestimateMaterials(
-          meeting.id, record.memberId, phase === 'r1' ? 1 : 2, loadReestimateInput) } : {}),
+          meeting.id ?? meeting.meetingId, record.memberId, phase === 'r1' ? 1 : 2, loadReestimateInput) } : {}),
         facts: [...new Set((record.answers || []).flatMap(a => (a.reasons || []).flatMap(r => r.factIds || [])))],
         ...(canChallengeReason && !skipped && !record.fallback && targets.length
           ? { challenge: targets[0], challenges: targets } : {}) })

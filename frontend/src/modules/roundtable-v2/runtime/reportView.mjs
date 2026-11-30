@@ -468,7 +468,7 @@ function track(ctx, member, loadReestimateInput) {
       line: record.fallback ? `作答无效，沿用上一轮答案；${rawReplies ? '原始回复见下方' : '原本的回复没有保存'}` : '',
       lines, rawReplies,
       ...(!record.skipped && ['r1', 'r2'].includes(s.key) ? { materials: reestimateMaterials(
-        ctx.meeting.id, record.memberId, s.key === 'r1' ? 1 : 2, loadReestimateInput) } : {}) })
+        ctx.meeting.id ?? ctx.meeting.meetingId, record.memberId, s.key === 'r1' ? 1 : 2, loadReestimateInput) } : {}) })
   })
   if (!checksShown) {
     const checks = myChecks(ctx.stages.length)
