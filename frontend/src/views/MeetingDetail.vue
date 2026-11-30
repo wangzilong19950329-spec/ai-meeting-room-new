@@ -66,6 +66,7 @@
 
       <template v-if="isRoundtableV2">
         <RoundtableV2Report v-if="isV2Report && roundtableV2Report" :report="roundtableV2Report" :view="roundtableV2View" :ledger="rejectedLedger"
+          :intervene-loading="interveneLoading" :intervene-error="interveneError" :intervene-version="interveneVersion" @intervene="handleIntervene"
           :members="meeting.members || []" :solo-loading="soloLoading" :solo-error="soloError" @request-solo="handleRequestSolo"
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview"
           :mark-loading-key="markLoadingKey" :mark-error="markError" @ledger-mark="handleLedgerMark"
@@ -1413,7 +1414,7 @@ import RoundtableV2Live from '@/components/RoundtableV2Live.vue'
 import { buildRoundtableV2Report } from '@/modules/roundtable-v2/runtime/reportView.mjs'
 import { buildRoundtableV2Live } from '@/modules/roundtable-v2/runtime/liveView.mjs'
 import { configApi } from '@/api/config'
-import { buildRoundtableV2View } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
+import { buildRoundtableV2View, INTERVENTION_TIMING } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
 import { buildRejectedLedger } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const route = useRoute()
@@ -2058,7 +2059,8 @@ async function handleIntervene(payload) {
     await meetingApi.interveneRoundtableV2(meetingId, payload)
     interveneVersion.value++
     await loadRoundtableV2(true)
-    ElMessage.success('已提交，会在下一个环节开始前处理')
+    ElMessage.success(payload.type === 'CHALLENGE_FACT' ? '已提交，马上回原文复核这一条'
+      : payload.type === 'CHALLENGE' ? '已提交，等大家都作答后，对方当场回应' : payload.type === 'ASK' ? '已提交，等大家都作答后处理' : `已提交：${INTERVENTION_TIMING}`)
   } catch (failure) {
     interveneError.value = failure?.msg || failure?.message || '提交失败，可以再试一次'
   } finally {
@@ -2140,6 +2142,7 @@ async function loadRoundtableV2(force = false) {
   if (v2.status === 'fulfilled') {
     roundtableV2.value = v2.value.data
     roundtableV2Version = version
+    if (hasPendingFactChallenge()) startPolling()
   }
   if (usage.status === 'fulfilled') meetingUsage.value = usage.value.data
 }
@@ -2148,12 +2151,17 @@ function scrollToBottom() {
   if (chatRef.value) chatRef.value.scrollTop = chatRef.value.scrollHeight
 }
 
+function hasPendingFactChallenge() {
+  return (roundtableV2.value?.interventions || []).some(item => item.type === 'CHALLENGE_FACT' && item.status === 'QUEUED')
+}
+
 function startPolling() {
   if (pollTimer) return
   pollTimer = setInterval(async () => {
     // A hidden page does not poll; it catches up as soon as it is shown again.
     if (document.hidden) return
     if ([1, 6].includes(meeting.value?.status)) await loadDetail(true)
+    else if (hasPendingFactChallenge()) await loadRoundtableV2()
     else { clearInterval(pollTimer); pollTimer = null }
   }, 2000)
 }

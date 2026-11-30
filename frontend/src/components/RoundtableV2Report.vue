@@ -278,6 +278,14 @@
       </el-tabs>
     </el-card>
 
+    <div v-if="challengeTarget || view.interventions.length" ref="challengePanel">
+      <el-card shadow="never" class="rv2-card">
+        <RoundtableV2Result :view="view" :parts="['intervention']" embedded :challenge-target="challengeTarget"
+          :members="members" :intervene-loading="interveneLoading" :intervene-error="interveneError"
+          :intervene-version="interveneVersion" @intervene="emit('intervene', $event)" />
+      </el-card>
+    </div>
+
     <div v-if="pop" class="rv2-pop" :style="pop.style" @click.stop>
       <template v-if="!pop.fact.missing">
         <div class="rv2-meta">
@@ -286,10 +294,13 @@
           <el-tag v-if="pop.fact.check" size="small" :type="toneType(pop.fact.check.tone)">{{ pop.fact.check.label }}</el-tag>
         </div>
         <div>{{ pop.fact.text }}</div>
+        <div v-if="pop.fact.checkNote" class="rv2-muted">{{ pop.fact.checkNote }}</div>
+        <div v-if="pop.fact.challengeReason" class="rv2-muted">你的质疑：{{ pop.fact.challengeReason }}</div>
         <div class="rv2-muted">
           <template v-if="pop.fact.period">口径 {{ pop.fact.period }}<br></template>
           <template v-if="pop.fact.source">来源 <a :href="pop.fact.source" target="_blank" rel="noopener noreferrer">{{ pop.fact.host }}</a></template>
         </div>
+        <el-button v-if="pop.fact.challenge" link type="primary" @click="challengeFact(pop.fact.challenge)">质疑这条事实</el-button>
       </template>
       <div v-else>{{ pop.fact.id }}：这条事实不在本场的底稿里。</div>
     </div>
@@ -297,7 +308,7 @@
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
 import { shortName } from '@/modules/roundtable-v2/runtime/reportView.mjs'
@@ -307,6 +318,9 @@ const props = defineProps({
   view: { type: Object, required: true },
   ledger: { type: Object, default: null },
   members: { type: Array, default: () => [] },
+  interveneLoading: { type: Boolean, default: false },
+  interveneError: { type: String, default: '' },
+  interveneVersion: { type: Number, default: 0 },
   soloLoading: { type: Boolean, default: false },
   soloError: { type: String, default: '' },
   reviewLoading: { type: Boolean, default: false },
@@ -317,7 +331,16 @@ const props = defineProps({
   factCheckError: { type: Object, default: null },
   factTally: { type: Object, default: null }
 })
-const emit = defineEmits(['request-solo', 'review', 'ledger-mark', 'fact-check'])
+const emit = defineEmits(['request-solo', 'review', 'ledger-mark', 'fact-check', 'intervene'])
+const challengeTarget = ref(null)
+const challengePanel = ref(null)
+async function challengeFact(target) {
+  challengeTarget.value = { ...target }
+  closePop()
+  await nextTick()
+  challengePanel.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  challengePanel.value?.querySelector('textarea')?.focus({ preventScroll: true })
+}
 
 const BIN_COLORS = ['#b4472c', '#e08a5b', '#909399', '#5b9be0', '#2f6bd8']
 const pct = x => `${Math.round(Number(x || 0) * 1000) / 10}%`
@@ -371,11 +394,14 @@ const filteredEvidence = computed(() => props.report.evidence.filter(f => {
 
 // Fact popover: one floating card near the chip; a bottom sheet on phones (CSS).
 const pop = ref(null)
+watch(() => props.report, report => {
+  if (pop.value) pop.value.fact = report.fact(pop.value.fact.id)
+})
 function openFact(event, id) {
   const rect = event.currentTarget.getBoundingClientRect()
   const width = Math.min(380, window.innerWidth - 32)
   const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8)
-  const below = rect.bottom + 220 < window.innerHeight
+  const below = rect.bottom + 280 < window.innerHeight
   pop.value = { fact: props.report.fact(id), style: { left: `${left}px`, width: `${width}px`, ...(below ? { top: `${rect.bottom + 6}px` } : { bottom: `${window.innerHeight - rect.top + 6}px` }) } }
 }
 const closePop = () => { pop.value = null }
@@ -517,8 +543,8 @@ const Exam = defineComponent({
 .rv2-chip.t-F { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
 .rv2-chip.t-L { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
 .rv2-chip.t-G { background: var(--el-fill-color); color: var(--el-text-color-secondary); border-color: var(--el-border-color-lighter); }
-.rv2-pop { position: fixed; z-index: 3000; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter); border-radius: 10px; box-shadow: var(--el-box-shadow-light); padding: 12px 14px; font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
+.rv2-pop { position: fixed; z-index: 3000; max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter); border-radius: 10px; box-shadow: var(--el-box-shadow-light); padding: 12px 14px; font-size: 13.5px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
-  .rv2-pop { left: 0 !important; right: 0; top: auto !important; bottom: 0 !important; width: 100% !important; border-radius: 14px 14px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
+  .rv2-pop { left: 0 !important; right: 0; top: auto !important; bottom: 0 !important; width: 100% !important; box-sizing: border-box; border-radius: 14px 14px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
 }
 </style>

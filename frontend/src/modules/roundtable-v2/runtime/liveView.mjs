@@ -1,4 +1,4 @@
-import { auditFlags, changeLines, CHECK_LABELS, plainFailure, roundtableContext } from './reportView.mjs'
+import { auditFlags, changeLines, CHECK_LABELS, factView, plainFailure, roundtableContext } from './reportView.mjs'
 import { interventionView } from './roundtableV2View.mjs'
 
 const PHASE_LABELS = {
@@ -14,6 +14,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   meeting = meeting || {}
   const ctx = roundtableContext(v2, meeting)
   const status = meetingStatus(meeting)
+  const canChallengeReason = !['finished', 'cancelled'].includes(status.state)
   const models = new Map((meeting.members || []).map(m => [m.memberName, modelNames[m.modelType] || m.modelType || '']))
   const events = []
   const add = event => events.push({ ...event, model: models.get(event.actor) || '' })
@@ -66,6 +67,9 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   const answerEvents = (records, phase, kind, previous = []) => {
     for (const record of records || []) {
       const skipped = Boolean(record.skipped)
+      const reasons = (record.answers || []).filter(a => (a.reasons || []).some(r => r.text?.trim()))
+      const targets = reasons.map(a => ({ type: 'CHALLENGE', targetMemberId: record.memberId, targetName: memberName(record),
+        target: { stage: phase, questionId: a.questionId, quote: a.reasons.map(r => r.text).filter(Boolean).join('\n') } }))
       const before = previous.find(a => a.memberName === record.memberName)
       const fallback = phase === 'r2' ? '再估作答无效，沿用第 1 轮答案；原本的回复没有保存'
         : phase === 'informed' ? '对照作答无效，沿用盲答' : '再估作答无效，沿用首轮答案'
@@ -75,17 +79,23 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
           : record.fallback ? fallback : phase === 'blind' ? choices(ctx, record)
             : changeLines(ctx, record, before).join('\n'),
         detail: skipped ? '' : answerDetail(ctx, record),
-        facts: [...new Set((record.answers || []).flatMap(a => (a.reasons || []).flatMap(r => r.factIds || [])))] })
+        facts: [...new Set((record.answers || []).flatMap(a => (a.reasons || []).flatMap(r => r.factIds || [])))],
+        ...(canChallengeReason && !skipped && !record.fallback && targets.length
+          ? { challenge: targets[0], challenges: targets } : {}) })
     }
   }
   answerEvents(v2.answers, 'blind', 'answer')
   answerEvents(v2.informedAnswers, 'informed', 'informed', v2.answers || [])
   const exams = (records, phase) => {
     for (const exam of records || []) {
-      add({ kind: 'ask', actor: exam.a?.memberName || '议员', tag: `质询${exam.b?.memberName ? ` ${exam.b.memberName}` : ''}`, phase,
+      add({ kind: 'ask', actor: exam.a?.memberName || '议员', memberId: exam.a?.memberId, questionId: exam.questionId,
+        tag: `质询${exam.b?.memberName ? ` ${exam.b.memberName}` : ''}`, phase,
         text: `${exam.questionId || ''} ${exam.title || ''}：${exam.failed ? '质询没能完成' : exam.question || ''}` })
-      if (!exam.failed && exam.reply) add({ kind: 'reply', actor: exam.b?.memberName || '议员', phase,
-        tag: exam.stance ? `回应：${exam.stance}` : '回应', text: String(exam.reply).replace(/^【.*?】/, '') })
+      if (!exam.failed && !exam.replyFailed && exam.reply?.trim()) add({ kind: 'reply', actor: exam.b?.memberName || '议员', phase,
+        memberId: exam.b?.memberId, questionId: exam.questionId,
+        tag: exam.stance ? `回应：${exam.stance}` : '回应', text: String(exam.reply).replace(/^【.*?】/, ''),
+        ...(canChallengeReason ? { challenge: { type: 'CHALLENGE', targetMemberId: exam.b?.memberId, targetName: exam.b?.memberName,
+          target: { stage: 'cross-exam', questionId: exam.questionId, round: phase === 'r2' ? 2 : 1, quote: exam.reply } } } : {}) })
     }
   }
   exams(v2.crossExams, 'debate')
@@ -109,12 +119,29 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   const current = currentStep(v2, status, events)
   // Resolve all anchors before inserting, so record order cannot move an intervention to another question.
   const insertions = new Map()
-  for (const item of v2.interventions || []) {
-    if (item.status !== 'APPLIED' || !['FACT', 'SEARCH'].includes(item.type)) continue
-    const boundary = item.appliedAtBoundary || { phase: item.stage === '议员作答之前' ? 'base' : 'blind' }
+  const insert = (boundary, event) => {
     const at = interventionAnchor(events, boundary)
     if (!insertions.has(at)) insertions.set(at, [])
-    insertions.get(at).push(interventionEvent(item, boundary.phase))
+    insertions.get(at).push(event)
+  }
+  for (const item of v2.interventions || []) {
+    if (['CHALLENGE_FACT', 'CHALLENGE'].includes(item.type)) {
+      if (item.status === 'QUEUED') continue
+      const submitted = item.submittedAtBoundary || { phase: events.at(-1)?.phase || 'card' }
+      const applied = item.appliedAtBoundary || submitted
+      const row = interventionView(item)
+      insert(submitted, { kind: 'intervention', actor: '你', model: '', phase: submitted.phase,
+        tag: `${row.typeLabel} · 已提交`, text: row.content,
+        round: submitted.round, researchActor: submitted.phase === 'research' ? submitted.memberName : null })
+      insert(applied, { kind: 'intervention-result', actor: item.type === 'CHALLENGE_FACT' ? '程序' : item.targetName || '议员',
+        phase: applied.phase, tag: `${row.typeLabel} · ${row.statusLabel}`, text: row.resultText,
+        facts: item.factId ? [item.factId] : [], round: applied.round,
+        researchActor: applied.phase === 'research' ? applied.memberName : null })
+      continue
+    }
+    if (item.status !== 'APPLIED' || !['FACT', 'SEARCH'].includes(item.type)) continue
+    const boundary = item.appliedAtBoundary || { phase: item.stage === '议员作答之前' ? 'base' : 'blind' }
+    insert(boundary, interventionEvent(item, boundary.phase))
   }
   for (const [at, additions] of [...insertions].sort((a, b) => b[0] - a[0])) events.splice(at + 1, 0, ...additions)
   if (status.state === 'paused') add({ kind: 'pause', actor: '会议', tag: status.label,
@@ -122,7 +149,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   for (const item of v2.interventions || []) {
     if (item.status === 'QUEUED') add(interventionEvent(item, events.at(-1)?.phase || 'card'))
   }
-  return { status, events, current, flags: auditFlags(ctx), tierOf: ctx.tierOf }
+  return { status, events, current, flags: auditFlags(ctx), tierOf: ctx.tierOf, fact: id => factView(ctx, id) }
 }
 
 function interventionEvent(item, phase) {
@@ -138,6 +165,8 @@ function interventionAnchor(events, boundary) {
     && [boundary.beforeKind, 'fail'].includes(e.kind)) : -1
   const at = events.findLastIndex((event, index) => {
     if (event.phase !== boundary.phase || (before >= 0 && index >= before)) return false
+    if (boundary.afterKind && event.kind !== boundary.afterKind) return false
+    if (boundary.questionId && event.questionId !== boundary.questionId) return false
     if (boundary.memberId != null && event.memberId != null) {
       if (event.memberId !== boundary.memberId) return false
     } else if (boundary.memberName && event.actor !== boundary.memberName) return false

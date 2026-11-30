@@ -21,6 +21,12 @@ public class AppConfig {
         );
     }
 
+    @Bean(name = "challengeExecutor", destroyMethod = "shutdown")
+    public ExecutorService challengeExecutor() {
+        // Source checks must not wait for a long-running meeting to release its worker.
+        return Executors.newSingleThreadExecutor(runnable -> new Thread(runnable, "fact-challenge"));
+    }
+
     @Bean
     public BCryptPasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();

@@ -290,10 +290,14 @@ function outcome(summary) {
 }
 
 export const INTERVENTION_TIMING = '有议员在取证时，当前这道题查完之后生效；没有议员在取证时，下一个环节开始时马上生效'
+export const CHALLENGE_TIMING = {
+  CHALLENGE_FACT: '马上回原文复核这一条', CHALLENGE: '等大家都作答后，对方当场回应'
+}
 
 /** A user intervention: what was asked for, whether it has been applied yet, and what came of it. */
 export function interventionView(item) {
-  const typeLabel = item.type === 'FACT' ? '补充资料' : item.type === 'SEARCH' ? '追加取证' : `向「${item.targetName}」提问`
+  const typeLabel = { FACT: '补充资料', SEARCH: '追加取证', CHALLENGE_FACT: '质疑事实', CHALLENGE: '质疑理由' }[item.type]
+    || `向「${item.targetName}」提问`
   const ids = item.factIds || []
   let statusLabel = '未处理'
   let resultText = item.note || ''
@@ -302,10 +306,17 @@ export function interventionView(item) {
       : item.stage ? `已处理（${item.stage}）` : '已处理'
     if (item.type === 'FACT') resultText = `已加入资料 ${ids.join('、')}`
     else if (item.type === 'SEARCH') resultText = ids.length && ids.every(id => id.startsWith('G-')) ? `未查到（${ids.join('、')}）` : `查到 ${ids.join('、')}`
-    else resultText = item.reply || item.note || ''
+    else if (item.type === 'CHALLENGE_FACT') {
+      const check = item.sourceCheck
+      resultText = check?.status === 'UNAVAILABLE' ? item.note || '未能核对这条事实，保留原事实'
+        : [SOURCE_CHECK_LABELS[check?.status] || '', check?.explanation, item.note].filter(Boolean).join('：')
+    } else resultText = item.reply || item.note || ''
   } else if (item.status === 'QUEUED') {
-    statusLabel = item.type === 'ASK' ? '排队中：等议员都作答后处理' : `排队中：${INTERVENTION_TIMING}`
+    statusLabel = CHALLENGE_TIMING[item.type] ? `排队中：${CHALLENGE_TIMING[item.type]}`
+      : item.type === 'ASK' ? '排队中：等议员都作答后处理' : `排队中：${INTERVENTION_TIMING}`
     resultText = ''
+  } else if (item.status === 'FAILED') {
+    statusLabel = '处理失败'
   }
   return { typeLabel, content: item.content, statusLabel, resultText, applied: item.status === 'APPLIED' }
 }

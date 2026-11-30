@@ -18,6 +18,9 @@ import com.alibaba.fastjson.JSONObject;
 import com.alibaba.fastjson.parser.Feature;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.event.ContextRefreshedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
@@ -35,6 +38,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Roundtable v2 skeleton: the moderator writes an issue card with sub-questions and options, the
@@ -92,6 +97,12 @@ public class RoundtableV2Service {
     private static final String QUEUED = "QUEUED";
     private static final String APPLIED = "APPLIED";
     private static final String EXPIRED = "EXPIRED";
+    private static final String CHALLENGE_FACT = "CHALLENGE_FACT";
+    private static final String CHALLENGE = "CHALLENGE";
+    private final Set<Long> scheduledChallenges = ConcurrentHashMap.newKeySet();
+    @Autowired(required = false)
+    @Qualifier("challengeExecutor")
+    private Executor challengeExecutor = java.util.concurrent.ForkJoinPool.commonPool();
     /** A safety stop against endless follow-ups; the number of questions per round is not limited. */
     private static final int MAX_RESEARCH_ROUNDS = 3;
     /** Waits before re-asking reviewed search after an outage; then the meeting pauses. Tests set zeros. */
@@ -212,24 +223,29 @@ public class RoundtableV2Service {
     public JSONObject intervene(Long meetingId, JSONObject request) {
         AiMeetingRoom room = roomMapper.selectById(meetingId);
         if (room == null) throw new IllegalStateException("会议不存在");
+        String type = request == null || request.getString("type") == null ? "" : request.getString("type").trim().toUpperCase();
         Integer status = room.getStatus();
-        if (status != null && (status == MeetingStatusEnum.CONCLUDED.getCode()
+        if (!CHALLENGE_FACT.equals(type) && status != null && (status == MeetingStatusEnum.CONCLUDED.getCode()
                 || status == MeetingStatusEnum.VERIFIED_VALID.getCode()
                 || status == MeetingStatusEnum.VERIFIED_INVALID.getCode()
                 || status == MeetingStatusEnum.CANCELLED.getCode())) {
             throw new IllegalStateException("会议已结束，暂不支持介入");
         }
-        String type = request == null || request.getString("type") == null ? "" : request.getString("type").trim().toUpperCase();
         String content = request == null ? null : request.getString("content");
-        if (!List.of("FACT", "SEARCH", "ASK").contains(type)) {
-            throw new IllegalStateException("介入类型只能是补充资料、追加取证或向议员提问");
+        if (!List.of("FACT", "SEARCH", "ASK", CHALLENGE_FACT, CHALLENGE).contains(type)) {
+            throw new IllegalStateException("介入类型只能是补充资料、追加取证、向议员提问或质疑");
         }
         if (blank(content)) throw new IllegalStateException("介入内容不能为空");
         JSONObject item = new JSONObject(true);
         item.put("type", type);
         item.put("content", content.trim());
         if ("FACT".equals(type) && !blank(request.getString("source"))) item.put("source", request.getString("source").trim());
-        if ("ASK".equals(type)) {
+        if (CHALLENGE_FACT.equals(type)) {
+            String factId = request.getString("factId");
+            if (findFact(view(meetingId), factId) == null) throw new IllegalStateException("这条事实不存在于本场会议中");
+            item.put("factId", factId);
+        }
+        if ("ASK".equals(type) || CHALLENGE.equals(type)) {
             Long target = request.getLong("targetMemberId");
             AiMeetingMember member = null;
             for (AiMeetingMember candidate : memberMapper.selectByMeetingId(meetingId)) {
@@ -238,6 +254,17 @@ public class RoundtableV2Service {
             if (member == null) throw new IllegalStateException("请选择本场会议里要提问的议员");
             item.put("targetMemberId", member.getId());
             item.put("targetName", member.getMemberName());
+        }
+        if (CHALLENGE.equals(type)) {
+            JSONObject target = request.getJSONObject("target");
+            if (target == null || blank(target.getString("quote"))
+                    || !List.of("blind", "informed", "r1", "r2", "cross-exam").contains(target.getString("stage"))) {
+                throw new IllegalStateException("请选择要质疑的发言并保留原话");
+            }
+            item.put("target", JSON.parseObject(target.toJSONString()));
+        }
+        if (CHALLENGE.equals(type) || CHALLENGE_FACT.equals(type)) {
+            item.put("submittedAtBoundary", currentBoundary(meetingId));
         }
         item.put("status", QUEUED);
         item.put("createdAt", java.time.Instant.now().toString());
@@ -250,7 +277,124 @@ public class RoundtableV2Service {
         record.setPayload(JSON.toJSONString(item));
         record.setRunEpoch(room.getRunEpoch());
         recordMapper.insert(record);
+        if (CHALLENGE_FACT.equals(type)) scheduleChallenge(record);
         return item;
+    }
+
+    /** Recovery runs after the schema and all collaborators are ready, including in a child context. */
+    @EventListener(ContextRefreshedEvent.class)
+    public void recoverFactChallenges() {
+        List<AiMeetingV2Record> records = recordMapper.selectByKindPrefix(HUMAN);
+        for (AiMeetingV2Record record : records == null ? List.<AiMeetingV2Record>of() : records) {
+            JSONObject item = JSON.parseObject(record.getPayload());
+            if (CHALLENGE_FACT.equals(item.getString("type")) && QUEUED.equals(item.getString("status"))) {
+                scheduleChallenge(record);
+            }
+        }
+    }
+
+    private void scheduleChallenge(AiMeetingV2Record record) {
+        if (!scheduledChallenges.add(record.getId())) return;
+        try {
+            challengeExecutor.execute(() -> {
+                try { processFactChallenge(record); }
+                finally { scheduledChallenges.remove(record.getId()); }
+            });
+        } catch (RuntimeException e) {
+            scheduledChallenges.remove(record.getId());
+            // Leave the durable queue intact for recovery if the executor is shutting down.
+            log.warn("Fact challenge {} remains queued: {}", record.getId(), e.getMessage());
+        }
+    }
+
+    private synchronized void processFactChallenge(AiMeetingV2Record queued) {
+        AiMeetingV2Record record = recordMapper.selectOne(queued.getMeetingId(), queued.getKind(), MEETING_LEVEL);
+        if (record == null) return;
+        JSONObject item = JSON.parseObject(record.getPayload());
+        if (!QUEUED.equals(item.getString("status"))) return;
+        Long meetingId = record.getMeetingId();
+        try {
+            RoundtableV2ViewVO snapshot = view(meetingId);
+            JSONObject fact = findFact(snapshot, item.getString("factId"));
+            if (fact == null) throw new IllegalStateException("这条事实已不存在");
+            JSONObject previous = fact.getJSONObject("challengeCheck");
+            if (previous == null) previous = fact.getJSONObject("sourceCheck");
+            JSONObject check;
+            if (sourceVerifier == null) {
+                check = new JSONObject(true);
+                check.put("status", CodexSourceVerifier.UNAVAILABLE);
+                check.put("explanation", "未配置原文核对服务，未能核对这条事实");
+            } else {
+                String asOf = snapshot.getIssueCard().getString("asOf");
+                check = previous == null ? sourceVerifier.check(asOf, fact)
+                        : sourceVerifier.recheck(asOf, fact, previous, item.getString("content"));
+                if (check == null) throw new IllegalStateException("核对服务未返回判定");
+                check = JSON.parseObject(check.toJSONString());
+            }
+            check.put("factId", item.getString("factId"));
+            check.put("userChallenge", true);
+            check.put("challengeReason", item.getString("content"));
+            check.put("checkedAt", java.time.Instant.now().toString());
+            item.put("sourceCheck", check);
+            item.put("status", APPLIED);
+            if (CodexSourceVerifier.UNAVAILABLE.equals(check.getString("status"))) {
+                item.put("note", "未能核对这条事实：" + firstNonBlank(check.getString("explanation"), "原文核对暂不可用"));
+            }
+        } catch (RuntimeException e) {
+            item.put("status", "FAILED");
+            item.put("note", "原文复核失败：" + firstNonBlank(e.getMessage(), "服务暂不可用"));
+        }
+        item.put("appliedAt", java.time.Instant.now().toString());
+        item.put("appliedAtBoundary", currentBoundary(meetingId));
+        recordMapper.updatePayload(record.getId(), item.toJSONString());
+    }
+
+    private static JSONObject findFact(RoundtableV2ViewVO view, String id) {
+        for (Object item : viewFacts(view)) {
+            JSONObject fact = (JSONObject) item;
+            if (Objects.equals(id, fact.getString("id"))) return fact;
+        }
+        return null;
+    }
+
+    private static JSONArray viewFacts(RoundtableV2ViewVO view) {
+        JSONArray facts = concat(view.getFacts(), new JSONArray());
+        JSONArray added = view.getTopUp() == null ? null : view.getTopUp().getJSONArray("added");
+        if (added != null) facts.addAll(added);
+        return facts;
+    }
+
+    private JSONObject currentBoundary(Long meetingId) {
+        List<AiMeetingV2Record> records = recordMapper.selectByMeetingId(meetingId);
+        boolean reestimated = records.stream().anyMatch(r -> FINAL_ANSWER.equals(r.getKind()));
+        for (int i = records.size() - 1; i >= 0; i--) {
+            AiMeetingV2Record record = records.get(i);
+            String kind = record.getKind();
+            AiMeetingMember member = record.getMemberId() == 0 ? null : memberMapper.selectById(record.getMemberId());
+            if (RESULT.equals(kind)) return interventionBoundary("end", null, "会议收尾之后");
+            if ((FINAL_ANSWER + SECOND_ROUND).equals(kind)) return interventionBoundary("r2", member, "第二轮再估之后");
+            if (FINAL_ANSWER.equals(kind)) return interventionBoundary("r1", member, "第一轮再估之后");
+            if (SOURCE_CHECK.equals(kind) && reestimated) return interventionBoundary("checks", null, "原文核对之后");
+            if (kind.startsWith(CROSS_EXAM)) {
+                JSONObject exam = JSON.parseObject(record.getPayload());
+                JSONObject b = exam.getJSONObject("b");
+                AiMeetingMember respondent = b == null ? null : memberMapper.selectById(b.getLong("memberId"));
+                JSONObject boundary = interventionBoundary(kind.startsWith(SECOND_CROSS_EXAM) ? "r2" : "debate", respondent, "质询回应之后");
+                boundary.put("afterKind", "reply");
+                boundary.put("questionId", exam.getString("questionId"));
+                return boundary;
+            }
+            if (RED_TEAM.equals(kind)) return interventionBoundary("debate", null, "红队论证之后");
+            if (INFORMED.equals(kind)) return interventionBoundary("informed", member, "对照定稿之后");
+            if (ANSWER.equals(kind)) return interventionBoundary("blind", member, "独立作答之后");
+            if (RESEARCH_PROGRESS.equals(kind)) {
+                ResearchProgress progress = ResearchProgress.from(JSON.parseObject(record.getPayload()));
+                if (progress != null && member != null) return progress.boundary(member);
+            }
+            if (FACT_BASE.equals(kind)) return interventionBoundary("base", null, "公共资料之后");
+            if (ISSUE_CARD.equals(kind)) return interventionBoundary("card", null, "问题卡之后");
+        }
+        return interventionBoundary("card", null, "会议开始前");
     }
 
     /**
@@ -280,9 +424,10 @@ public class RoundtableV2Service {
             JSONObject item = JSON.parseObject(record.getPayload());
             if (!QUEUED.equals(item.getString("status"))) continue;
             String type = item.getString("type");
-            if ("ASK".equals(type) && !afterAnswers) continue;
+            if (CHALLENGE_FACT.equals(type)) continue;
+            if (("ASK".equals(type) || CHALLENGE.equals(type)) && !afterAnswers) continue;
             if (activeRoom(meetingId, epoch) == null) return added;
-            JSONArray now = concat(pool, added);
+            JSONArray now = currentFacts(meetingId, concat(pool, added));
             if ("FACT".equals(type)) {
                 JSONObject fact = new JSONObject(true);
                 fact.put("id", "F-" + (++next[0]));
@@ -310,9 +455,13 @@ public class RoundtableV2Service {
                     recordMapper.updatePayload(record.getId(), JSON.toJSONString(item));
                     continue;
                 }
+                String question = CHALLENGE.equals(type)
+                        ? "\n【用户质疑你的理由】" + item.getJSONObject("target").toJSONString()
+                                + "\n用户的质疑：" + item.getString("content")
+                        : "\n【用户向你提问】" + item.getString("content");
                 String reply = gatedText(meetingId, member, MeetingCallContext.HUMAN_REPLY,
                         MeetingCallContext.HUMAN_REPLY_REWRITE, memberSystem(member),
-                        cardAndFacts(card, now) + "\n【用户向你提问】" + item.getString("content")
+                        cardAndFacts(card, now) + question
                                 + "\n请正面回答：承认、修正或反驳，并说明依据，不超过 250 字。数字只能来自事实底稿。直接输出回答。",
                         corpora(now, card));
                 if (reply != null) item.put("reply", reply);
@@ -377,7 +526,11 @@ public class RoundtableV2Service {
         for (AiMeetingV2Record record : records == null ? List.<AiMeetingV2Record>of() : records) {
             if (!record.getKind().startsWith(HUMAN)) continue;
             JSONObject item = JSON.parseObject(record.getPayload());
-            if (!"ASK".equals(item.getString("type")) || !APPLIED.equals(item.getString("status"))) continue;
+            if (!("ASK".equals(item.getString("type")) || CHALLENGE.equals(item.getString("type")))
+                    || !APPLIED.equals(item.getString("status"))) continue;
+            if (CHALLENGE.equals(item.getString("type"))) {
+                sb.append("用户质疑的原话：").append(item.getJSONObject("target").toJSONString()).append("\n");
+            }
             sb.append("用户问「").append(item.getString("targetName")).append("」：").append(item.getString("content"))
                     .append("\n「").append(item.getString("targetName")).append("」答：")
                     .append(firstNonBlank(item.getString("reply"), "（未能给出合格回答）")).append("\n");
@@ -392,6 +545,7 @@ public class RoundtableV2Service {
             if (!record.getKind().startsWith(HUMAN)) continue;
             JSONObject item = JSON.parseObject(record.getPayload());
             if (!QUEUED.equals(item.getString("status"))) continue;
+            if (CHALLENGE_FACT.equals(item.getString("type"))) continue;
             item.put("status", EXPIRED);
             item.put("note", "会议已收尾，未及处理");
             recordMapper.updatePayload(record.getId(), JSON.toJSONString(item));
@@ -687,6 +841,7 @@ public class RoundtableV2Service {
                                       AiMeetingMember member, JSONObject blind, JSONObject review) {
         JSONObject stored = loadObject(meetingId, INFORMED, member.getId());
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         String system = memberSystem(member) + "这是复议：你刚刚在看不到旧判断的情况下作答，现在对照你在上一版会议里的判断定稿。只输出 JSON。";
         String prompt = answerPrompt(card, facts) + "\n\n【你刚才的作答（没看旧判断）】\n" + choicesText(blind, card, null)
                 + "\n【你在上一版会议（截至 " + review.getString("parentAsOf") + "）的判断】\n"
@@ -930,8 +1085,82 @@ public class RoundtableV2Service {
             JSONArray own = ((JSONObject) item).getJSONArray("facts");
             if (own != null) view.getFacts().addAll(own);
         }
-        view.setFacts(withSourceChecks(view.getFacts(), view.getSourceCheck()));
+        JSONObject checks = effectiveSourceChecks(view);
+        view.setFacts(withChallengeChecks(view.getFacts(), checks, view.getInterventions()));
+        if (view.getTopUp() != null && view.getTopUp().getJSONArray("added") != null) {
+            view.getTopUp().put("added", withChallengeChecks(view.getTopUp().getJSONArray("added"), checks, view.getInterventions()));
+        }
         return view;
+    }
+
+    private static JSONObject effectiveSourceChecks(RoundtableV2ViewVO view) {
+        Map<String, JSONObject> checks = new LinkedHashMap<>();
+        JSONArray stageChecks = view.getSourceCheck() == null ? null : view.getSourceCheck().getJSONArray("checks");
+        for (Object raw : stageChecks == null ? new JSONArray() : stageChecks) {
+            JSONObject check = (JSONObject) raw;
+            checks.put(check.getString("factId"), check);
+        }
+        for (Object raw : view.getInterventions()) {
+            JSONObject item = (JSONObject) raw;
+            JSONObject check = item.getJSONObject("sourceCheck");
+            if (CHALLENGE_FACT.equals(item.getString("type")) && APPLIED.equals(item.getString("status"))
+                    && check != null && !CodexSourceVerifier.UNAVAILABLE.equals(check.getString("status"))) {
+                checks.put(item.getString("factId"), check);
+            }
+        }
+        JSONObject record = new JSONObject(true);
+        record.put("checks", new JSONArray(new ArrayList<>(checks.values())));
+        return record;
+    }
+
+    private static JSONArray withChallengeChecks(JSONArray facts, JSONObject checks, JSONArray interventions) {
+        JSONArray merged = withSourceChecks(facts, checks);
+        Map<String, JSONObject> latest = new HashMap<>();
+        for (Object raw : interventions) {
+            JSONObject item = (JSONObject) raw;
+            if (CHALLENGE_FACT.equals(item.getString("type")) && APPLIED.equals(item.getString("status"))) {
+                latest.put(item.getString("factId"), item.getJSONObject("sourceCheck"));
+            }
+        }
+        for (Object raw : merged) {
+            JSONObject fact = (JSONObject) raw;
+            JSONObject check = latest.get(fact.getString("id"));
+            if (check != null) fact.put("challengeCheck", check);
+        }
+        return merged;
+    }
+
+    /** Refresh only facts already visible to this member; other members' research stays private. */
+    private JSONArray currentFacts(Long meetingId, JSONArray visible) {
+        RoundtableV2ViewVO snapshot = view(meetingId);
+        Set<String> challenged = new HashSet<>();
+        for (Object raw : snapshot.getInterventions()) {
+            JSONObject item = (JSONObject) raw;
+            if (CHALLENGE_FACT.equals(item.getString("type")) && APPLIED.equals(item.getString("status"))) {
+                challenged.add(item.getString("factId"));
+            }
+        }
+        if (challenged.isEmpty()) return visible;
+        JSONArray latest = viewFacts(snapshot);
+        Set<String> visibleIds = factIds(visible);
+        JSONArray refreshed = new JSONArray();
+        for (Object raw : visible) {
+            JSONObject fact = (JSONObject) raw;
+            String id = fact.getString("id");
+            if (challenged.contains(fact.getString("corrects"))) continue;
+            if (!challenged.contains(id)) {
+                refreshed.add(fact);
+                continue;
+            }
+            JSONObject replacement = findFact(snapshot, id);
+            refreshed.add(replacement == null ? fact : replacement);
+        }
+        for (Object raw : latest) {
+            JSONObject fact = (JSONObject) raw;
+            String original = fact.getString("corrects");
+            if (challenged.contains(original) && visibleIds.contains(original)) refreshed.add(fact);
+        }
+        return refreshed;
     }
 
     public void deleteByMeetingId(Long meetingId) {
@@ -1594,6 +1823,7 @@ public class RoundtableV2Service {
 
     private List<String> researchQuestions(Long meetingId, JSONObject card, JSONArray seen, List<String> asked,
                                            Map<String, List<String>> leads, AiMeetingMember member) {
+        seen = currentFacts(meetingId, seen);
         String system = memberSystem(member) + "作答之前，你可以按自己的分析视角自行查资料。只输出 JSON。";
         StringBuilder prompt = new StringBuilder(cardAndFacts(card, seen));
         if (!asked.isEmpty()) prompt.append("\n【你已经查过的问题】\n").append(String.join("\n", asked)).append("\n");
@@ -1724,6 +1954,7 @@ public class RoundtableV2Service {
     private JSONObject answer(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
         JSONObject stored = loadObject(meetingId, ANSWER, member.getId());
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         String system = memberSystem(member) + "你只能依据问题卡和事实底稿独立作答，看不到其他议员的观点。只输出 JSON。";
         String prompt = answerPrompt(card, facts);
         String[] corpora = corpora(facts, card);
@@ -1883,6 +2114,18 @@ public class RoundtableV2Service {
                 label += "，公司类数据验证期，不能单独作依据";
             }
             sb.append(fact.getString("id")).append(" [").append(label).append("] ");
+            JSONObject challenge = fact.getJSONObject("challengeCheck");
+            if (challenge == null) challenge = fact.getJSONObject("sourceCheck");
+            if (challenge != null && challenge.getBooleanValue("userChallenge")) {
+                String verdict = challenge.getString("status");
+                String verdictLabel = CodexSourceVerifier.CONTRADICTED.equals(verdict) ? "与原文矛盾"
+                        : CodexSourceVerifier.VERIFIED.equals(verdict) ? "原文支持"
+                        : CodexSourceVerifier.UNAVAILABLE.equals(verdict) ? "未能核对"
+                        : CodexSourceVerifier.EVENT_NOT_FOUND.equals(verdict) ? "原文未提及这件事" : "部分核实";
+                sb.append("【你质疑后原文复核：").append(verdictLabel).append("——")
+                        .append(firstNonBlank(challenge.getString("explanation"), "见原文核对判定"))
+                        .append("；质疑理由：").append(challenge.getString("challengeReason")).append("】 ");
+            }
             if (addedAfterAnswer.contains(fact.getString("id"))) sb.append("【你作答之后由用户加入】 ");
             if ("G".equals(tier)) {
                 sb.append(fact.getString("question")).append("（未能核实）");
@@ -2180,6 +2423,7 @@ public class RoundtableV2Service {
                                  JSONObject dispute, Map<Long, AiMeetingMember> membersById) {
         JSONObject stored = loadObject(meetingId, kind, MEETING_LEVEL);
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         JSONObject a = dispute.getJSONObject("a");
         JSONObject b = dispute.getJSONObject("b");
         AiMeetingMember asker = membersById.get(a.getLong("memberId"));
@@ -2206,6 +2450,8 @@ public class RoundtableV2Service {
         record.put("question", question);
         JSONArray challenged = factChallenges(question, asker.getMemberName());
         if (!challenged.isEmpty()) record.put("factChallenges", challenged);
+        facts = currentFacts(meetingId, facts);
+        corpora = corpora(facts, card);
         String reply = gatedText(meetingId, answerer, MeetingCallContext.CROSS_EXAM, MeetingCallContext.CROSS_EXAM_REWRITE,
                 memberSystem(answerer), cardAndFacts(card, facts) + "\n【回应质询】" + topic + "：你选择了「"
                         + b.getString("optionLabel") + "」。「" + a.getString("memberName") + "」对你的质询：\n"
@@ -2226,6 +2472,7 @@ public class RoundtableV2Service {
                                Map<Long, AiMeetingMember> membersById) {
         JSONObject stored = loadObject(meetingId, RED_TEAM, MEETING_LEVEL);
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         AiMeetingMember member = membersById.get(target.getLong("memberId"));
         String argument = gatedText(meetingId, member, MeetingCallContext.RED_TEAM, MeetingCallContext.RED_TEAM_REWRITE,
                 memberSystem(member), cardAndFacts(card, facts) + "\n【红队任务】多数议员在子问题 "
@@ -2275,6 +2522,7 @@ public class RoundtableV2Service {
                                    AiMeetingMember member, String humanNotes) {
         JSONObject stored = loadObject(meetingId, kind, member.getId());
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         JSONObject record = new JSONObject(true);
         record.put("memberId", member.getId());
         record.put("memberName", member.getMemberName());
@@ -2426,6 +2674,7 @@ public class RoundtableV2Service {
                                 JSONArray disputes, JSONArray crossExams) {
         JSONObject stored = loadObject(meetingId, kind, MEETING_LEVEL);
         if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
         String model = orchestrator.resolveMeetingModelType(meetingId);
         String system = "你是中立的会议主持人，负责判断分歧的根源，不表达立场。只输出 JSON。";
         String prompt = cardAndFacts(card, facts) + "\n【仍存在的分歧】\n" + disputesText(disputes, crossExams)
@@ -2721,6 +2970,7 @@ public class RoundtableV2Service {
     /** One member's appeals: only facts it relied on or doubted, each with a basis; none is the usual answer. */
     private JSONObject askAppeals(Long meetingId, JSONObject card, JSONArray shown, Map<String, JSONObject> checks,
                                   Set<String> relevant, AiMeetingMember member) {
+        shown = currentFacts(meetingId, shown);
         StringBuilder prompt = new StringBuilder(cardAndFacts(card, shown)).append("\n【原文核对明细】\n");
         for (String id : relevant) {
             JSONObject check = checks.get(id);

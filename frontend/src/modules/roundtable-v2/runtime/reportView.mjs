@@ -8,7 +8,7 @@
 export const TIER_NAMES = { F: '已核实', L: '低置信', G: '缺口' }
 export const CHECK_LABELS = {
   VERIFIED: ['原文一致', 'ok'], PARTIAL: ['部分一致', 'warn'], NOT_FOUND: ['原文没找到', 'bad'],
-  REJECTED: ['原文不符', 'bad'], CONTRADICTED: ['原文不符', 'bad'], UNAVAILABLE: ['没能核验', 'plain']
+  REJECTED: ['原文不符', 'bad'], CONTRADICTED: ['原文不符', 'bad'], EVENT_NOT_FOUND: ['原文未提及这件事', 'bad'], UNAVAILABLE: ['没能核验', 'plain']
 }
 const DISPUTE_TYPES = { FACT: '事实分歧', INTERPRETATION: '解读分歧', ASSUMPTION: '假设分歧', RISK_PREFERENCE: '风险偏好分歧', UNCLASSIFIED: '未分类' }
 const DISPUTE_STATUS = { UNRESOLVED: '仍有分歧', UNDECIDED: '证据不足', UNCLASSIFIED: '未分类', RESOLVED: '已被证据裁决' }
@@ -76,7 +76,7 @@ export function roundtableContext(v2, meeting) {
   const questions = new Map()
   for (const q of card.subQuestions || []) questions.set(q.id, { title: q.title, labels: new Map((q.options || []).map(o => [o.id, o.label])) })
   if (outcomeQuestion) questions.set(outcomeId, { title: '结果题', labels: new Map((outcomeQuestion.options || []).map(o => [o.id, o.label])) })
-  const facts = new Map((v2.facts || []).map(f => [f.id, f]))
+  const facts = new Map([...(v2.facts || []), ...(v2.topUp?.added || [])].map(f => [f.id, f]))
   const checkList = Array.isArray(v2.sourceCheck) ? v2.sourceCheck : v2.sourceCheck?.checks || []
   const checks = new Map(checkList.map(c => [c.factId, c]))
   const result = v2.result || {}
@@ -101,15 +101,17 @@ function checkLabel(check) {
   return { label, tone }
 }
 
-function factView(ctx, id) {
+export function factView(ctx, id) {
   const f = ctx.facts.get(id)
-  const check = ctx.checks.get(id)
   if (!f) return { id, missing: true }
+  const check = f.challengeCheck || f.sourceCheck || ctx.checks.get(id)
   let host = ''
   try { host = f.source ? new URL(f.source).hostname.replace(/^www\./, '') : '' } catch { host = f.source || '' }
   return {
     id, tier: f.tier, tierName: TIER_NAMES[f.tier] || '', text: f.tier === 'G' ? `没能核实：${f.question || ''}` : f.statement || '',
-    period: f.period || '', source: f.source || '', host, askedBy: f.askedBy || '', check: check ? checkLabel(check) : null
+    period: f.period || '', source: f.source || '', host, askedBy: f.askedBy || '', check: check ? checkLabel(check) : null,
+    checkNote: check?.userChallenge ? `你质疑后原文复核：${check.status === 'UNAVAILABLE' ? '未能核对，保留原事实。' : ''}${check.explanation || ''}` : check?.explanation || '',
+    challengeReason: check?.challengeReason || '', challenge: { type: 'CHALLENGE_FACT', factId: id }
   }
 }
 

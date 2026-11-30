@@ -242,7 +242,7 @@
       </template>
 
       <!-- Let the current question finish before sharing new evidence. -->
-      <div v-if="view.canIntervene || view.interventions.length" class="v2-intervene">
+      <div v-if="canShowForm || view.interventions.length" class="v2-intervene">
         <div class="v2-step-title">人为介入</div>
         <div v-for="(item, i) in view.interventions" :key="i" class="v2-intervention">
           <div class="v2-item-head">
@@ -252,12 +252,21 @@
           </div>
           <div v-if="item.resultText" class="v2-quote reply">{{ item.resultText }}</div>
         </div>
-        <div v-if="view.canIntervene" class="v2-intervene-form">
+        <div v-if="canShowForm" class="v2-intervene-form">
           <el-radio-group v-model="draft.type" size="small">
-            <el-radio-button value="FACT">补充资料</el-radio-button>
-            <el-radio-button value="SEARCH">追加取证</el-radio-button>
-            <el-radio-button value="ASK">向议员提问</el-radio-button>
+            <el-radio-button v-if="view.canIntervene" value="FACT">补充资料</el-radio-button>
+            <el-radio-button v-if="view.canIntervene" value="SEARCH">追加取证</el-radio-button>
+            <el-radio-button v-if="view.canIntervene" value="ASK">向议员提问</el-radio-button>
+            <el-radio-button value="CHALLENGE">质疑</el-radio-button>
           </el-radio-group>
+          <div v-if="draft.type === 'CHALLENGE'" class="v2-challenge-target">
+            <template v-if="challengeTarget">
+              <strong>对象：{{ challengeTargetLabel }}</strong>
+              <div v-if="challengeTarget.target?.quote" class="v2-quote">{{ challengeTarget.target.quote }}</div>
+              <div class="v2-muted">{{ CHALLENGE_TIMING[challengeTarget.type] }}</div>
+            </template>
+            <span v-else class="v2-muted">请从发言的「质疑这条」或事实详情的「质疑这条事实」选择对象。</span>
+          </div>
           <el-select v-if="draft.type === 'ASK'" v-model="draft.targetMemberId" placeholder="选择议员" size="small" class="v2-intervene-target">
             <el-option v-for="member in askableMembers" :key="member.id" :label="member.memberName" :value="member.id" />
           </el-select>
@@ -265,7 +274,7 @@
           <el-input v-if="draft.type === 'FACT'" v-model="draft.source" size="small" placeholder="来源（可选，如：公司公告、业绩会纪要）" />
           <div class="v2-intervene-actions">
             <el-button type="primary" size="small" :loading="interveneLoading" :disabled="!canSubmit" @click="submit">提交介入</el-button>
-            <span class="v2-muted">补充资料、追加取证：{{ INTERVENTION_TIMING }}；你补充的资料按已核实使用，向议员提问在大家背靠背作答之后处理。</span>
+            <span v-if="draft.type !== 'CHALLENGE'" class="v2-muted">补充资料、追加取证：{{ INTERVENTION_TIMING }}；你补充的资料按已核实使用，向议员提问在大家背靠背作答之后处理。</span>
           </div>
           <div v-if="interveneError" class="v2-solo-error">{{ interveneError }}</div>
         </div>
@@ -461,7 +470,7 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, reactive, ref, watch } from 'vue'
 import { ElTooltip } from 'element-plus'
-import { INTERVENTION_TIMING } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
+import { CHALLENGE_TIMING, INTERVENTION_TIMING } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
 import { ledgerToCsv, ledgerToMarkdown, reviewPrefill } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const props = defineProps({
@@ -470,6 +479,7 @@ const props = defineProps({
   soloLoading: { type: Boolean, default: false },
   soloError: { type: String, default: '' },
   members: { type: Array, default: () => [] },
+  challengeTarget: { type: Object, default: null },
   interveneLoading: { type: Boolean, default: false },
   interveneError: { type: String, default: '' },
   // Bumped by the parent after a successful submission, so the draft is cleared only then.
@@ -590,18 +600,44 @@ function submitReview() {
 }
 
 const draft = reactive({ type: 'FACT', content: '', source: '', targetMemberId: null })
+watch(() => props.challengeTarget, target => {
+  if (target) draft.type = 'CHALLENGE'
+}, { immediate: true })
+const canShowForm = computed(() => props.view.canIntervene || props.challengeTarget?.type === 'CHALLENGE_FACT')
+const challengeTargetLabel = computed(() => {
+  const selected = props.challengeTarget
+  if (!selected) return ''
+  if (selected.type === 'CHALLENGE_FACT') return `事实 ${selected.factId}`
+  const name = selected.targetName || props.members.find(m => m.id === selected.targetMemberId)?.memberName || '议员'
+  const target = selected.target || {}
+  const stage = { blind: '盲答', informed: '对照上一版', r1: '第一轮再估', r2: '第二轮再估', 'cross-exam': '质询回应' }[target.stage] || ''
+  return `${name} · ${stage}${target.round ? ` · 第 ${target.round} 轮` : ''} · ${target.questionId || ''}`
+})
 const askableMembers = computed(() => props.members.filter(member => member.role !== 1))
-const canSubmit = computed(() => draft.content.trim() && (draft.type !== 'ASK' || draft.targetMemberId))
+const canSubmit = computed(() => draft.content.trim() && (draft.type !== 'ASK' || draft.targetMemberId)
+  && (draft.type !== 'CHALLENGE' || (props.challengeTarget?.type === 'CHALLENGE_FACT' && props.challengeTarget.factId)
+    || (props.view.canIntervene && props.challengeTarget?.targetMemberId && props.challengeTarget.target?.quote)))
 const placeholder = computed(() => ({
   FACT: '写一条你确认可靠的资料，例如：公司三季度营收同比增长 37%',
   SEARCH: '写一个需要查证的问题，系统会走审核搜索，例如：最新季度出货同比增速是多少？',
-  ASK: '写你想问这位议员的问题或质疑，他必须正面回应'
+  ASK: '写你想问这位议员的问题或质疑，他必须正面回应',
+  CHALLENGE: '写明你质疑的理由，例如：这里把框架协议当成了已签订单'
 })[draft.type])
 
 function submit() {
+  if (!canSubmit.value) return
   const payload = { type: draft.type, content: draft.content.trim() }
   if (draft.type === 'FACT' && draft.source.trim()) payload.source = draft.source.trim()
   if (draft.type === 'ASK') payload.targetMemberId = draft.targetMemberId
+  if (draft.type === 'CHALLENGE') {
+    const selected = props.challengeTarget
+    payload.type = selected.type
+    if (selected.type === 'CHALLENGE_FACT') payload.factId = selected.factId
+    else {
+      payload.targetMemberId = selected.targetMemberId
+      payload.target = { ...selected.target }
+    }
+  }
   emit('intervene', payload)
 }
 

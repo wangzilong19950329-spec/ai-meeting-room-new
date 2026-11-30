@@ -28,11 +28,11 @@
 
       <aside class="lv2-side">
         <el-card shadow="never" class="lv2-card">
-          <details :open="!narrow" class="lv2-panel">
-            <summary><h2>介入</h2><span class="lv2-muted">补充资料、追加取证、向议员提问</span></summary>
+          <details ref="interventionPanel" :open="!narrow" class="lv2-panel">
+            <summary><h2>介入</h2><span class="lv2-muted">补充资料、追加取证、向议员提问、质疑</span></summary>
             <RoundtableV2Result v-if="view" :view="view" :parts="['intervention']" embedded
               :members="members" :intervene-loading="interveneLoading" :intervene-error="interveneError"
-              :intervene-version="interveneVersion" @intervene="emit('intervene', $event)" />
+              :intervene-version="interveneVersion" :challenge-target="challengeTarget" @intervene="emit('intervene', $event)" />
             <p v-else class="lv2-muted">问题卡生成后可提交介入。</p>
           </details>
         </el-card>
@@ -48,12 +48,31 @@
         </el-card>
       </aside>
     </div>
+
+    <div v-if="pop" class="lv2-pop" :style="pop.style" @click.stop>
+      <template v-if="!pop.fact.missing">
+        <div class="lv2-meta">
+          <span class="lv2-chip" :class="`tier-${pop.fact.tier}`">{{ pop.fact.id }}</span>
+          <el-tag size="small" :type="pop.fact.tier === 'F' ? 'success' : pop.fact.tier === 'L' ? 'warning' : 'info'">{{ pop.fact.tierName }}</el-tag>
+          <el-tag v-if="pop.fact.check" size="small" :type="flagType(pop.fact.check.tone)">{{ pop.fact.check.label }}</el-tag>
+        </div>
+        <div>{{ pop.fact.text }}</div>
+        <div v-if="pop.fact.checkNote" class="lv2-muted">{{ pop.fact.checkNote }}</div>
+        <div v-if="pop.fact.challengeReason" class="lv2-muted">你的质疑：{{ pop.fact.challengeReason }}</div>
+        <div class="lv2-muted">
+          <template v-if="pop.fact.period">口径 {{ pop.fact.period }}<br></template>
+          <template v-if="pop.fact.source">来源 <a :href="pop.fact.source" target="_blank" rel="noopener noreferrer">{{ pop.fact.host }}</a></template>
+        </div>
+        <el-button v-if="pop.fact.challenge" link type="primary" @click="selectChallenge(pop.fact.challenge)">质疑这条事实</el-button>
+      </template>
+      <div v-else>{{ pop.fact.id }}：这条事实不在本场的底稿里。</div>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, defineComponent, h, onMounted, onUnmounted, ref } from 'vue'
-import { ElTag } from 'element-plus'
+import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElButton, ElTag } from 'element-plus'
 import RoundtableV2Result from './RoundtableV2Result.vue'
 
 const props = defineProps({
@@ -66,8 +85,36 @@ const props = defineProps({
 })
 const emit = defineEmits(['intervene'])
 const statusType = computed(() => ({ running: 'primary', paused: 'warning', cancelled: 'info', finished: 'success' }[props.live.status.state] || 'info'))
-const flagType = level => ({ bad: 'danger', warn: 'warning', info: 'info' }[level] || 'info')
+const flagType = level => ({ ok: 'success', bad: 'danger', warn: 'warning', info: 'info' }[level] || 'info')
 const flagLabel = level => ({ bad: '要核对', warn: '留意', info: '说明' }[level] || '说明')
+const challengeTarget = ref(null)
+const interventionPanel = ref(null)
+async function selectChallenge(target) {
+  challengeTarget.value = { ...target }
+  closePop()
+  await nextTick()
+  if (interventionPanel.value) {
+    interventionPanel.value.open = true
+    interventionPanel.value.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+    interventionPanel.value.querySelector('textarea')?.focus({ preventScroll: true })
+  }
+}
+
+const pop = ref(null)
+function openFact(event, id) {
+  event.stopPropagation()
+  const rect = event.currentTarget.getBoundingClientRect()
+  const width = Math.min(380, window.innerWidth - 32)
+  const left = Math.min(Math.max(8, rect.left), window.innerWidth - width - 8)
+  const below = rect.bottom + 280 < window.innerHeight
+  pop.value = { fact: props.live.fact(id), style: { left: `${left}px`, width: `${width}px`,
+    ...(below ? { top: `${rect.bottom + 6}px` } : { bottom: `${window.innerHeight - rect.top + 6}px` }) } }
+}
+const closePop = () => { pop.value = null }
+const onKey = event => { if (event.key === 'Escape') closePop() }
+watch(() => props.live, live => {
+  if (pop.value) pop.value.fact = live.fact(pop.value.fact.id)
+})
 
 const narrow = ref(false)
 let media
@@ -76,8 +123,14 @@ onMounted(() => {
   media = window.matchMedia('(max-width: 900px)')
   updateWidth()
   media.addEventListener('change', updateWidth)
+  document.addEventListener('click', closePop)
+  document.addEventListener('keydown', onKey)
 })
-onUnmounted(() => media?.removeEventListener('change', updateWidth))
+onUnmounted(() => {
+  media?.removeEventListener('change', updateWidth)
+  document.removeEventListener('click', closePop)
+  document.removeEventListener('keydown', onKey)
+})
 
 // Stable round keys keep a reader's expanded groups intact as polling appends records.
 const stream = computed(() => {
@@ -114,10 +167,14 @@ const LiveEvent = defineComponent({
           h(ElTag, { size: 'small', type, effect: 'plain' }, () => e.tag),
           e.model ? h('span', { class: 'lv2-muted' }, e.model) : null]),
         h('div', { class: 'lv2-text' }, e.text),
-        e.facts?.length ? h('div', { class: 'lv2-chips' }, e.facts.map(id => h('span', {
-          class: ['lv2-chip', `tier-${props.live.tierOf(id)}`]
+        e.facts?.length ? h('div', { class: 'lv2-chips' }, e.facts.map(id => h('button', {
+          type: 'button', class: ['lv2-chip', `tier-${props.live.tierOf(id)}`], 'aria-label': `查看事实 ${id}`,
+          onClick: event => openFact(event, id)
         }, id))) : null,
-        e.detail ? h('details', { class: 'lv2-detail' }, [h('summary', '看理由'), h('div', { class: 'lv2-text' }, e.detail)]) : null
+        e.detail ? h('details', { class: 'lv2-detail' }, [h('summary', '看理由'), h('div', { class: 'lv2-text' }, e.detail)]) : null,
+        e.challenge ? h('div', { class: 'lv2-challenge-actions' }, (e.challenges || [e.challenge]).map(target =>
+          h(ElButton, { link: true, type: 'primary', onClick: () => selectChallenge(target) },
+            () => `质疑这条${e.challenges?.length > 1 ? ` · ${target.target.questionId}` : ''}`))) : null
       ])
     }
   }
@@ -150,6 +207,10 @@ const LiveEvent = defineComponent({
 .lv2-text { white-space: pre-wrap; line-height: 1.75; overflow-wrap: anywhere; }
 .lv2-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
 .lv2-chip { padding: 0 5px; border-radius: 4px; font-size: 11px; line-height: 18px; background: var(--el-fill-color-light); color: var(--el-text-color-secondary); }
+button.lv2-chip { border: 1px solid transparent; cursor: pointer; font-family: inherit; }
+button.lv2-chip:hover { border-color: var(--el-color-primary); }
+.lv2-challenge-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.lv2-pop { position: fixed; z-index: 3000; max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter); border-radius: 10px; box-shadow: var(--el-box-shadow-light); padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .lv2-chip.tier-F { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
 .lv2-chip.tier-L { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }
 .lv2-detail { margin-top: 6px; }
@@ -172,5 +233,8 @@ const LiveEvent = defineComponent({
   .lv2 .el-card__body, .lv2 .el-card__header { padding: 14px; }
   .lv2 .v2-embedded .el-card__body { padding: 0; }
   .lv2-round { padding: 8px; }
+}
+@media (max-width: 600px) {
+  .lv2-pop { left: 0 !important; right: 0; top: auto !important; bottom: 0 !important; width: 100% !important; box-sizing: border-box; border-radius: 14px 14px 0 0; padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px)); }
 }
 </style>
