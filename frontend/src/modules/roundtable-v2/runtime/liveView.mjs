@@ -221,3 +221,46 @@ function currentStep(v2, status, events) {
   if (last) return `${PHASE_LABELS[last.phase]}${last.model ? ` · ${last.actor}` : ''}`
   return status.state === 'cancelled' ? '已取消' : v2.issueCard ? '共享底稿取证' : '主持人拟定问题卡'
 }
+
+/**
+ * Folds long runs of the stream for reading: the shared fact base becomes one group, each member's question lines
+ * one group per round. A group is open while its stage is still going. Keys come from where a group starts, so a
+ * reader's open groups stay open as polling appends records.
+ */
+export function groupLiveStream(events) {
+  const items = []
+  for (const [index, event] of events.entries()) {
+    if (event.phase === 'base' && event.kind === 'search' && event.actor === '程序') {
+      let group = items.at(-1)
+      if (!group?.base) {
+        group = { key: `base:${index}`, base: true, events: [], count: 0, open: true }
+        items.push(group)
+      }
+      group.events.push(event)
+      group.count++
+      continue
+    }
+    if (event.phase === 'research' && event.round != null
+      && (['search', 'reuse', 'lead'].includes(event.kind) || event.researchActor)) {
+      const actor = event.researchActor || event.actor
+      const key = `research:${actor}:${event.round}`
+      let group = items.at(-1)
+      if (group?.key !== key) {
+        group = { key, actor, round: event.round, inProgress: Boolean(event.inProgress), events: [], questions: 0 }
+        items.push(group)
+      }
+      group.events.push(event)
+      group.inProgress ||= Boolean(event.inProgress)
+      if (['search', 'reuse', 'lead'].includes(event.kind)) group.questions++
+      continue
+    }
+    items.push({ key: `event:${event.phase}:${event.kind}:${event.actor}:${index}`, event })
+  }
+  // The base is still being gathered only while nothing after it has been recorded.
+  const lastBase = items.findLastIndex(item => item.base)
+  for (const [i, item] of items.entries()) {
+    if (item.base) item.open = i === lastBase && items.slice(i + 1).every(next => next.event?.kind === 'pause')
+    if (item.round != null) item.open = item.inProgress
+  }
+  return items
+}

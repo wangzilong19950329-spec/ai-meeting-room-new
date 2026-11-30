@@ -15,7 +15,11 @@
         <template #header><h2>讨论实况</h2></template>
         <div v-if="!live.events.length" class="lv2-empty">{{ live.status.state === 'created' ? '会议尚未开始。' : '还没有已保存的讨论记录。' }}</div>
         <template v-for="item in stream" :key="item.key">
-          <details v-if="item.round != null" class="lv2-round" :open="item.inProgress">
+          <details v-if="item.base" class="lv2-round" :open="item.open">
+            <summary><strong>共享底稿</strong> · {{ item.count }} 条</summary>
+            <LiveEvent v-for="(event, i) in item.events" :key="i" :event="event" />
+          </details>
+          <details v-else-if="item.round != null" class="lv2-round" :open="item.open">
             <summary>
               <strong>{{ item.actor }}</strong> · 第 {{ item.round }} 轮 · {{ item.questions }} 道
               <el-tag v-if="item.inProgress" size="small" type="warning" effect="plain">本轮尚未结束</el-tag>
@@ -111,6 +115,7 @@ import { computed, defineComponent, h, nextTick, onMounted, onUnmounted, ref, wa
 import { ElButton, ElTag } from 'element-plus'
 import RoundtableV2Result from './RoundtableV2Result.vue'
 import RoundtableV2Audit from './RoundtableV2Audit.vue'
+import { groupLiveStream } from '@/modules/roundtable-v2/runtime/liveView.mjs'
 
 const props = defineProps({
   live: { type: Object, required: true },
@@ -193,28 +198,8 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onKey)
 })
 
-// Stable round keys keep a reader's expanded groups intact as polling appends records.
-const stream = computed(() => {
-  const items = []
-  for (const [index, event] of props.live.events.entries()) {
-    if (event.phase === 'research' && event.round != null
-      && (['search', 'reuse', 'lead'].includes(event.kind) || event.researchActor)) {
-      const actor = event.researchActor || event.actor
-      const key = `research:${actor}:${event.round}`
-      let group = items.at(-1)
-      if (group?.key !== key) {
-        group = { key, actor, round: event.round, inProgress: event.inProgress, events: [], questions: 0 }
-        items.push(group)
-      }
-      group.events.push(event)
-      group.inProgress ||= event.inProgress
-      if (['search', 'reuse', 'lead'].includes(event.kind)) group.questions++
-    } else {
-      items.push({ key: `event:${event.phase}:${event.kind}:${event.actor}:${index}`, event })
-    }
-  }
-  return items
-})
+// Stable group keys keep a reader's expanded groups intact as polling appends records.
+const stream = computed(() => groupLiveStream(props.live.events))
 
 const LiveEvent = defineComponent({
   props: { event: { type: Object, required: true } },
