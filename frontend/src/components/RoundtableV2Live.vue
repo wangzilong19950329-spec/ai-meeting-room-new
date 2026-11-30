@@ -2,7 +2,7 @@
   <div class="lv2">
     <el-card shadow="never" class="lv2-card">
       <div class="lv2-bar">
-        <el-tag :type="statusType">{{ live.status.state === 'paused' ? '已暂停' : live.status.label }}</el-tag>
+        <el-tag :type="statusType">{{ live.status.label }}</el-tag>
         <span class="lv2-current">当前：{{ live.current }}</span>
       </div>
       <div v-if="live.status.state === 'paused'" class="lv2-pause" role="status">
@@ -23,6 +23,42 @@
             <LiveEvent v-for="(event, i) in item.events" :key="i" :event="event" />
           </details>
           <LiveEvent v-else :event="item.event" />
+          <div v-if="item.event?.kind === 'gate' && live.cardGate?.pending" class="lv2-gate">
+            <div v-if="!cardDraft" class="lv2-gate-actions">
+              <el-button type="primary" :loading="cardGateLoading" @click="emit('confirm-card', {})">确认，开始取证</el-button>
+              <el-button :disabled="cardGateLoading" @click="editCard">修改问题卡</el-button>
+            </div>
+            <el-form v-else class="lv2-card-editor" label-position="top" :disabled="cardGateLoading" @submit.prevent="confirmDraft">
+              <h2>修改问题卡</h2>
+              <p class="lv2-muted">子问题和选项各保留 2–4 个，取证题最多 8 道。</p>
+              <div v-for="(question, index) in cardDraft.subQuestions" :key="question.id" class="lv2-edit-question">
+                <el-form-item :label="`子问题 ${question.id}`">
+                  <el-input v-model="question.title" :value="question.title" :aria-label="`子问题 ${question.id} 标题`" />
+                </el-form-item>
+                <div v-for="(option, optionIndex) in question.options" :key="option.id" class="lv2-edit-row">
+                  <span>{{ option.id }}</span>
+                  <el-input v-model="option.label" :value="option.label" :aria-label="`子问题 ${question.id} 选项 ${option.id}`" />
+                  <el-button :disabled="question.options.length <= 2" @click="question.options.splice(optionIndex, 1)">删除选项</el-button>
+                </div>
+                <div class="lv2-gate-actions">
+                  <el-button :disabled="question.options.length >= 4" @click="addCardOption(question)">添加选项</el-button>
+                  <el-button type="danger" plain :disabled="cardDraft.subQuestions.length <= 2" @click="cardDraft.subQuestions.splice(index, 1)">删除子问题</el-button>
+                </div>
+              </div>
+              <el-button :disabled="cardDraft.subQuestions.length >= 4" @click="addCardQuestion">添加子问题</el-button>
+              <h3>取证题</h3>
+              <div v-for="(_, index) in cardDraft.evidenceQuestions" :key="index" class="lv2-edit-row">
+                <el-input v-model="cardDraft.evidenceQuestions[index]" :value="cardDraft.evidenceQuestions[index]" type="textarea" :rows="2" :aria-label="`取证题 ${index + 1}`" />
+                <el-button @click="cardDraft.evidenceQuestions.splice(index, 1)">删除取证题</el-button>
+              </div>
+              <el-button :disabled="cardDraft.evidenceQuestions.length >= 8" @click="cardDraft.evidenceQuestions.push('')">添加取证题</el-button>
+              <div class="lv2-gate-actions">
+                <el-button type="primary" :loading="cardGateLoading" @click="confirmDraft">保存并确认</el-button>
+                <el-button @click="cardDraft = null">取消修改</el-button>
+              </div>
+            </el-form>
+            <p v-if="cardGateError" class="lv2-gate-error" role="alert">{{ cardGateError }}</p>
+          </div>
         </template>
       </el-card>
 
@@ -81,9 +117,33 @@ const props = defineProps({
   members: { type: Array, default: () => [] },
   interveneLoading: { type: Boolean, default: false },
   interveneError: { type: String, default: '' },
-  interveneVersion: { type: Number, default: 0 }
+  interveneVersion: { type: Number, default: 0 },
+  cardGateLoading: { type: Boolean, default: false },
+  cardGateError: { type: String, default: '' }
 })
-const emit = defineEmits(['intervene'])
+const emit = defineEmits(['intervene', 'confirm-card'])
+const cardDraft = ref(null)
+const copyCard = card => JSON.parse(JSON.stringify(card))
+function editCard() {
+  cardDraft.value = copyCard(props.live.cardGate.card)
+  cardDraft.value.evidenceQuestions ||= []
+}
+function confirmDraft() {
+  if (!props.cardGateLoading && cardDraft.value) emit('confirm-card', { card: copyCard(cardDraft.value) })
+}
+function addCardQuestion() {
+  const used = new Set([...props.live.cardGate.card.subQuestions, ...cardDraft.value.subQuestions].map(q => q.id))
+  let next = 1
+  while (used.has(`Q${next}`)) next++
+  cardDraft.value.subQuestions.push({ id: `Q${next}`, title: '', options: [{ id: 'A', label: '' }, { id: 'B', label: '' }] })
+}
+function addCardOption(question) {
+  const original = props.live.cardGate.card.subQuestions.find(q => q.id === question.id)
+  const used = new Set([...(original?.options || []), ...question.options].map(o => o.id))
+  const id = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].find(value => !used.has(value))
+  question.options.push({ id, label: '' })
+}
+watch(() => props.live.cardGate?.pending, pending => { if (!pending) cardDraft.value = null })
 const statusType = computed(() => ({ running: 'primary', paused: 'warning', cancelled: 'info', finished: 'success' }[props.live.status.state] || 'info'))
 const flagType = level => ({ ok: 'success', bad: 'danger', warn: 'warning', info: 'info' }[level] || 'info')
 const flagLabel = level => ({ bad: '要核对', warn: '留意', info: '说明' }[level] || '说明')
@@ -210,6 +270,14 @@ const LiveEvent = defineComponent({
 button.lv2-chip { border: 1px solid transparent; cursor: pointer; font-family: inherit; }
 button.lv2-chip:hover { border-color: var(--el-color-primary); }
 .lv2-challenge-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.lv2-gate { padding: 12px; border-radius: 0 8px 8px 0; background: var(--el-color-warning-light-9); }
+.lv2-gate-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.lv2-gate-actions .el-button + .el-button { margin-left: 0; }
+.lv2-gate-error { color: var(--el-color-danger); font-size: 13px; white-space: pre-wrap; }
+.lv2-edit-question { margin: 12px 0; padding: 12px; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; background: var(--el-bg-color); }
+.lv2-edit-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.lv2-edit-row .el-input, .lv2-edit-row .el-textarea { flex: 1; min-width: 0; }
+.lv2-card-editor h3 { font-size: 14px; margin: 18px 0 10px; }
 .lv2-pop { position: fixed; z-index: 3000; max-height: calc(100dvh - 32px); overflow-y: auto; background: var(--el-bg-color-overlay); border: 1px solid var(--el-border-color-lighter); border-radius: 10px; box-shadow: var(--el-box-shadow-light); padding: 12px 14px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; overflow-wrap: anywhere; }
 .lv2-chip.tier-F { background: var(--el-color-success-light-9); color: var(--el-color-success-dark-2); }
 .lv2-chip.tier-L { background: var(--el-color-warning-light-9); color: var(--el-color-warning-dark-2); }

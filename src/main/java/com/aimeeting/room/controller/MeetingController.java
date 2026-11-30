@@ -133,6 +133,17 @@ public class MeetingController {
         return ApiResponse.ok(roundtableV2Service.view(id));
     }
 
+    @PostMapping("/meetings/{id}/roundtable-v2/confirm-card")
+    public ApiResponse<Void> confirmIssueCard(@PathVariable Long id,
+            @RequestBody(required = false) com.alibaba.fastjson.JSONObject request) {
+        try {
+            meetingRoomService.confirmIssueCard(id, request);
+            return ApiResponse.ok();
+        } catch (IllegalArgumentException | IllegalStateException refused) {
+            return ApiResponse.fail(refused.getMessage());
+        }
+    }
+
     /** 圆桌 v2：数据版本号，页面轮询它，变了才拉全量 */
     @GetMapping("/meetings/{id}/roundtable-v2/version")
     public ApiResponse<String> getRoundtableV2Version(@PathVariable Long id) {

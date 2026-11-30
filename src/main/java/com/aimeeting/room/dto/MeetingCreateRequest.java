@@ -16,6 +16,7 @@ public class MeetingCreateRequest {
     private String projectKey;
     private String projectContext;
     private String workflowTemplateKey;
+    private Boolean requireIssueCardConfirmation;
 
     private Long creatorId;
 

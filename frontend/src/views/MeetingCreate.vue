@@ -94,6 +94,10 @@
           </div>
         </el-form-item>
 
+        <el-form-item v-if="form.workflowTemplateKey === 'roundtable-v2'" label="问题卡确认">
+          <el-switch v-model="form.requireIssueCardConfirmation" active-text="取证前先让我确认问题卡" />
+        </el-form-item>
+
         <el-divider content-position="left"><b>{{ usesActorSlots ? '执行议员配置' : 'AI 成员配置' }}</b></el-divider>
 
         <div v-if="usesActorSlots" class="slot-config-panel">
@@ -536,6 +540,7 @@ const memberColor = (idx) => COLORS[idx % COLORS.length]
 
 const form = reactive({
   title: '', description: '', projectKey: '', projectContext: '', workflowTemplateKey: '', maxRounds: 5, creatorId: userStore.userId || 1,
+  requireIssueCardConfirmation: false,
   slotBindings: [],
   members: [
     { memberName: '理性分析者', modelType: '', persona: '你擅长逻辑推理和数据分析，注重事实依据，观点客观中立，不轻易受情感影响。', role: 0 },
@@ -584,6 +589,7 @@ const selectedModelWarnings = computed(() => {
 })
 
 watch(() => form.workflowTemplateKey, () => {
+  if (form.workflowTemplateKey !== 'roundtable-v2') form.requireIssueCardConfirmation = false
   syncSlotBindingsFromTemplate()
 })
 
@@ -707,6 +713,7 @@ async function handleSubmit() {
       projectKey: form.projectKey,
       projectContext: form.projectContext,
       workflowTemplateKey: form.workflowTemplateKey,
+      requireIssueCardConfirmation: form.workflowTemplateKey === 'roundtable-v2' && form.requireIssueCardConfirmation,
       maxRounds: form.maxRounds,
       creatorId: form.creatorId,
       members: usesActorSlots.value

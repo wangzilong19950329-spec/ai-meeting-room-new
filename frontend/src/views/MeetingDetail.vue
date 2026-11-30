@@ -25,7 +25,7 @@
             </div>
           </div>
           <div class="header-actions">
-            <el-button v-if="[0, 5].includes(meeting.status)" type="primary" size="small" @click="handleStart">
+            <el-button v-if="[0, 5].includes(meeting.status) && !roundtableV2Live.cardGate?.pending" type="primary" size="small" @click="handleStart">
               {{ meeting.status === 5 ? '继续讨论' : '启动讨论' }}
             </el-button>
             <template v-if="[1, 6].includes(meeting.status)">
@@ -74,6 +74,7 @@
         <template v-else>
         <RoundtableV2Live :live="roundtableV2Live" :view="roundtableV2View" :members="meeting.members || []"
           :intervene-loading="interveneLoading" :intervene-error="interveneError" :intervene-version="interveneVersion"
+          :card-gate-loading="cardGateLoading" :card-gate-error="cardGateError" @confirm-card="handleConfirmCard"
           @intervene="handleIntervene" />
         <details v-if="roundtableV2View" class="v2-full-record">
           <summary>完整记录</summary>
@@ -2051,6 +2052,25 @@ async function handleRequestSolo() {
 const interveneLoading = ref(false)
 const interveneError = ref('')
 const interveneVersion = ref(0)
+
+const cardGateLoading = ref(false)
+const cardGateError = ref('')
+
+async function handleConfirmCard(payload) {
+  if (cardGateLoading.value) return
+  cardGateLoading.value = true
+  cardGateError.value = ''
+  try {
+    await meetingApi.confirmRoundtableV2Card(meetingId, payload)
+    await loadRoundtableV2(true)
+    await loadDetail(true)
+    startPolling()
+  } catch (failure) {
+    cardGateError.value = failure?.msg || failure?.response?.data?.msg || failure?.message || '确认失败，可以再试一次'
+  } finally {
+    cardGateLoading.value = false
+  }
+}
 
 async function handleIntervene(payload) {
   interveneLoading.value = true

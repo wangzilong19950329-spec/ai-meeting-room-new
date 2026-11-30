@@ -45,4 +45,9 @@
     <delete id="deleteByMeetingIdExceptKind">
         DELETE FROM ai_meeting_v2_record WHERE meeting_id = #{meetingId} AND kind &lt;&gt; #{keepKind}
     </delete>
+
+    <delete id="deleteByMeetingIdExceptKinds">
+        DELETE FROM ai_meeting_v2_record WHERE meeting_id = #{meetingId} AND kind NOT IN
+        <foreach collection="keepKinds" item="kind" open="(" separator="," close=")">#{kind}</foreach>
+    </delete>
 </mapper>

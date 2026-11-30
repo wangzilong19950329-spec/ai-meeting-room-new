@@ -26,6 +26,8 @@ public interface AiMeetingV2RecordMapper {
     /** Every record of a meeting except those of one kind. */
     int deleteByMeetingIdExceptKind(@Param("meetingId") Long meetingId, @Param("keepKind") String keepKind);
 
+    int deleteByMeetingIdExceptKinds(@Param("meetingId") Long meetingId, @Param("keepKinds") List<String> keepKinds);
+
     /** Only for records whose state changes, such as a queued user intervention once it is applied. */
     int updatePayload(@Param("id") Long id, @Param("payload") String payload);
 }

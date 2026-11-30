@@ -8,6 +8,7 @@ import lombok.Data;
 @Data
 public class RoundtableV2ViewVO {
     private JSONObject issueCard;
+    private JSONObject cardGate;
     /** Probability question over return intervals; only for domains with a judgeable outcome. */
     private JSONObject outcomeQuestion;
     private JSONArray facts = new JSONArray();

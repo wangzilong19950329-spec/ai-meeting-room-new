@@ -14,6 +14,9 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   meeting = meeting || {}
   const ctx = roundtableContext(v2, meeting)
   const status = meetingStatus(meeting)
+  const cardGate = v2.cardGate?.enabled ? { ...v2.cardGate, card: v2.issueCard,
+    pending: Boolean(v2.cardGate.pending && v2.issueCard && !v2.cardGate.confirmedAt) } : null
+  if (cardGate?.pending) status.label = '等你确认问题卡'
   const canChallengeReason = !['finished', 'cancelled'].includes(status.state)
   const models = new Map((meeting.members || []).map(m => [m.memberName, modelNames[m.modelType] || m.modelType || '']))
   const events = []
@@ -24,6 +27,10 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
       text: `生成问题卡：${(ctx.card.subQuestions || []).length} 道子问题${ctx.outcomeQuestion ? '，外加一道结果题' : ''}`,
       detail: [...(ctx.card.subQuestions || []), ...(ctx.outcomeQuestion ? [ctx.outcomeQuestion] : [])]
         .map(q => `${q.id} ${q.title}\n${(q.options || []).map(o => `${o.id} ${o.label}`).join(' / ')}`).join('\n\n') })
+    if (cardGate?.pending) add({ kind: 'gate', actor: '等你确认', tag: '确认问题卡', phase: 'card',
+      text: '问题卡待确认，确认后开始取证' })
+    else if (cardGate?.confirmedAt) add({ kind: 'card-confirmed', actor: '你', tag: '确认问题卡', phase: 'card',
+      text: `你确认了问题卡，修改了 ${cardGate.changeCount || 0} 处。` })
   }
   for (const fact of (v2.facts || []).filter(f => !f.askedBy)) {
     add({ kind: 'search', actor: '程序', tag: '共享底稿', phase: 'base',
@@ -116,7 +123,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
   if (v2.result) add({ kind: 'summary', actor: '程序', tag: '汇总', phase: 'end',
     text: `${(v2.result.conclusions || []).length} 条结论、${(v2.result.disputes || []).length} 条分歧，按人数由程序算出。` })
 
-  const current = currentStep(v2, status, events)
+  const current = cardGate?.pending ? '等你确认问题卡' : currentStep(v2, status, events)
   // Resolve all anchors before inserting, so record order cannot move an intervention to another question.
   const insertions = new Map()
   const insert = (boundary, event) => {
@@ -144,12 +151,12 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
     insert(boundary, interventionEvent(item, boundary.phase))
   }
   for (const [at, additions] of [...insertions].sort((a, b) => b[0] - a[0])) events.splice(at + 1, 0, ...additions)
-  if (status.state === 'paused') add({ kind: 'pause', actor: '会议', tag: status.label,
+  if (status.state === 'paused' && !cardGate?.pending) add({ kind: 'pause', actor: '会议', tag: status.label,
     phase: events.at(-1)?.phase || 'card', text: status.reason || '手动暂停，没有记录原因' })
   for (const item of v2.interventions || []) {
     if (item.status === 'QUEUED') add(interventionEvent(item, events.at(-1)?.phase || 'card'))
   }
-  return { status, events, current, flags: auditFlags(ctx), tierOf: ctx.tierOf, fact: id => factView(ctx, id) }
+  return { status, events, current, cardGate, flags: auditFlags(ctx), tierOf: ctx.tierOf, fact: id => factView(ctx, id) }
 }
 
 function interventionEvent(item, phase) {

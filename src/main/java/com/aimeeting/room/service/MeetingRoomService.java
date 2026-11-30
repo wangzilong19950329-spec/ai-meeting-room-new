@@ -110,6 +110,10 @@ public class MeetingRoomService {
             memberMapper.batchInsert(members);
         }
         workflowService.ensureWorkflowForMeeting(room, request.getWorkflowTemplateKey());
+        if (Boolean.TRUE.equals(request.getRequireIssueCardConfirmation())
+                && workflowService.isRoundtableV2Workflow(room.getId())) {
+            roundtableV2Service.enableCardGate(room.getId());
+        }
         log.info("Meeting created: id={}, title={}", room.getId(), room.getTitle());
         return room.getId();
     }
@@ -171,6 +175,15 @@ public class MeetingRoomService {
         return newRoom.getId();
     }
 
+    // Confirmation commits before the worker can read the card.
+    public void confirmIssueCard(Long meetingId, com.alibaba.fastjson.JSONObject request) {
+        if (!workflowService.isRoundtableV2Workflow(meetingId)) {
+            throw new IllegalStateException("没有待确认的问题卡");
+        }
+        roundtableV2Service.confirmIssueCard(meetingId, request);
+        startMeeting(meetingId);
+    }
+
     /** 异步启动会议 */
     public void startMeeting(Long meetingId) {
         AiMeetingRoom room = roomMapper.selectById(meetingId);
@@ -181,6 +194,9 @@ public class MeetingRoomService {
 
         boolean reviewed = reviewedEvidenceService != null && reviewedEvidenceService.isEnabled();
         boolean roundtableV2 = workflowService.isRoundtableV2Workflow(meetingId);
+        if (roundtableV2 && roundtableV2Service.isCardConfirmationPending(meetingId)) {
+            throw new IllegalStateException("问题卡待确认，确认后开始取证");
+        }
         if (roundtableV2 && !reviewed) {
             throw new IllegalStateException("圆桌 v2 需要先开启审核搜索（AI_MEETING_REVIEWED_SEARCH_ENABLED=true）");
         }

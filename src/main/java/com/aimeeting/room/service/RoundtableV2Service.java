@@ -23,6 +23,7 @@ import org.springframework.context.event.ContextRefreshedEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -52,6 +53,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class RoundtableV2Service {
 
     static final String ISSUE_CARD = "ISSUE_CARD";
+    static final String CARD_GATE = "CARD_GATE";
+    private static final String CARD_GATE_REASON = "问题卡待确认，确认后开始取证";
     static final String FACT_BASE = "FACT_BASE";
     static final String ANSWER = "ANSWER";
     static final String RESULT = "RESULT";
@@ -1032,6 +1035,7 @@ public class RoundtableV2Service {
         if (stored == null) return view;
         for (AiMeetingV2Record record : stored) {
             if (ISSUE_CARD.equals(record.getKind())) view.setIssueCard(JSON.parseObject(record.getPayload()));
+            else if (CARD_GATE.equals(record.getKind())) view.setCardGate(JSON.parseObject(record.getPayload()));
             else if (FACT_BASE.equals(record.getKind())) view.setFacts(JSON.parseArray(record.getPayload()));
             else if (ANSWER.equals(record.getKind())) view.getAnswers().add(JSON.parseObject(record.getPayload()));
             else if (RESULT.equals(record.getKind())) view.setResult(JSON.parseObject(record.getPayload()));
@@ -1057,6 +1061,9 @@ public class RoundtableV2Service {
             else if (RoundtableV2OutcomeJudge.OUTCOME_JUDGEMENT.equals(record.getKind())) {
                 view.setOutcomeJudgement(JSON.parseObject(record.getPayload()));
             }
+        }
+        if (view.getCardGate() != null) {
+            view.getCardGate().put("pending", cardConfirmationPending(view.getCardGate(), view.getIssueCard()));
         }
         // Finished records win over live snapshots, then checkpoints recover any remaining members.
         Set<Long> shown = new HashSet<>();
@@ -1171,7 +1178,133 @@ public class RoundtableV2Service {
     /** A restart runs the meeting again from its issue card; a review keeps the input it was opened with. */
     public void clearForRestart(Long meetingId) {
         liveResearch.remove(meetingId);
-        recordMapper.deleteByMeetingIdExceptKind(meetingId, REVIEW_SOURCE);
+        recordMapper.deleteByMeetingIdExceptKinds(meetingId, List.of(REVIEW_SOURCE, CARD_GATE));
+        AiMeetingV2Record gate = recordMapper.selectOne(meetingId, CARD_GATE, MEETING_LEVEL);
+        if (gate != null) {
+            JSONObject reset = new JSONObject(true);
+            reset.put("enabled", JSON.parseObject(gate.getPayload()).getBooleanValue("enabled"));
+            recordMapper.updatePayload(gate.getId(), reset.toJSONString());
+        }
+    }
+
+    public void enableCardGate(Long meetingId) {
+        JSONObject gate = new JSONObject(true);
+        gate.put("enabled", true);
+        save(meetingId, CARD_GATE, MEETING_LEVEL, 0L, gate);
+    }
+
+    public boolean isCardConfirmationPending(Long meetingId) {
+        return cardConfirmationPending(loadObject(meetingId, CARD_GATE, MEETING_LEVEL),
+                loadObject(meetingId, ISSUE_CARD, MEETING_LEVEL));
+    }
+
+    private static boolean cardConfirmationPending(JSONObject gate, JSONObject card) {
+        return gate != null && gate.getBooleanValue("enabled") && gate.get("confirmedAt") == null && card != null;
+    }
+
+    @Transactional
+    public void confirmIssueCard(Long meetingId, JSONObject request) {
+        // Serialize confirmation with another confirmation or a restart.
+        AiMeetingRoom room = roomMapper.selectByIdForUpdate(meetingId);
+        AiMeetingV2Record gateRecord = recordMapper.selectOne(meetingId, CARD_GATE, MEETING_LEVEL);
+        AiMeetingV2Record cardRecord = recordMapper.selectOne(meetingId, ISSUE_CARD, MEETING_LEVEL);
+        JSONObject gate = gateRecord == null ? null : JSON.parseObject(gateRecord.getPayload());
+        JSONObject original = cardRecord == null ? null : JSON.parseObject(cardRecord.getPayload());
+        if (room == null || !MeetingStatusEnum.PAUSED.getCode().equals(room.getStatus())
+                || !cardConfirmationPending(gate, original)) {
+            throw new IllegalStateException("没有待确认的问题卡");
+        }
+        JSONObject confirmed = JSON.parseObject(original.toJSONString());
+        if (request != null && request.containsKey("card")) {
+            JSONObject edited;
+            String error;
+            try {
+                edited = request.getJSONObject("card");
+                error = validateIssueCard(edited);
+            } catch (RuntimeException malformed) {
+                throw new IllegalArgumentException("问题卡不合格：不是有效的问题卡结构");
+            }
+            if (error != null) throw new IllegalArgumentException("问题卡不合格：" + error);
+            // Only editable fields cross this boundary; domain metadata and the outcome stay intact.
+            JSONArray questions = new JSONArray();
+            Map<String, JSONObject> originals = cardItemsById(original.getJSONArray("subQuestions"));
+            JSONArray editedQuestions = edited.getJSONArray("subQuestions");
+            for (int i = 0; i < editedQuestions.size(); i++) {
+                JSONObject question = editedQuestions.getJSONObject(i);
+                JSONObject before = originals.get(question.getString("id"));
+                JSONObject next = before == null ? new JSONObject(true) : JSON.parseObject(before.toJSONString());
+                next.put("id", question.getString("id"));
+                next.put("title", question.getString("title"));
+                JSONArray options = new JSONArray();
+                Map<String, JSONObject> oldOptions = cardItemsById(before == null ? null : before.getJSONArray("options"));
+                JSONArray editedOptions = question.getJSONArray("options");
+                for (int j = 0; j < editedOptions.size(); j++) {
+                    JSONObject option = editedOptions.getJSONObject(j);
+                    JSONObject oldOption = oldOptions.get(option.getString("id"));
+                    JSONObject value = oldOption == null ? new JSONObject(true) : JSON.parseObject(oldOption.toJSONString());
+                    value.put("id", option.getString("id"));
+                    value.put("label", option.getString("label"));
+                    options.add(value);
+                }
+                next.put("options", options);
+                questions.add(next);
+            }
+            confirmed.put("subQuestions", questions);
+            confirmed.put("evidenceQuestions", edited.getJSONArray("evidenceQuestions") == null
+                    ? new JSONArray() : edited.getJSONArray("evidenceQuestions"));
+        }
+        gate.put("originalCard", original);
+        gate.put("confirmedAt", System.currentTimeMillis());
+        gate.put("changeCount", cardChangeCount(original, confirmed));
+        recordMapper.updatePayload(cardRecord.getId(), confirmed.toJSONString());
+        recordMapper.updatePayload(gateRecord.getId(), gate.toJSONString());
+    }
+
+    private static Map<String, JSONObject> cardItemsById(JSONArray items) {
+        Map<String, JSONObject> indexed = new LinkedHashMap<>();
+        if (items != null) for (Object raw : items) {
+            JSONObject item = (JSONObject) raw;
+            indexed.put(item.getString("id"), item);
+        }
+        return indexed;
+    }
+
+    private static int cardChangeCount(JSONObject original, JSONObject edited) {
+        int changes = cardItemChanges(original.getJSONArray("subQuestions"), edited.getJSONArray("subQuestions"), true);
+        JSONArray before = original.getJSONArray("evidenceQuestions");
+        JSONArray after = edited.getJSONArray("evidenceQuestions");
+        if (before == null) before = new JSONArray();
+        if (after == null) after = new JSONArray();
+        // Insertions and removals count once instead of shifting every later evidence question.
+        int[][] distance = new int[before.size() + 1][after.size() + 1];
+        for (int i = 0; i <= before.size(); i++) distance[i][0] = i;
+        for (int j = 0; j <= after.size(); j++) distance[0][j] = j;
+        for (int i = 1; i <= before.size(); i++) for (int j = 1; j <= after.size(); j++) {
+            int replacement = Objects.equals(before.get(i - 1), after.get(j - 1)) ? 0 : 1;
+            distance[i][j] = Math.min(distance[i - 1][j - 1] + replacement,
+                    Math.min(distance[i - 1][j] + 1, distance[i][j - 1] + 1));
+        }
+        return changes + distance[before.size()][after.size()];
+    }
+
+    private static int cardItemChanges(JSONArray before, JSONArray after, boolean questions) {
+        Map<String, JSONObject> originals = cardItemsById(before);
+        Map<String, JSONObject> edits = cardItemsById(after);
+        Set<String> ids = new HashSet<>(originals.keySet());
+        ids.addAll(edits.keySet());
+        int changes = 0;
+        for (String id : ids) {
+            JSONObject oldItem = originals.get(id);
+            JSONObject newItem = edits.get(id);
+            if (oldItem == null || newItem == null) {
+                changes++;
+                continue;
+            }
+            String field = questions ? "title" : "label";
+            if (!Objects.equals(oldItem.getString(field), newItem.getString(field))) changes++;
+            if (questions) changes += cardItemChanges(oldItem.getJSONArray("options"), newItem.getJSONArray("options"), false);
+        }
+        return changes;
     }
 
     private void runStages(Long meetingId, Long epoch) {
@@ -1179,6 +1312,7 @@ public class RoundtableV2Service {
         if (room == null) return;
         JSONObject card = issueCard(meetingId, epoch, room);
         if (activeRoom(meetingId, epoch) == null) return;
+        if (isCardConfirmationPending(meetingId)) throw new Blocked(CARD_GATE_REASON);
         JSONArray facts = factBase(meetingId, epoch, card);
         if (facts == null) return;
         JSONObject reviewSource = loadObject(meetingId, REVIEW_SOURCE, MEETING_LEVEL);
