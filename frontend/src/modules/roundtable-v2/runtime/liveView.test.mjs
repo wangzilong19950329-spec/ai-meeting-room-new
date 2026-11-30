@@ -189,3 +189,111 @@ for (const [code, state] of [[0, 'created'], [7, 'cancelled']]) {
     assert.deepEqual(live.flags, [])
   })
 }
+
+for (const type of ['FACT', 'SEARCH']) {
+  test(`${type}: applied research intervention follows its exact member, round and question`, async () => {
+    const { appliedIntervention, interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+    const f = interventionMeeting()
+    const item = appliedIntervention(type)
+    f.v2.interventions = [item]
+    const live = build(f)
+    const events = live.events.filter(e => e.actor === '你' && eventText(e).includes(item.content))
+    assert.equal(events.length, 1, 'the applied intervention is one visible event')
+    const event = events[0]
+    const at = live.events.indexOf(event)
+    const previous = live.events[at - 1]
+    const next = live.events[at + 1]
+    assert.equal(previous.actor, '宏观策略分析师')
+    assert.equal(previous.round, 2)
+    assert.equal(previous.text, '刚完成的问题')
+    assert.equal(next.actor, '宏观策略分析师')
+    assert.equal(next.round, 2)
+    assert.equal(next.text, '下一道问题')
+    assert.equal(event.phase, 'research')
+    assert.match(eventText(event), /已生效/)
+    assert.ok(eventText(event).includes(item.appliedAtBoundary.label))
+    assert.deepEqual(event.facts, item.factIds)
+  })
+
+  test(`${type}: an intervention at a stage boundary follows that member's blind answer`, async () => {
+    const { appliedIntervention, interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+    const f = interventionMeeting()
+    const item = appliedIntervention(type, { phase: 'blind', round: null, question: null,
+      label: '宏观策略分析师背靠背作答之后', answeredMemberIds: [21] })
+    f.v2.interventions = [item]
+    const live = build(f)
+    const at = live.events.findIndex(e => e.actor === '你' && eventText(e).includes(item.content))
+    assert.ok(at > 0, 'the stage-boundary intervention is visible')
+    assert.equal(live.events[at - 1].kind, 'answer')
+    assert.equal(live.events[at - 1].actor, '宏观策略分析师')
+    assert.equal(live.events[at + 1].kind, 'answer')
+    assert.equal(live.events[at + 1].actor, '产业分析师')
+    assert.equal(live.events[at].phase, 'blind')
+    assert.match(eventText(live.events[at]), /已生效/)
+    assert.ok(eventText(live.events[at]).includes(item.appliedAtBoundary.label))
+  })
+
+  test(`${type}: a queued intervention is the final event with its effective-time rule`, async () => {
+    const { interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+    const f = interventionMeeting()
+    f.v2.answers = []
+    f.v2.research = [f.v2.research[0]]
+    f.v2.research[0].inProgress = true
+    f.v2.research[0].rounds[1].pending = ['尚未完成的问题']
+    f.v2.interventions = [{ kind: 'HUMAN_queued', type, content: '待处理的新增产能资料', status: 'QUEUED' }]
+    const live = build(f)
+    const event = live.events.at(-1)
+    assert.equal(event.actor, '你')
+    assert.ok(eventText(event).includes('待处理的新增产能资料'))
+    assert.match(eventText(event), /排队中/)
+    assert.match(eventText(event), /(?:当前|进行中|正在)[^；。]*题[^；。]*(?:之后|结束|完成)/)
+    assert.match(eventText(event), /(?:无人|没有[^；。]*议员)[^；。]*(?:取证|研究)[^；。]*(?:边界|环节)[^；。]*(?:立即|即刻|马上)/)
+    assert.ok(!event.facts?.length, 'queued interventions have not produced facts')
+    assert.match(live.current, /宏观策略分析师.*(?:研究|取证).*2.*轮/)
+  })
+}
+
+test('applied interventions follow their boundaries even if records arrive in the opposite order', async () => {
+  const { appliedIntervention, interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+  const f = interventionMeeting()
+  const first = appliedIntervention('FACT', { round: 1, question: 1, label: '宏观策略分析师第 1 轮第 1 题之后' })
+  const second = appliedIntervention('SEARCH')
+  f.v2.interventions = [second, first]
+  const live = build(f)
+  const events = live.events.filter(e => e.actor === '你')
+  assert.equal(events.length, 2)
+  assert.ok(eventText(events[0]).includes(first.content))
+  assert.ok(eventText(events[1]).includes(second.content))
+  assert.equal(live.events[live.events.indexOf(events[0]) - 1].text, '首轮问题')
+  assert.equal(live.events[live.events.indexOf(events[1]) - 1].text, '刚完成的问题')
+})
+
+test('ASK: its queued event stays at the end and waits until everyone has answered', async () => {
+  const { interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+  const f = interventionMeeting()
+  f.v2.answers = []
+  f.v2.interventions = [{ kind: 'HUMAN_ask', type: 'ASK', content: '请说明产能判断依据', targetName: '产业分析师', status: 'QUEUED' }]
+  const live = build(f)
+  const event = live.events.at(-1)
+  assert.equal(event.actor, '你')
+  assert.ok(eventText(event).includes('请说明产能判断依据'))
+  assert.match(eventText(event), /排队中/)
+  assert.match(eventText(event), /(?:都|全部|所有|大家).*作答.*后/)
+  assert.doesNotMatch(eventText(event), /当前.*题|立即/)
+})
+
+test('an idle-boundary intervention follows the shared base before any member starts researching', async () => {
+  const { appliedIntervention, interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+  const f = interventionMeeting()
+  const item = appliedIntervention('FACT', { phase: 'base', memberId: null, memberName: null,
+    round: null, question: null, label: '共享底稿完成之后', answeredMemberIds: [] })
+  f.v2.interventions = [item]
+  const live = build(f)
+  const at = live.events.findIndex(e => e.actor === '你' && eventText(e).includes(item.content))
+  assert.ok(at > 0, 'the idle-boundary intervention is visible')
+  assert.equal(live.events[at - 1].phase, 'base')
+  assert.equal(live.events[at - 1].text, '共享底稿问题')
+  assert.equal(live.events[at + 1].kind, 'plan')
+  assert.match(eventText(live.events[at]), /已生效/)
+  assert.ok(eventText(live.events[at]).includes('共享底稿完成之后'))
+})

@@ -241,7 +241,7 @@
       </el-timeline>
       </template>
 
-      <!-- 人为介入：排队到下一个环节开始前处理 -->
+      <!-- Let the current question finish before sharing new evidence. -->
       <div v-if="view.canIntervene || view.interventions.length" class="v2-intervene">
         <div class="v2-step-title">人为介入</div>
         <div v-for="(item, i) in view.interventions" :key="i" class="v2-intervention">
@@ -265,7 +265,7 @@
           <el-input v-if="draft.type === 'FACT'" v-model="draft.source" size="small" placeholder="来源（可选，如：公司公告、业绩会纪要）" />
           <div class="v2-intervene-actions">
             <el-button type="primary" size="small" :loading="interveneLoading" :disabled="!canSubmit" @click="submit">提交介入</el-button>
-            <span class="v2-muted">在下一个环节开始前处理，不打断进行中的调用；你补充的资料按已核实使用，向议员提问在大家背靠背作答之后处理。</span>
+            <span class="v2-muted">补充资料、追加取证：{{ INTERVENTION_TIMING }}；你补充的资料按已核实使用，向议员提问在大家背靠背作答之后处理。</span>
           </div>
           <div v-if="interveneError" class="v2-solo-error">{{ interveneError }}</div>
         </div>
@@ -461,6 +461,7 @@
 <script setup>
 import { computed, defineComponent, h, nextTick, reactive, ref, watch } from 'vue'
 import { ElTooltip } from 'element-plus'
+import { INTERVENTION_TIMING } from '@/modules/roundtable-v2/runtime/roundtableV2View.mjs'
 import { ledgerToCsv, ledgerToMarkdown, reviewPrefill } from '@/modules/roundtable-v2/runtime/rejectedLedger.mjs'
 
 const props = defineProps({

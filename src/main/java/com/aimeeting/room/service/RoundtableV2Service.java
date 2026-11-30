@@ -207,7 +207,7 @@ public class RoundtableV2Service {
 
     /**
      * Queues a user intervention: a fact (trusted as verified), a question for reviewed search, or a question
-     * to one member. The running meeting applies it at the next stage boundary; nothing in flight is interrupted.
+     * to one member. Facts and searches apply after the current research question; calls in flight finish first.
      */
     public JSONObject intervene(Long meetingId, JSONObject request) {
         AiMeetingRoom room = roomMapper.selectById(meetingId);
@@ -258,10 +258,23 @@ public class RoundtableV2Service {
      * wait until everyone has answered back to back, so a hint never breaks the independent first answers.
      */
     private JSONArray applyInterventions(Long meetingId, Long epoch, JSONObject card, JSONArray pool,
-                                         Map<Long, AiMeetingMember> membersById, boolean afterAnswers) {
+                                         Map<Long, AiMeetingMember> membersById, boolean afterAnswers, JSONObject boundary) {
         JSONArray added = new JSONArray();
         List<AiMeetingV2Record> records = recordMapper.selectByMeetingId(meetingId);
-        int[] next = {maxIndex(pool, "F"), maxIndex(pool, "L"), maxIndex(pool, "G")};
+        if (records == null) return added;
+        JSONArray allocated = concat(pool, new JSONArray());
+        List<Long> answered = new ArrayList<>();
+        for (AiMeetingV2Record record : records) {
+            if (RESEARCH.equals(record.getKind()) || RESEARCH_PROGRESS.equals(record.getKind())) {
+                JSONObject research = JSON.parseObject(record.getPayload());
+                JSONArray own = research.getJSONArray(RESEARCH_PROGRESS.equals(record.getKind()) ? "own" : "facts");
+                if (own != null) allocated.addAll(own);
+            } else if (ANSWER.equals(record.getKind()) && !JSON.parseObject(record.getPayload()).getBooleanValue("skipped")) {
+                answered.add(record.getMemberId());
+            }
+        }
+        // Checkpoints can contain ids not yet returned to the pool when a meeting resumes.
+        int[] next = {maxIndex(allocated, "F"), maxIndex(allocated, "L"), maxIndex(allocated, "G")};
         for (AiMeetingV2Record record : records == null ? List.<AiMeetingV2Record>of() : records) {
             if (!record.getKind().startsWith(HUMAN)) continue;
             JSONObject item = JSON.parseObject(record.getPayload());
@@ -308,9 +321,39 @@ public class RoundtableV2Service {
             item.put("status", APPLIED);
             item.put("appliedAt", java.time.Instant.now().toString());
             item.put("stage", afterAnswers ? "议员作答之后" : "议员作答之前");
+            JSONObject appliedAtBoundary = new JSONObject(true);
+            appliedAtBoundary.putAll(boundary);
+            appliedAtBoundary.put("answeredMemberIds", answered);
+            item.put("appliedAtBoundary", appliedAtBoundary);
             recordMapper.updatePayload(record.getId(), JSON.toJSONString(item));
         }
         return added;
+    }
+
+    private static JSONObject interventionBoundary(String phase, AiMeetingMember member, String label) {
+        JSONObject boundary = new JSONObject(true);
+        boundary.put("phase", phase);
+        if (member != null) {
+            boundary.put("memberId", member.getId());
+            boundary.put("memberName", member.getMemberName());
+        }
+        boundary.put("label", label);
+        return boundary;
+    }
+
+    private Set<String> factsAddedAfterAnswer(Long meetingId, Long memberId) {
+        Set<String> ids = new HashSet<>();
+        for (AiMeetingV2Record record : recordMapper.selectByMeetingId(meetingId)) {
+            if (!record.getKind().startsWith(HUMAN)) continue;
+            JSONObject item = JSON.parseObject(record.getPayload());
+            JSONObject boundary = item.getJSONObject("appliedAtBoundary");
+            if (!APPLIED.equals(item.getString("status")) || boundary == null || item.getJSONArray("factIds") == null) continue;
+            JSONArray answered = boundary.getJSONArray("answeredMemberIds");
+            if (answered != null && answered.toJavaList(Long.class).contains(memberId)) {
+                ids.addAll(item.getJSONArray("factIds").toJavaList(String.class));
+            }
+        }
+        return ids;
     }
 
     /** Facts added by interventions applied in an earlier run, so a resumed meeting keeps them. */
@@ -920,11 +963,16 @@ public class RoundtableV2Service {
         JSONArray pool = new JSONArray();
         facts = concat(facts, appliedInterventionFacts(meetingId));
         pool.addAll(facts);
+        JSONObject boundary = interventionBoundary("base", null, "共享底稿完成之后");
         for (AiMeetingMember member : members) {
             if (activeRoom(meetingId, epoch) == null) return;
             membersById.put(member.getId(), member);
             // What the user added so far is shared with every member who has not answered yet.
-            JSONArray fromUser = applyInterventions(meetingId, epoch, card, pool, membersById, false);
+            ResearchProgress progress = loadProgress(meetingId, member.getId());
+            JSONObject beforeResearch = progress != null && loadObject(meetingId, RESEARCH, member.getId()) == null
+                    ? progress.boundary(member) : boundary;
+            JSONArray fromUser = loadObject(meetingId, ANSWER, member.getId()) != null ? new JSONArray()
+                    : applyInterventions(meetingId, epoch, card, pool, membersById, false, beforeResearch);
             facts.addAll(fromUser);
             pool.addAll(fromUser);
             // A review starts from everything the parent found plus the new information; members do not research.
@@ -935,6 +983,7 @@ public class RoundtableV2Service {
             JSONObject answer = answer(meetingId, epoch, card, visibleFacts(facts, pool, research), member);
             if (answer.getBooleanValue(UNSETTLED)) unsettled.add(answer);
             answers.add(answer);
+            boundary = interventionBoundary("blind", member, member.getMemberName() + "背靠背作答之后");
         }
         settleSkipped(meetingId, epoch, answers, unsettled);
         // From the cross-examination on, everyone works from every fact anyone found.
@@ -950,10 +999,12 @@ public class RoundtableV2Service {
                 if (activeRoom(meetingId, epoch) == null) return;
                 informed.add(informedAnswer(meetingId, epoch, card, facts, membersById.get(blind.getLong("memberId")),
                         blind, reviewSource));
+                AiMeetingMember member = membersById.get(blind.getLong("memberId"));
+                boundary = interventionBoundary("informed", member, member.getMemberName() + "对照作答之后");
             }
             answers = informed;
         }
-        facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true));
+        facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true, boundary));
         if (activeRoom(meetingId, epoch) == null) return;
         JSONArray firstCrossExams = new JSONArray();
         JSONArray finalAnswers = deliberate(meetingId, epoch, 1, card, facts, answers, membersById, null, firstCrossExams,
@@ -967,7 +1018,8 @@ public class RoundtableV2Service {
         int loops = 1;
         if (!remaining.isEmpty()) {
             if (activeRoom(meetingId, epoch) == null) return;
-            facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true));
+            facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true,
+                    interventionBoundary("r1", null, "第一轮匿名再估之后")));
             classification = classify(meetingId, epoch, CLASSIFY, card, facts, remaining, firstCrossExams);
             topUp = topUp(meetingId, epoch, card, facts, classification);
             if (topUp == null) return;
@@ -1033,16 +1085,23 @@ public class RoundtableV2Service {
             redTeam = redTeam(meetingId, epoch, card, facts, agenda.getJSONObject("redTeam"), membersById);
         }
         if (disputes.isEmpty() && redTeam == null && !reestimateAnyway) return previous;
-        facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true));
-        if (activeRoom(meetingId, epoch) == null) return null;
-        String notes = roundNotes + humanNotes(meetingId);
+        JSONObject boundary = interventionBoundary(round == 1 ? "debate" : "r2", null,
+                round == 1 ? "第一轮交锋之后" : "第二轮交锋之后");
+        boundary.put("beforeKind", "reestimate");
         JSONArray after = new JSONArray();
         String kind = round == 1 ? FINAL_ANSWER : FINAL_ANSWER + SECOND_ROUND;
         for (Object item : previous) {
             if (activeRoom(meetingId, epoch) == null) return null;
             JSONObject before = (JSONObject) item;
+            AiMeetingMember member = membersById.get(before.getLong("memberId"));
+            if (loadObject(meetingId, kind, member.getId()) == null) {
+                facts.addAll(applyInterventions(meetingId, epoch, card, facts, membersById, true, boundary));
+            }
+            if (activeRoom(meetingId, epoch) == null) return null;
             after.add(finalAnswer(meetingId, epoch, kind, card, facts, previous, crossExamsOut, redTeam,
-                    before, membersById.get(before.getLong("memberId")), notes));
+                    before, member, roundNotes + humanNotes(meetingId)));
+            boundary = interventionBoundary(round == 1 ? "r1" : "r2", member,
+                    member.getMemberName() + "第 " + round + " 轮匿名再估之后");
         }
         return after;
     }
@@ -1407,6 +1466,7 @@ public class RoundtableV2Service {
         int[] next = progress.next;
         for (int round = progress.round; round <= MAX_RESEARCH_ROUNDS; round++) {
             if (activeRoom(meetingId, epoch) == null) return null;
+            applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
             if (progress.questions == null) {
                 JSONArray seen = new JSONArray();
                 seen.addAll(shared);
@@ -1421,7 +1481,10 @@ public class RoundtableV2Service {
                     // Not stored: answering will hit the same failure and the meeting decides there; a resume retries.
                     return researchRecord(member, rounds, own, visible);
                 }
-                if (questions.isEmpty()) break;
+                if (questions.isEmpty()) {
+                    applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
+                    break;
+                }
                 asked.addAll(questions);
                 // A lead asked again is searched as asked: matching it would only find the same lead.
                 List<String> toMatch = new ArrayList<>();
@@ -1429,6 +1492,7 @@ public class RoundtableV2Service {
                 Map<Integer, List<String>> matched = toMatch.isEmpty() ? Map.of() : matchExisting(meetingId, concat(pool, own), toMatch);
                 progress.plan(round, questions, toMatch, matched);
                 checkpoint(meetingId, epoch, member.getId(), progress);
+                applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
             }
             List<String> questions = progress.questions;
             List<String> toMatch = progress.toMatch;
@@ -1471,6 +1535,7 @@ public class RoundtableV2Service {
                 lines.add(line);
                 checkpoint(meetingId, epoch, member.getId(), progress);
                 publishLive(meetingId, member, progress);
+                applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
             }
             rounds.add(roundRecord);
             progress.finishRound();
@@ -1479,6 +1544,19 @@ public class RoundtableV2Service {
         Map<Long, JSONObject> live = liveResearch.get(meetingId);
         if (live != null) live.remove(member.getId());
         return saved;
+    }
+
+    private void applyResearchInterventions(Long meetingId, Long epoch, JSONObject card, JSONArray shared,
+                                            JSONArray pool, AiMeetingMember member, ResearchProgress progress) {
+        JSONArray added = applyInterventions(meetingId, epoch, card, concat(pool, progress.own),
+                Map.of(), false, progress.boundary(member));
+        shared.addAll(added);
+        pool.addAll(added);
+        JSONArray allocated = concat(pool, progress.own);
+        progress.next[0] = Math.max(progress.next[0], maxIndex(allocated, "F"));
+        progress.next[1] = Math.max(progress.next[1], maxIndex(allocated, "L"));
+        progress.next[2] = Math.max(progress.next[2], maxIndex(allocated, "G"));
+        if (!added.isEmpty()) checkpoint(meetingId, epoch, member.getId(), progress);
     }
 
     private ResearchProgress loadProgress(Long meetingId, long memberId) {
@@ -1737,7 +1815,11 @@ public class RoundtableV2Service {
     }
 
     private static String answerPrompt(JSONObject card, JSONArray facts) {
-        StringBuilder sb = new StringBuilder(cardAndFacts(card, facts));
+        return answerPrompt(card, facts, Set.of());
+    }
+
+    private static String answerPrompt(JSONObject card, JSONArray facts, Set<String> addedAfterAnswer) {
+        StringBuilder sb = new StringBuilder(cardAndFacts(card, facts, addedAfterAnswer));
         if (outcomeOf(card) != null) {
             sb.append("\n结果题 OUTCOME 不选单个选项，而是在 probabilities 里给每个区间打概率（0–1，合计为 1），")
                     .append("例如 {\"questionId\":\"OUTCOME\",\"probabilities\":{\"A\":0.1,\"B\":0.2,\"C\":0.4,\"D\":0.2,\"E\":0.1},")
@@ -1769,6 +1851,10 @@ public class RoundtableV2Service {
     }
 
     private static String cardAndFacts(JSONObject card, JSONArray facts) {
+        return cardAndFacts(card, facts, Set.of());
+    }
+
+    private static String cardAndFacts(JSONObject card, JSONArray facts, Set<String> addedAfterAnswer) {
         StringBuilder sb = new StringBuilder();
         sb.append("【问题卡】\n议题：").append(card.getString("topic"));
         if (!blank(card.getString("horizon"))) sb.append("；展望期：").append(card.getString("horizon"));
@@ -1797,6 +1883,7 @@ public class RoundtableV2Service {
                 label += "，公司类数据验证期，不能单独作依据";
             }
             sb.append(fact.getString("id")).append(" [").append(label).append("] ");
+            if (addedAfterAnswer.contains(fact.getString("id"))) sb.append("【你作答之后由用户加入】 ");
             if ("G".equals(tier)) {
                 sb.append(fact.getString("question")).append("（未能核实）");
             } else {
@@ -2197,7 +2284,8 @@ public class RoundtableV2Service {
             return save(meetingId, kind, member.getId(), epoch, record);
         }
         String system = memberSystem(member) + "这是匿名再估：你能看到其他人选择的分布和交锋记录，但看不到是谁选的。只输出 JSON。";
-        String prompt = answerPrompt(card, facts) + "\n\n【再估任务】" + reestimateContext(card, answers, crossExams, redTeam, first)
+        String prompt = answerPrompt(card, facts, factsAddedAfterAnswer(meetingId, member.getId()))
+                + "\n\n【再估任务】" + reestimateContext(card, answers, crossExams, redTeam, first)
                 + humanNotes + "请重新作答全部子问题，格式同上；如果某题改了选项，在该题加 changeReason 说明原因。";
         String[] corpora = corpora(facts, card);
         Set<String> factIds = factIds(facts);
@@ -3662,6 +3750,22 @@ public class RoundtableV2Service {
             toMatch = null;
             matched = null;
             lines = new JSONArray();
+        }
+
+        private JSONObject boundary(AiMeetingMember member) {
+            int completedRound = round;
+            int completedQuestion = lines.size();
+            if (lines.isEmpty() && !rounds.isEmpty()) {
+                JSONObject last = rounds.getJSONObject(rounds.size() - 1);
+                completedRound = last.getIntValue("round");
+                completedQuestion = last.getJSONArray("questions").size();
+            }
+            String label = member.getMemberName() + (completedQuestion == 0 ? "取证开始前"
+                    : "第 " + completedRound + " 轮第 " + completedQuestion + " 题之后");
+            JSONObject boundary = interventionBoundary("research", member, label);
+            boundary.put("round", completedRound);
+            if (completedQuestion > 0) boundary.put("question", completedQuestion);
+            return boundary;
         }
 
         private JSONObject toResearchRecord(AiMeetingMember member) {

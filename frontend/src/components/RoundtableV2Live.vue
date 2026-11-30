@@ -17,7 +17,7 @@
         <template v-for="item in stream" :key="item.key">
           <details v-if="item.round != null" class="lv2-round" :open="item.inProgress">
             <summary>
-              <strong>{{ item.actor }}</strong> · 第 {{ item.round }} 轮 · {{ item.events.length }} 道
+              <strong>{{ item.actor }}</strong> · 第 {{ item.round }} 轮 · {{ item.questions }} 道
               <el-tag v-if="item.inProgress" size="small" type="warning" effect="plain">本轮尚未结束</el-tag>
             </summary>
             <LiveEvent v-for="(event, i) in item.events" :key="i" :event="event" />
@@ -83,14 +83,18 @@ onUnmounted(() => media?.removeEventListener('change', updateWidth))
 const stream = computed(() => {
   const items = []
   for (const [index, event] of props.live.events.entries()) {
-    if (event.phase === 'research' && event.round != null && ['search', 'reuse', 'lead'].includes(event.kind)) {
-      const key = `research:${event.actor}:${event.round}`
+    if (event.phase === 'research' && event.round != null
+      && (['search', 'reuse', 'lead'].includes(event.kind) || event.researchActor)) {
+      const actor = event.researchActor || event.actor
+      const key = `research:${actor}:${event.round}`
       let group = items.at(-1)
       if (group?.key !== key) {
-        group = { key, actor: event.actor, round: event.round, inProgress: event.inProgress, events: [] }
+        group = { key, actor, round: event.round, inProgress: event.inProgress, events: [], questions: 0 }
         items.push(group)
       }
       group.events.push(event)
+      group.inProgress ||= event.inProgress
+      if (['search', 'reuse', 'lead'].includes(event.kind)) group.questions++
     } else {
       items.push({ key: `event:${event.phase}:${event.kind}:${event.actor}:${index}`, event })
     }

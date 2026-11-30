@@ -857,3 +857,63 @@ test('a contested verdict shows who appealed and what the recheck found, and a d
   assert.equal(rows[0].appealText, '甲、乙提出异议：甲（页面不对）：说的是另一份订单。复核：原文核实，与第一次不一致')
   assert.equal(rows[1].appealText, '丙提出异议：丙（摘录不对应）：说的是另一期。复核：原文核实，维持原结论')
 })
+
+for (const type of ['FACT', 'SEARCH']) {
+  test(`${type}: queued status explains the question boundary and immediate idle boundary`, () => {
+    const view = buildRoundtableV2View({ issueCard: { subQuestions: [] }, interventions: [
+      { type, content: '新增产能', status: 'QUEUED' }
+    ] }, null)
+    const status = view.interventions[0].statusLabel
+    assert.match(status, /排队中/)
+    assert.match(status, /(?:当前|进行中|正在)[^；。]*题[^；。]*(?:之后|结束|完成)/)
+    assert.match(status, /(?:无人|没有[^；。]*议员)[^；。]*(?:取证|研究)[^；。]*(?:边界|环节)[^；。]*(?:立即|即刻|马上)/)
+  })
+
+  test(`${type}: an applied record displays its recorded boundary label and 已生效`, async () => {
+    const { appliedIntervention } = await import('./interventionTiming.fixture.mjs')
+    const item = appliedIntervention(type)
+    const view = buildRoundtableV2View({ issueCard: { subQuestions: [] }, interventions: [item] }, null)
+    const row = view.interventions[0]
+    assert.equal(row.applied, true)
+    assert.match(row.statusLabel, /已生效/)
+    assert.ok(row.statusLabel.includes(item.appliedAtBoundary.label), row.statusLabel)
+    assert.ok(row.resultText.includes(item.factIds[0]), row.resultText)
+  })
+}
+
+test('ASK: queued status still waits for every blind answer', () => {
+  const view = buildRoundtableV2View({ issueCard: { subQuestions: [] }, interventions: [
+    { type: 'ASK', targetName: '甲', content: '依据是什么？', status: 'QUEUED' }
+  ] }, null)
+  assert.match(view.interventions[0].statusLabel, /排队中.*(?:都|全部|所有|大家).*作答.*后/)
+  assert.doesNotMatch(view.interventions[0].statusLabel, /当前.*题|立即/)
+})
+
+test('the rendered intervention form explains FACT/SEARCH question boundaries and the unchanged ASK rule', async () => {
+  const { parse, compileScript } = await import('@vue/compiler-sfc')
+  const { createSSRApp } = await import('vue')
+  const { renderToString } = await import('@vue/server-renderer')
+  const { default: ElementPlus } = await import('element-plus')
+  const { interventionMeeting } = await import('./interventionTiming.fixture.mjs')
+  const source = readFileSync(new URL('../../../components/RoundtableV2Result.vue', import.meta.url), 'utf8')
+  const { descriptor } = parse(source)
+  // Compile the real form without a server or a DOM; resolve its existing module imports for Node.
+  const compiled = compileScript(descriptor, { id: 'intervention-form-test', inlineTemplate: true }).content
+    .replace(/from (['"])([^'"]+)\1/g, (_, quote, specifier) => {
+      const url = specifier.startsWith('@/')
+        ? new URL(`../../../${specifier.slice(2)}`, import.meta.url).href : import.meta.resolve(specifier)
+      return `from ${JSON.stringify(url)}`
+    })
+  const { default: Form } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+  const f = interventionMeeting()
+  const app = createSSRApp(Form, { view: buildRoundtableV2View(f.v2, null), members: f.meeting.members,
+    parts: ['intervention'], embedded: true })
+  app.use(ElementPlus)
+  const html = await renderToString(app)
+  const actions = html.match(/class="v2-intervene-actions"[\s\S]*?<\/div>/)?.[0]
+  assert.ok(actions, 'the intervention form renders its submit action and hint')
+  const hint = actions.replace(/<[^>]*>/g, '')
+  assert.match(hint, /(?:当前|进行中|正在)[^；。]*题[^；。]*(?:之后|结束|完成)/)
+  assert.match(hint, /(?:无人|没有[^；。]*议员)[^；。]*(?:取证|研究)[^；。]*(?:边界|环节)[^；。]*(?:立即|即刻|马上)/)
+  assert.match(hint, /提问[^。]*(?:大家|都|全部|所有)[^。]*作答[^。]*后/)
+})

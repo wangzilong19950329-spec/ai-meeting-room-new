@@ -1,4 +1,5 @@
 import { auditFlags, changeLines, CHECK_LABELS, plainFailure, roundtableContext } from './reportView.mjs'
+import { interventionView } from './roundtableV2View.mjs'
 
 const PHASE_LABELS = {
   card: '问题卡', base: '共享底稿取证', research: '自主取证', blind: '背靠背作答', informed: '对照上一版',
@@ -34,7 +35,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
     const rounds = research.rounds || []
     const done = rounds.reduce((sum, r) => sum + (r.questions || []).length, 0)
     const planned = done + rounds.reduce((sum, r) => sum + (r.pending || []).length, 0)
-    if (rounds.length) add({ kind: 'plan', actor, tag: '列出要查的题', phase: 'research',
+    if (rounds.length) add({ kind: 'plan', actor, memberId: research.memberId, tag: '列出要查的题', phase: 'research',
       text: `已列出 ${planned} 道题（分 ${rounds.length} 轮提出），已完成 ${done} 道` })
     for (const round of rounds) {
       const questions = round.questions || []
@@ -44,7 +45,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
         const tag = q.independentOf?.length ? '独立复搜' : { search: '取证', reuse: '复用', lead: '低置信线索' }[kind]
         add({ kind, actor, phase: 'research', tag: `${tag} ${index + 1}/${questions.length + (round.pending || []).length}`,
           text: stripTags(q.question), facts: [...(q.searched || q.reused || q.leads || [])],
-          round: round.round, inProgress,
+          memberId: research.memberId, round: round.round, question: index + 1, inProgress,
           detail: q.independentOf?.length ? `已有线索 ${q.independentOf.join('、')}，本题另行搜索核实。` : '' })
       })
     }
@@ -68,7 +69,7 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
       const before = previous.find(a => a.memberName === record.memberName)
       const fallback = phase === 'r2' ? '再估作答无效，沿用第 1 轮答案；原本的回复没有保存'
         : phase === 'informed' ? '对照作答无效，沿用盲答' : '再估作答无效，沿用首轮答案'
-      add({ kind: skipped ? 'fail' : kind, actor: memberName(record), phase,
+      add({ kind: skipped ? 'fail' : kind, actor: memberName(record), memberId: record.memberId, phase,
         tag: skipped ? `${PHASE_LABELS[phase]} · 未参加` : PHASE_LABELS[phase],
         text: skipped ? plainFailure(record.reason) || '未参加本阶段作答'
           : record.fallback ? fallback : phase === 'blind' ? choices(ctx, record)
@@ -106,9 +107,47 @@ export function buildRoundtableV2Live(v2, meeting, { modelNames = {} } = {}) {
     text: `${(v2.result.conclusions || []).length} 条结论、${(v2.result.disputes || []).length} 条分歧，按人数由程序算出。` })
 
   const current = currentStep(v2, status, events)
+  // Resolve all anchors before inserting, so record order cannot move an intervention to another question.
+  const insertions = new Map()
+  for (const item of v2.interventions || []) {
+    if (item.status !== 'APPLIED' || !['FACT', 'SEARCH'].includes(item.type)) continue
+    const boundary = item.appliedAtBoundary || { phase: item.stage === '议员作答之前' ? 'base' : 'blind' }
+    const at = interventionAnchor(events, boundary)
+    if (!insertions.has(at)) insertions.set(at, [])
+    insertions.get(at).push(interventionEvent(item, boundary.phase))
+  }
+  for (const [at, additions] of [...insertions].sort((a, b) => b[0] - a[0])) events.splice(at + 1, 0, ...additions)
   if (status.state === 'paused') add({ kind: 'pause', actor: '会议', tag: status.label,
     phase: events.at(-1)?.phase || 'card', text: status.reason || '手动暂停，没有记录原因' })
+  for (const item of v2.interventions || []) {
+    if (item.status === 'QUEUED') add(interventionEvent(item, events.at(-1)?.phase || 'card'))
+  }
   return { status, events, current, flags: auditFlags(ctx), tierOf: ctx.tierOf }
+}
+
+function interventionEvent(item, phase) {
+  const row = interventionView(item)
+  const boundary = item.appliedAtBoundary
+  return { kind: 'intervention', actor: '你', model: '', phase, tag: `${row.typeLabel} · ${row.statusLabel}`,
+    text: row.content, detail: row.resultText, facts: row.applied ? item.factIds || [] : [],
+    round: boundary?.round, researchActor: phase === 'research' ? boundary?.memberName : null }
+}
+
+function interventionAnchor(events, boundary) {
+  const before = boundary.beforeKind ? events.findIndex(e => e.phase === boundary.phase
+    && [boundary.beforeKind, 'fail'].includes(e.kind)) : -1
+  const at = events.findLastIndex((event, index) => {
+    if (event.phase !== boundary.phase || (before >= 0 && index >= before)) return false
+    if (boundary.memberId != null && event.memberId != null) {
+      if (event.memberId !== boundary.memberId) return false
+    } else if (boundary.memberName && event.actor !== boundary.memberName) return false
+    if (boundary.phase !== 'research') return true
+    return boundary.question == null ? event.kind === 'plan'
+      : event.round === boundary.round && event.question === boundary.question
+  })
+  if (at >= 0) return at
+  const phases = Object.keys(PHASE_LABELS)
+  return events.findLastIndex(event => phases.indexOf(event.phase) < phases.indexOf(boundary.phase))
 }
 
 function meetingStatus(meeting) {

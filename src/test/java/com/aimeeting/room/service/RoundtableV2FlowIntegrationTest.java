@@ -30,7 +30,9 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -671,6 +673,212 @@ class RoundtableV2FlowIntegrationTest {
         assertEquals(JSON.parseArray("[\"全球黄金ETF持仓是多少吨？\",\"央行最新黄金储备是多少吨？\"]"),
                 current.getJSONArray("pending"),
                 "pending includes the in-flight search and later planned questions, excluding completed lines");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FACT", "SEARCH"})
+    void interventionDuringResearchAppliesBeforeTheNextQuestionAndReachesEveryUnansweredMember(String type) {
+        Fixture fixture = interventionResearchFixture("甲", "介入前出货是多少？", "当前出货是多少？", "后续出货是多少？");
+        queueInterventionDuringSearch(fixture, type, "当前出货是多少？");
+        List<RoundtableV2ViewVO> beforeNextQuestion = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            beforeNextQuestion.add(fixture.service.view(meetingId));
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                    "后续自主取证出货同比增长23%");
+        }).when(fixture.reviewed).search(anyString(), eq("后续出货是多少？"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = fixture.service.view(meetingId);
+        assertNotNull(view.getResult(), "the fixture must finish the meeting");
+        assertEquals(1, beforeNextQuestion.size());
+        JSONObject applied = beforeNextQuestion.get(0).getInterventions().getJSONObject(0);
+        assertAll(
+                () -> assertEquals("APPLIED", applied.getString("status"), "applied before question k+1 starts"),
+                () -> assertResearchBoundary(applied, 21L, "甲", 1, 2, List.of()),
+                () -> assertTrue(memberPrompt(fixture, "divergence:甲").contains(INTERVENTION_FACT),
+                        "the researching member's blind answer must see the user fact"),
+                () -> assertTrue(memberPrompt(fixture, "divergence:乙").contains(INTERVENTION_FACT)),
+                () -> assertTrue(memberPrompt(fixture, "divergence:丙").contains(INTERVENTION_FACT)),
+                () -> assertTrue(fixture.memberPrompts.stream().filter(p -> p.startsWith("research_plan:甲|"))
+                        .skip(1).findFirst().orElseThrow().contains(INTERVENTION_FACT),
+                        "the next round is planned with the added shared fact"),
+                () -> assertUniqueInterventionFacts(view),
+                () -> assertTrue(memberPrompt(fixture, "divergence:甲").contains("后续自主取证出货同比增长23%")),
+                () -> assertFalse(memberPrompt(fixture, "reestimate:甲").contains(AFTER_ANSWER_MARK)),
+                () -> assertEquals(applied.getJSONArray("factIds"), view.getInterventions().getJSONObject(0).getJSONArray("factIds")));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FACT", "SEARCH"})
+    void interventionOnTheLastQuestionIsSharedBeforeTheNextRoundIsPlanned(String type) {
+        Fixture fixture = interventionResearchFixture("甲", "首轮出货是多少？");
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"首轮出货是多少？\"]}",
+                "{\"questions\":[\"当前出货是多少？\"]}", "{\"questions\":[]}")));
+        queueInterventionDuringSearch(fixture, type, "当前出货是多少？");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        List<String> plans = fixture.memberPrompts.stream().filter(p -> p.startsWith("research_plan:甲|")).toList();
+        assertEquals(3, plans.size());
+        assertAll(
+                () -> assertTrue(plans.get(2).contains(INTERVENTION_FACT), "the round after the last question sees the fact"),
+                () -> assertTrue(memberPrompt(fixture, "divergence:甲").contains(INTERVENTION_FACT)),
+                () -> assertResearchBoundary(fixture.service.view(meetingId).getInterventions().getJSONObject(0),
+                        21L, "甲", 2, 1, List.of()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FACT", "SEARCH"})
+    void onlyMembersWhoAlreadyAnsweredSeeTheUserFactMarkedInTheirReestimate(String type) {
+        Fixture fixture = interventionResearchFixture("乙", "当前出货是多少？", "后续出货是多少？");
+        queueInterventionDuringSearch(fixture, type, "当前出货是多少？");
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = fixture.service.view(meetingId);
+        assertNotNull(view.getResult());
+        String first = memberPrompt(fixture, "reestimate:甲");
+        String second = memberPrompt(fixture, "reestimate:乙");
+        assertAll(
+                () -> assertFalse(memberPrompt(fixture, "divergence:甲").contains(INTERVENTION_FACT)),
+                () -> assertTrue(memberPrompt(fixture, "divergence:乙").contains(INTERVENTION_FACT)),
+                () -> assertTrue(factLine(first, INTERVENTION_FACT).contains(AFTER_ANSWER_MARK),
+                        "the late fact itself is marked for the member who had answered"),
+                () -> assertFalse(factLine(first, "2025年营收：100亿元").contains(AFTER_ANSWER_MARK),
+                        "the marker must not label facts available before the answer"),
+                () -> assertFalse(factLine(second, INTERVENTION_FACT).contains(AFTER_ANSWER_MARK)),
+                () -> assertFalse(factLine(memberPrompt(fixture, "reestimate:丙"), INTERVENTION_FACT).contains(AFTER_ANSWER_MARK)),
+                () -> assertResearchBoundary(view.getInterventions().getJSONObject(0), 22L, "乙", 1, 1, List.of(21L)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"FACT", "SEARCH"})
+    void resumeAfterAMidResearchInterventionKeepsItsApplicationAndFactIds(String type) {
+        Fixture fixture = interventionResearchFixture("甲", "当前出货是多少？", "恢复后出货是多少？");
+        queueInterventionDuringSearch(fixture, type, "当前出货是多少？");
+        org.mockito.Mockito.doThrow(new MeetingReviewedEvidenceService.EvidenceRejected(
+                MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED))
+                .when(fixture.reviewed).search(anyString(), eq("恢复后出货是多少？"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        RoundtableV2ViewVO paused = fixture.service.view(meetingId);
+        assertTrue(paused.getAnswers().isEmpty(), "pause before the researching member answers");
+        JSONObject before = paused.getInterventions().getJSONObject(0);
+        assertEquals(1, researchOf(paused, "甲").getJSONArray("rounds").getJSONObject(0).getJSONArray("questions").size());
+
+        // Recreate the service so only stored interventions and the research checkpoint survive.
+        Fixture resumed = interventionResearchFixture("甲");
+        resumed.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = resumed.service.view(meetingId);
+        assertNotNull(view.getResult(), "the resumed meeting must finish");
+        assertEquals(1, view.getInterventions().size());
+        JSONObject after = view.getInterventions().getJSONObject(0);
+        assertAll(
+                () -> assertEquals("APPLIED", before.getString("status"), "applied before the pause"),
+                () -> assertResearchBoundary(before, 21L, "甲", 1, 1, List.of()),
+                () -> assertEquals("APPLIED", after.getString("status")),
+                () -> assertNotNull(before.getString("appliedAt")),
+                () -> assertEquals(before.getString("appliedAt"), after.getString("appliedAt"), "resume must not reapply"),
+                () -> assertEquals(before.getJSONObject("appliedAtBoundary"), after.getJSONObject("appliedAtBoundary")),
+                () -> assertEquals(before.getJSONArray("factIds"), after.getJSONArray("factIds")),
+                () -> assertEquals(before.getJSONArray("facts"), after.getJSONArray("facts")),
+                () -> assertUniqueInterventionFacts(view),
+                () -> assertTrue(memberPrompt(resumed, "divergence:甲").contains(INTERVENTION_FACT)),
+                () -> assertTrue(memberPrompt(resumed, "divergence:乙").contains(INTERVENTION_FACT)),
+                () -> assertTrue(memberPrompt(resumed, "divergence:甲").contains("当前自主取证出货同比增长21%")),
+                () -> assertTrue(memberPrompt(resumed, "divergence:甲").contains("最新季度出货同比增长20%")));
+        JSONArray questions = researchOf(view, "甲").getJSONArray("rounds").getJSONObject(0).getJSONArray("questions");
+        assertEquals(2, questions.size(), "the completed line is retained exactly once");
+        verify(resumed.reviewed, never()).search(anyString(), eq("当前出货是多少？"), anyString(), anyLong());
+        verify(resumed.reviewed, never()).search(anyString(), eq(INTERVENTION_SEARCH), anyString(), anyLong());
+    }
+
+    @Test
+    void askQueuedDuringResearchStillWaitsForEveryBlindAnswer() {
+        Fixture fixture = interventionResearchFixture("甲", "当前出货是多少？", "后续出货是多少？");
+        org.mockito.Mockito.doAnswer(invocation -> {
+            fixture.service.intervene(meetingId, intervention("ASK", "你为什么认为需求偏强？", null, 22L));
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                    "当前出货同比增长21%");
+        }).when(fixture.reviewed).search(anyString(), eq("当前出货是多少？"), anyString(), anyLong());
+        List<RoundtableV2ViewVO> beforeNextQuestion = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            beforeNextQuestion.add(fixture.service.view(meetingId));
+            assertFalse(fixture.calls.contains("human_reply:乙"), "ASK must not run at a research boundary");
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                    "后续出货同比增长23%");
+        }).when(fixture.reviewed).search(anyString(), eq("后续出货是多少？"), anyString(), anyLong());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(1, beforeNextQuestion.size());
+        assertEquals("QUEUED", beforeNextQuestion.get(0).getInterventions().getJSONObject(0).getString("status"));
+        assertTrue(fixture.calls.indexOf("human_reply:乙") > fixture.calls.indexOf("divergence:丙"), fixture.calls.toString());
+        assertEquals("APPLIED", fixture.service.view(meetingId).getInterventions().getJSONObject(0).getString("status"));
+        assertTrue(memberPrompt(fixture, "reestimate:甲").contains("你为什么认为需求偏强？"));
+    }
+
+    private static final String INTERVENTION_FACT = "用户新资料：供应商确认新增产能已经投产";
+    private static final String INTERVENTION_SEARCH = "供应商新增产能是否已经投产？";
+    private static final String AFTER_ANSWER_MARK = "【你作答之后由用户加入】";
+
+    private Fixture interventionResearchFixture(String memberName, String... questions) {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        for (String name : List.of("甲", "乙", "丙")) fixture.answers(name, agree);
+        fixture.researchReplies.put(memberName, new ArrayList<>(List.of(
+                JSON.toJSONString(Map.of("questions", List.of(questions))), "{\"questions\":[]}")));
+        for (AiMeetingMember member : fixture.members.selectByMeetingId(meetingId)) {
+            when(fixture.members.selectById(member.getId())).thenReturn(member);
+        }
+        return fixture;
+    }
+
+    private void queueInterventionDuringSearch(Fixture fixture, String type, String question) {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            JSONObject queued = fixture.service.intervene(meetingId, intervention(type,
+                    "FACT".equals(type) ? INTERVENTION_FACT : INTERVENTION_SEARCH, "供应商公告", null));
+            assertEquals("QUEUED", queued.getString("status"), "the in-flight question is not interrupted");
+            assertEquals("QUEUED", fixture.service.view(meetingId).getInterventions().getJSONObject(0).getString("status"));
+            return crossChecked(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                    "当前自主取证出货同比增长21%");
+        }).when(fixture.reviewed).search(anyString(), eq(question), anyString(), anyLong());
+        org.mockito.Mockito.doAnswer(invocation -> crossChecked(invocation.getArgument(0), invocation.getArgument(1),
+                invocation.getArgument(2), INTERVENTION_FACT))
+                .when(fixture.reviewed).search(anyString(), eq(INTERVENTION_SEARCH), anyString(), anyLong());
+    }
+
+    private static void assertResearchBoundary(JSONObject intervention, long memberId, String memberName,
+                                               int round, int question, List<Long> answeredMemberIds) {
+        // Public JSON contract: phase uses live-view keys; round and question are one-based within the member.
+        JSONObject boundary = intervention.getJSONObject("appliedAtBoundary");
+        assertNotNull(boundary, "an applied intervention must identify where it took effect");
+        assertAll(
+                () -> assertEquals("research", boundary.getString("phase")),
+                () -> assertEquals(memberId, boundary.getLongValue("memberId")),
+                () -> assertEquals(memberName, boundary.getString("memberName")),
+                () -> assertEquals(round, boundary.getIntValue("round")),
+                () -> assertEquals(question, boundary.getIntValue("question")),
+                () -> assertEquals(memberName + "第 " + round + " 轮第 " + question + " 题之后", boundary.getString("label")),
+                () -> assertEquals(answeredMemberIds, boundary.getJSONArray("answeredMemberIds").toJavaList(Long.class)));
+    }
+
+    private static void assertUniqueInterventionFacts(RoundtableV2ViewVO view) {
+        List<String> ids = view.getFacts().stream().map(item -> ((JSONObject) item).getString("id")).toList();
+        assertTrue(ids.stream().allMatch(id -> id != null && id.matches("[FLG]-[0-9]+")), ids.toString());
+        assertEquals(ids.size(), new java.util.HashSet<>(ids).size(), "all facts keep distinct ids: " + ids);
+        assertEquals(1, view.getFacts().stream().filter(item -> INTERVENTION_FACT.equals(
+                ((JSONObject) item).getString("statement"))).count(), "the intervention fact appears exactly once");
+    }
+
+    private static String factLine(String prompt, String statement) {
+        return prompt.lines().filter(line -> line.contains(statement)).findFirst()
+                .orElseThrow(() -> new AssertionError("fact missing from prompt: " + statement));
     }
 
     @Test

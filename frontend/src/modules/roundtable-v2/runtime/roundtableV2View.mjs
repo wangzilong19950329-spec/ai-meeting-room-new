@@ -289,19 +289,22 @@ function outcome(summary) {
   }
 }
 
+export const INTERVENTION_TIMING = '有议员在取证时，当前这道题查完之后生效；没有议员在取证时，下一个环节开始时马上生效'
+
 /** A user intervention: what was asked for, whether it has been applied yet, and what came of it. */
-function interventionView(item) {
+export function interventionView(item) {
   const typeLabel = item.type === 'FACT' ? '补充资料' : item.type === 'SEARCH' ? '追加取证' : `向「${item.targetName}」提问`
   const ids = item.factIds || []
   let statusLabel = '未处理'
   let resultText = item.note || ''
   if (item.status === 'APPLIED') {
-    statusLabel = item.stage ? `已处理（${item.stage}）` : '已处理'
+    statusLabel = item.appliedAtBoundary?.label ? `已生效（${item.appliedAtBoundary.label}）`
+      : item.stage ? `已处理（${item.stage}）` : '已处理'
     if (item.type === 'FACT') resultText = `已加入资料 ${ids.join('、')}`
     else if (item.type === 'SEARCH') resultText = ids.length && ids.every(id => id.startsWith('G-')) ? `未查到（${ids.join('、')}）` : `查到 ${ids.join('、')}`
     else resultText = item.reply || item.note || ''
   } else if (item.status === 'QUEUED') {
-    statusLabel = item.type === 'ASK' ? '排队中：等议员都作答后处理' : '排队中：下一个环节开始前处理'
+    statusLabel = item.type === 'ASK' ? '排队中：等议员都作答后处理' : `排队中：${INTERVENTION_TIMING}`
     resultText = ''
   }
   return { typeLabel, content: item.content, statusLabel, resultText, applied: item.status === 'APPLIED' }
