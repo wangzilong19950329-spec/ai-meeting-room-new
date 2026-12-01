@@ -87,6 +87,8 @@ public class ApiEvidenceSearch {
             + " \"operation\": \"none\",\n \"note\": \"口径说明\"}\n"
             + "需要用两个数据算出答案时（比如变化幅度），把两个数据按时间先后放进 components，operation 写 difference（后减前，单位不变）、"
             + "difference_bp（两个百分比相减后换算成基点）或 percent_change（(后/前-1)×100）；直接有答案时 operation 写 none。\n"
+            + "直接从原文取数时，直接答案和每个 component 都必须保留引文中的原始数字和单位，不要换算；"
+            + "difference、difference_bp、percent_change 的计算结果仍按上述运算规则填写。\n"
             + EvidenceCaliber.SOURCE_HINT
             + "引文必须从原文逐字复制，不要改写、翻译或补全。\n"
             + "尽量保留数据对应的日期：表格连同那一行的日期一起复制；原文未明确日期时，在 note 中说明不确定之处，不要自行补全。\n";

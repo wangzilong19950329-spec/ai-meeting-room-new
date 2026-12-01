@@ -355,6 +355,25 @@ class ApiEvidenceSearchReviewTest {
     }
 
     @Test
+    void extractionAndReviewRequireSourceNumbersAndUnitsWithoutConvertingQuotedFigures() {
+        JSONObject answer = amount("221", "百万美元", "股份回购", GROUP, PERIOD, quote("buyback"));
+        api.answers(answer, answer);
+        api.confirm(answer);
+
+        api.packet(buybackQuestion());
+
+        String instruction = "直接从原文取数时，直接答案和每个 component 都必须保留引文中的原始数字和单位，不要换算；"
+                + "difference、difference_bp、percent_change 的计算结果仍按上述运算规则填写。";
+        assertAll(
+                () -> assertTrue(api.prompt("a", "extract").contains(instruction),
+                        "A extraction must preserve quoted numbers and units, with computed results exempt"),
+                () -> assertTrue(api.prompt("b", "extract").contains(instruction),
+                        "B extraction must preserve quoted numbers and units, with computed results exempt"),
+                () -> assertTrue(api.prompt("b", "review").contains(instruction),
+                        "review must preserve quoted numbers and units, with computed results exempt"));
+    }
+
+    @Test
     void reviewerChecklistUsesPageMeaningAndIncludesEveryExperimentAndExistingCheck() {
         JSONObject answer = yieldAnswer(false, false);
         api.answers(answer, obj("answer", null, "reason", "未找到数据"));
