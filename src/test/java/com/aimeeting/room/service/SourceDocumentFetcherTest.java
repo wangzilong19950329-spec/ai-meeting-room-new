@@ -13,7 +13,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -64,6 +66,81 @@ class SourceDocumentFetcherTest {
                 .getBytes(StandardCharsets.UTF_8), 200);
 
         assertNull(new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + port + "/shell"));
+    }
+
+    @Test
+    void plainHttpRedirectsStillReadTheTargetPage() throws Exception {
+        int port = serve("/page", "text/html; charset=utf-8", ("<p>重定向后的正文" + FILLER + "</p>")
+                .getBytes(StandardCharsets.UTF_8), 200);
+        server.createContext("/redirect", exchange -> {
+            exchange.getResponseHeaders().add("Location", "/page");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+
+        String text = new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + port + "/redirect");
+
+        assertTrue(text != null && text.contains("重定向后的正文"), String.valueOf(text));
+    }
+
+    @Test
+    void aPolicyStillRejectsARedirectOutsideItsAllowedUrls() throws Exception {
+        AtomicInteger redirectReads = new AtomicInteger();
+        AtomicInteger targetReads = new AtomicInteger();
+        int port = serve("/unused", "text/html", new byte[]{1}, 200);
+        server.createContext("/redirect", exchange -> {
+            redirectReads.incrementAndGet();
+            exchange.getResponseHeaders().add("Location", "/blocked");
+            exchange.sendResponseHeaders(302, -1);
+            exchange.close();
+        });
+        server.createContext("/blocked", exchange -> {
+            targetReads.incrementAndGet();
+            exchange.sendResponseHeaders(200, -1);
+            exchange.close();
+        });
+        String url = "http://127.0.0.1:" + port + "/redirect";
+
+        String text = SourceDocumentFetcher.withPolicy(System.currentTimeMillis() + 5_000, url::equals,
+                () -> new SourceDocumentFetcher().fetchText(url));
+
+        assertNull(text);
+        assertEquals(1, redirectReads.get());
+        assertEquals(0, targetReads.get());
+    }
+
+    @Test
+    void aDeclaredBodyAboveTwentyMiBIsStillRejected() throws Exception {
+        byte[] body = "x".repeat(20 * 1024 * 1024 + 1).getBytes(StandardCharsets.UTF_8);
+        int port = serve("/oversized", "text/html; charset=utf-8", body, 200);
+
+        assertNull(new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + port + "/oversized"));
+    }
+
+    @Test
+    void aBodyAtTheTwentyMiBLimitIsStillAccepted() throws Exception {
+        byte[] body = "x".repeat(20 * 1024 * 1024).getBytes(StandardCharsets.UTF_8);
+        int port = serve("/at-limit", "text/html; charset=utf-8", body, 200);
+
+        String text = new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + port + "/at-limit");
+
+        assertTrue(text != null && text.length() == body.length, "The existing twenty MiB limit must not shrink");
+    }
+
+    @Test
+    void aChunkedBodyAboveTwentyMiBIsStillRejected() throws Exception {
+        int port = serve("/unused", "text/html", new byte[]{1}, 200);
+        server.createContext("/oversized", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, 0);
+            byte[] block = "x".repeat(1024).getBytes(StandardCharsets.UTF_8);
+            try (OutputStream out = exchange.getResponseBody()) {
+                for (int i = 0; i < 20 * 1024; i++) out.write(block);
+                out.write('x');
+            }
+        });
+
+        assertNull(new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + port + "/oversized"));
     }
 
     private int serve(String path, String contentType, byte[] body, int status) throws Exception {

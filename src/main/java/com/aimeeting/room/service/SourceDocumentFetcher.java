@@ -12,8 +12,12 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.jsoup.Jsoup;
 import org.springframework.stereotype.Component;
 
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.security.GeneralSecurityException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -32,11 +36,24 @@ public class SourceDocumentFetcher {
     private static final int MIN_TEXT = 200;
     private static final ThreadLocal<FetchPolicy> POLICY = new ThreadLocal<>();
 
-    private final OkHttpClient client = new OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(40, TimeUnit.SECONDS)
-            .callTimeout(60, TimeUnit.SECONDS)
-            .build();
+    private final OkHttpClient client = createClient();
+
+    private static OkHttpClient createClient() {
+        try {
+            X509TrustManager trustManager = SourceDocumentTrustManager.create();
+            SSLContext tls = SSLContext.getInstance("TLS");
+            tls.init(null, new TrustManager[]{trustManager}, null);
+            // JSSE and OkHttp share the same roots; hostname verification remains OkHttp's default.
+            return new OkHttpClient.Builder()
+                    .sslSocketFactory(tls.getSocketFactory(), trustManager)
+                    .connectTimeout(15, TimeUnit.SECONDS)
+                    .readTimeout(40, TimeUnit.SECONDS)
+                    .callTimeout(60, TimeUnit.SECONDS)
+                    .build();
+        } catch (GeneralSecurityException failure) {
+            throw new IllegalStateException("无法初始化原文抓取的 TLS 配置", failure);
+        }
+    }
 
     public String fetchText(String url) {
         Request request = new Request.Builder().url(url)
