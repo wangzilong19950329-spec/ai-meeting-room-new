@@ -22,6 +22,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -487,7 +490,7 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
-    void evidenceThatAlreadyExistsIsReusedInsteadOfSearchedAgain() {
+    void similarQuestionsFromDifferentMembersAreEachSearchedWithoutAMatcher() {
         Fixture fixture = new Fixture();
         String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
         fixture.answers("甲", agree);
@@ -497,48 +500,104 @@ class RoundtableV2FlowIntegrationTest {
                 "{\"questions\":[\"最新季度出货同比增速是多少？\"]}", "{\"questions\":[]}")));
         fixture.researchReplies.put("乙", new ArrayList<>(List.of(
                 "{\"questions\":[\"上一季度出货量增长了多少？\"]}", "{\"questions\":[]}")));
-        // 甲's question matches nothing yet; 乙's differently worded question is answered by 甲's new F-2.
+        // A match would skip the second search, even though its question text differs.
         fixture.matchReplies.add("{\"matches\":[]}");
         fixture.matchReplies.add("{\"matches\":[{\"index\":1,\"factIds\":[\"F-2\"]}]}");
 
         fixture.service.run(meetingId, EPOCH);
 
-        verify(fixture.reviewed, times(1)).search(anyString(), org.mockito.ArgumentMatchers.contains("出货"),
-                anyString(), anyLong());
+        assertAll(
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("最新季度出货同比增速是多少？"),
+                        anyString(), anyLong()),
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("上一季度出货量增长了多少？"),
+                        anyString(), anyLong()),
+                () -> assertFalse(fixture.calls.stream().anyMatch(call -> call.startsWith(MeetingCallContext.RESEARCH_MATCH + ":")),
+                        fixture.calls.toString()));
         assertTrue(memberPrompt(fixture, "divergence:乙").contains("出货同比增长20%"));
         assertTrue(!memberPrompt(fixture, "divergence:丙").contains("出货同比增长20%"));
     }
 
-    // A low-confidence fact someone else found is a lead, not an answer: the member sees it and decides whether to
-    // search for itself. A verified fact is still reused.
     @Test
-    void aLowConfidenceMatchIsALeadTheMemberMaySearchAgainWhileAVerifiedMatchIsReused() {
+    void lowConfidenceAndVerifiedFactsNeverReplaceTheMembersPlannedSearches() {
         Fixture fixture = new Fixture();
+        when(fixture.reviewed.search(anyString(), eq("目前订单规模有多大？"), anyString(), anyLong())).thenAnswer(invocation ->
+                provisional(invocation.getArgument(0), invocation.getArgument(1), invocation.getArgument(2),
+                        "本次独立取证的订单规模81亿"));
         String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
         fixture.answers("甲", agree);
         fixture.answers("乙", agree);
         fixture.answers("丙", agree);
         fixture.researchReplies.put("甲", new ArrayList<>(List.of(
-                "{\"questions\":[\"最新订单规模是多少？\",\"2025年营收是多少？\"]}",
-                "{\"questions\":[\"最新订单规模是多少？\"]}",
+                "{\"questions\":[\"目前订单规模有多大？\",\"2025年营收总额是多少？\"]}",
+                "{\"questions\":[\"目前订单规模有多大？\"]}",
                 "{\"questions\":[]}")));
         fixture.matchReplies.add("{\"matches\":[{\"index\":1,\"factIds\":[\"L-1\"]},{\"index\":2,\"factIds\":[\"F-1\"]}]}");
 
         fixture.service.run(meetingId, EPOCH);
 
-        // The base fact L-1 did not come through this search; the one search is 甲's own, made after seeing the lead.
-        verify(fixture.reviewed, times(1)).search(anyString(), org.mockito.ArgumentMatchers.contains("订单规模"),
-                anyString(), anyLong());
         JSONArray rounds = researchOf(controller.getRoundtableV2(meetingId).getData(), "甲").getJSONArray("rounds");
         JSONArray first = rounds.getJSONObject(0).getJSONArray("questions");
-        assertEquals(List.of("L-1"), first.getJSONObject(0).getJSONArray("leads").toJavaList(String.class), first.toJSONString());
-        assertTrue(first.getJSONObject(0).get("reused") == null, first.toJSONString());
-        assertEquals(List.of("F-1"), first.getJSONObject(1).getJSONArray("reused").toJavaList(String.class));
-        JSONObject again = rounds.getJSONObject(1).getJSONArray("questions").getJSONObject(0);
-        assertEquals(List.of("L-1"), again.getJSONArray("independentOf").toJavaList(String.class), again.toJSONString());
-        assertFalse(again.getJSONArray("searched").isEmpty(), again.toJSONString());
         List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
-        assertTrue(plans.get(1).contains("【低置信线索（未核原文）】") && plans.get(1).contains("最新订单规模是多少？ → L-1"), plans.get(1));
+        assertAll(
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("目前订单规模有多大？"), anyString(), anyLong()),
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("2025年营收总额是多少？"), anyString(), anyLong()),
+                () -> verify(fixture.reviewed, times(2)).search(anyString(), org.mockito.ArgumentMatchers.contains("订单规模"),
+                        anyString(), anyLong()),
+                () -> assertEquals(1, rounds.size(), "a repeated exact question is already asked"),
+                () -> assertEquals(2, first.size()),
+                () -> assertSearchedOnly(first.getJSONObject(0)),
+                () -> assertSearchedOnly(first.getJSONObject(1)),
+                () -> assertFalse(plans.get(1).contains("【低置信线索（未核原文）】"), plans.get(1)),
+                () -> assertTrue(plans.get(1).contains("待核验的订单规模80亿") && plans.get(1).contains("2025年营收：100亿元")
+                                && plans.get(1).contains("本次独立取证的订单规模81亿"),
+                        "the member still sees the shared base and its own findings"),
+                () -> assertFalse(fixture.calls.stream().anyMatch(call -> call.startsWith(MeetingCallContext.RESEARCH_MATCH + ":")),
+                        fixture.calls.toString()));
+    }
+
+    private static void assertSearchedOnly(JSONObject line) {
+        assertAll(
+                () -> assertTrue(line.getJSONArray("searched") != null && !line.getJSONArray("searched").isEmpty(), line.toJSONString()),
+                () -> assertFalse(line.containsKey("reused"), line.toJSONString()),
+                () -> assertFalse(line.containsKey("leads"), line.toJSONString()),
+                () -> assertFalse(line.containsKey("independentOf"), line.toJSONString()));
+    }
+
+    @Test
+    void theSameExactQuestionInOneMeetingUsesItsStoredLedgerResult() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        for (String name : List.of("甲", "乙", "丙")) fixture.answers(name, agree);
+        String question = "最新季度出货同比增速是多少？";
+        for (String name : List.of("甲", "乙")) fixture.researchReplies.put(name, new ArrayList<>(List.of(
+                "{\"questions\":[\"" + question + "\"]}", "{\"questions\":[]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        verify(fixture.reviewed, times(1)).search(anyString(), eq(question), anyString(), anyLong());
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        for (String name : List.of("甲", "乙")) {
+            assertSearchedOnly(researchOf(view, name).getJSONArray("rounds")
+                    .getJSONObject(0).getJSONArray("questions").getJSONObject(0));
+            assertTrue(memberPrompt(fixture, "divergence:" + name).contains("出货同比增长20%"));
+        }
+        assertFalse(fixture.calls.stream().anyMatch(call -> call.startsWith(MeetingCallContext.RESEARCH_MATCH + ":")),
+                fixture.calls.toString());
+    }
+
+    @Test
+    void roundtableGivesEveryBaseAndMemberEvidenceQuestionTwentyMinutes() {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        for (String name : List.of("甲", "乙", "丙")) fixture.answers(name, agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新季度出货同比增速是多少？\"]}", "{\"questions\":[]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        ArgumentCaptor<Long> timeout = ArgumentCaptor.forClass(Long.class);
+        verify(fixture.reviewed, times(4)).search(anyString(), anyString(), anyString(), timeout.capture());
+        assertEquals(List.of(1_200_000L, 1_200_000L, 1_200_000L, 1_200_000L), timeout.getAllValues());
     }
 
     private static JSONObject researchOf(RoundtableV2ViewVO view, String memberName) {
@@ -1076,7 +1135,7 @@ class RoundtableV2FlowIntegrationTest {
     }
 
     @Test
-    void aResumeKeepsTheRoundsMatchesAndLeadsInsteadOfJudgingThemAgain() {
+    void aResumeKeepsCompletedSearchesWithoutMatchingOrIssuingOldFactLeads() {
         Fixture fixture = new Fixture();
         String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
         fixture.answers("甲", agree);
@@ -1095,20 +1154,59 @@ class RoundtableV2FlowIntegrationTest {
         fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
         fixture.service.run(meetingId, EPOCH);
 
-        // Round 1's match is not asked for again, and round 2 is planned knowing L-1 is only a lead.
-        assertEquals(1, fixture.calls.stream().filter((MeetingCallContext.RESEARCH_MATCH + ":管理员")::equals).count(),
-                fixture.calls.toString());
         List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
-        assertEquals(3, plans.size(), fixture.calls.toString());
-        assertTrue(plans.get(1).contains("【低置信线索（未核原文）】") && plans.get(1).contains("最新订单规模是多少？ → L-1"),
-                plans.get(1));
         JSONArray rounds = researchOf(controller.getRoundtableV2(meetingId).getData(), "甲").getJSONArray("rounds");
         JSONArray first = rounds.getJSONObject(0).getJSONArray("questions");
         assertEquals(3, first.size(), first.toJSONString());
-        assertEquals(List.of("L-1"), first.getJSONObject(0).getJSONArray("leads").toJavaList(String.class), first.toJSONString());
-        assertEquals(List.of("F-1"), first.getJSONObject(1).getJSONArray("reused").toJavaList(String.class), first.toJSONString());
-        JSONObject again = rounds.getJSONObject(1).getJSONArray("questions").getJSONObject(0);
-        assertEquals(List.of("L-1"), again.getJSONArray("independentOf").toJavaList(String.class), again.toJSONString());
+        assertAll(
+                () -> assertEquals(0, fixture.calls.stream().filter((MeetingCallContext.RESEARCH_MATCH + ":管理员")::equals).count(),
+                        fixture.calls.toString()),
+                () -> assertEquals(2, plans.size(), "the already searched question does not create a third plan"),
+                () -> assertFalse(plans.get(1).contains("【低置信线索（未核原文）】"), plans.get(1)),
+                () -> assertSearchedOnly(first.getJSONObject(0)),
+                () -> assertSearchedOnly(first.getJSONObject(1)),
+                () -> assertSearchedOnly(first.getJSONObject(2)),
+                () -> assertEquals(1, rounds.size()),
+                () -> verify(fixture.reviewed, times(8)).search(anyString(), org.mockito.ArgumentMatchers.contains("ETF"),
+                        anyString(), anyLong()));
+    }
+
+    @Test
+    void anOldCheckpointSearchesPendingVerifiedAndLowConfidenceMatchesOnResume() throws IOException {
+        Fixture fixture = new Fixture();
+        String agree = answer("A", "营收稳健", "F-1", "A", "需求偏强", "L-1");
+        for (String name : List.of("甲", "乙", "丙")) fixture.answers(name, agree);
+        JSONObject legacy = JSON.parseObject(Files.readString(Path.of(
+                "src/test/resources/fixtures/research-legacy-c4.json")));
+        records.insert(record(meetingId, "ISSUE_CARD", legacy.getJSONObject("issueCard").toJSONString()));
+        records.insert(record(meetingId, "FACT_BASE", JSON.toJSONString(legacy.getJSONArray("facts").subList(0, 2))));
+        JSONObject checkpoint = legacy.getJSONObject("checkpoint");
+        var stored = record(meetingId, "RESEARCH_PROGRESS", checkpoint.toJSONString());
+        stored.setMemberId(21L);
+        records.insert(stored);
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONArray rounds = researchOf(view, "甲").getJSONArray("rounds");
+        JSONArray resumed = rounds.getJSONObject(1).getJSONArray("questions");
+        assertAll(
+                () -> assertEquals(checkpoint.getJSONArray("rounds").getJSONObject(0), rounds.getJSONObject(0),
+                        "historical completed lines are not rewritten"),
+                () -> assertEquals(checkpoint.getJSONArray("lines").getJSONObject(0), resumed.getJSONObject(0),
+                        "a completed line in the current round is also retained"),
+                () -> verify(fixture.reviewed, never()).search(anyString(), eq("最新订单规模是多少？"), anyString(), anyLong()),
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("2025年营收总额是多少？"), eq("2026-12-01"), anyLong()),
+                () -> verify(fixture.reviewed, times(1)).search(anyString(), eq("目前订单规模有多大？"), eq("2026-12-01"), anyLong()),
+                () -> assertEquals(3, resumed.size()),
+                () -> assertSearchedOnly(resumed.getJSONObject(1)),
+                () -> assertSearchedOnly(resumed.getJSONObject(2)),
+                () -> assertTrue(memberPrompt(fixture, "divergence:甲").contains("独立核实订单规模81亿元"),
+                        "the checkpoint's own findings stay visible"),
+                () -> assertEquals(1, fixture.calls.stream().filter("research_plan:甲"::equals).count(),
+                        "only the next round is planned; stored pending questions are kept"),
+                () -> assertFalse(fixture.calls.stream().anyMatch(call -> call.startsWith(MeetingCallContext.RESEARCH_MATCH + ":")),
+                        fixture.calls.toString()));
     }
 
     @Test

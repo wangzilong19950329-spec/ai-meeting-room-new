@@ -18,9 +18,8 @@ import java.util.regex.Pattern;
 
 /**
  * The program's own check of one model's answer against the pages the program fetched. Every quote must be in its
- * page word for word, every figure in its quote, a computed change must come out the same, and every dated figure
- * must be dated by the text itself: its quote, else the nearest earlier date in its paragraph, else (prose only) a
- * page published that day. The model's own word on any of these is never taken.
+ * page word for word, every figure in its quote, and supported arithmetic must come out the same.
+ * Date support and unit doubts are hints for the reviewing model, which judges the source's meaning.
  */
 final class SourceQuoteCheck {
     static final String VERIFIED = "VERIFIED";
@@ -98,16 +97,23 @@ final class SourceQuoteCheck {
     static final class Result {
         final String status;
         final List<String> problems;
+        final List<String> hints;
         final List<Double> values;
 
         private Result(String status, List<String> problems, List<Double> values) {
+            this(status, problems, values, List.of());
+        }
+
+        private Result(String status, List<String> problems, List<Double> values, List<String> hints) {
             this.status = status;
             this.problems = problems;
+            this.hints = hints;
             this.values = values;
         }
     }
 
     static Result verify(String question, String asOf, JSONObject extraction, List<Page> pages) {
+        question = EvidenceCaliber.questionText(question);
         JSONObject answer = extraction == null ? null : extraction.getJSONObject("answer");
         if (answer == null) {
             String reason = extraction == null ? "" : String.valueOf(extraction.getString("reason"));
@@ -118,8 +124,15 @@ final class SourceQuoteCheck {
         Map<String, Page> byId = new HashMap<>();
         for (Page page : pages) byId.put(page.id, page);
         List<String> problems = new ArrayList<>();
+        List<String> hints = new ArrayList<>();
+        JSONObject caliber = answer.getJSONObject("caliber");
+        String unitHint = caliber == null ? null : EvidenceCaliber.unitHint(answer.getString("unit"), caliber.getString("unit"));
+        if (unitHint != null) hints.add(unitHint);
         String operation = extraction.getString("operation") == null ? "none" : extraction.getString("operation").trim();
         JSONArray components = extraction.getJSONArray("components");
+        if (!"none".equals(operation) && (components == null || components.isEmpty())) {
+            problems.add("operation needs two components");
+        }
         String target = targetDate(question);
         Set<String> answerDates;
         if ("none".equals(operation) || components == null || components.isEmpty()) {
@@ -138,10 +151,12 @@ final class SourceQuoteCheck {
             }
             answerDates = fieldDates(answer.getString("period"));
             if (target != null && answerDates.contains(target) && !targetBacked) {
-                problems.add("date " + target + " not backed by any quote or page date");
+                hints.add("date " + target + " not backed by any quote or page date");
             }
         } else {
             List<Double> figures = new ArrayList<>();
+            boolean supported = List.of("difference", "difference_bp", "percent_change").contains(operation);
+            boolean convertible = true;
             for (int i = 0; i < components.size(); i++) {
                 JSONObject component = components.getJSONObject(i);
                 String what = "component " + (i + 1);
@@ -156,16 +171,32 @@ final class SourceQuoteCheck {
                 }
                 for (String date : fieldDates(component.getString("date"))) {
                     if (!dateBacked(date, component.getString("quote"), page)) {
-                        problems.add(what + " date " + date + " not backed by its quote or page date");
+                        hints.add(what + " date " + date + " not backed by its quote or page date");
                     }
                 }
-                figures.add(figure.get(0));
+                double value = figure.get(0);
+                if (supported && component.getJSONObject("caliber") != null) {
+                    JSONObject first = components.getJSONObject(0).getJSONObject("caliber");
+                    String targetUnit = "difference_bp".equals(operation) ? "%"
+                            : "difference".equals(operation) ? answer.getString("unit")
+                            : first == null ? null : first.getString("unit");
+                    List<Double> converted = EvidenceCaliber.convert(List.of(value),
+                            component.getJSONObject("caliber").getString("unit"), targetUnit);
+                    if (converted == null) {
+                        hints.add("变化端点单位无法换算：" + component.getJSONObject("caliber").getString("unit")
+                                + " 与 " + targetUnit + "，请复核运算和数量级");
+                        convertible = false;
+                    } else value = converted.get(0);
+                }
+                figures.add(value);
             }
             if (figures.size() >= 2) {
                 Double computed = compute(operation, figures.get(0), figures.get(figures.size() - 1));
-                if (computed == null) {
-                    problems.add("unknown operation " + operation);
-                } else {
+                if (!supported) {
+                    hints.add("unknown operation " + operation);
+                } else if (computed == null) {
+                    problems.add("percent_change has a zero divisor");
+                } else if (convertible) {
                     double tolerance = Math.max(0.6 * Math.pow(10, -decimals(answer.getString("value"))),
                             0.005 * Math.abs(values.get(0)));
                     if (Math.abs(computed - values.get(0)) > tolerance) {
@@ -184,26 +215,39 @@ final class SourceQuoteCheck {
                 if (date.compareTo(asOf) > 0) problems.add("the latest published figure is dated " + date + ", after " + asOf);
             }
         }
-        if (!problems.isEmpty()) return new Result(FAILED, problems, values);
+        if (!problems.isEmpty()) return new Result(FAILED, problems, values, hints);
+        if ("none".equals(operation) && components != null) {
+            for (int i = 0; i < components.size(); i++) {
+                JSONObject component = components.getJSONObject(i);
+                checkQuote(byId, component.getString("page"), component.getString("quote"), asOf,
+                        "component " + (i + 1), problems);
+                List<Double> figures = values(component.getString("value"));
+                if (figures.isEmpty()) problems.add("component " + (i + 1) + " has no number");
+                for (double value : figures) {
+                    if (!inQuote(value, component.getString("quote"))) problems.add("数字 " + value + " 不在自己的原文引文中");
+                }
+            }
+            if (!problems.isEmpty()) return new Result(FAILED, problems, values, hints);
+        }
         if (LATEST.equals(type) && ("none".equals(operation) || components == null || components.isEmpty())) {
             Span span = Span.of(answer.getString("period"), answer.getString("statement"));
             String asked = askedSpan(question);
             if (asked != null && span != null && span.kind != null && !asked.equals(span.kind)) {
                 return new Result(CALIBER, List.of("asked a " + asked + ", the figure covers a " + span.kind
-                        + " (" + span.start + ".." + span.end + ")"), values);
+                        + " (" + span.start + ".." + span.end + ")"), values, hints);
             }
             LocalDate due = nextReleaseDue(question, asked, span);
             if (due != null && due.isBefore(LocalDate.parse(asOf))) {
                 return new Result(STALE, List.of("the latest figure ends " + span.end
-                        + "; by the release cycle a newer one was due by " + due), values);
+                        + "; by the release cycle a newer one was due by " + due), values, hints);
             }
         }
         // The latest published figure or a named forecast is for its own period, not for the 截至 day.
-        if (LATEST.equals(type) || FORECAST.equals(type)) return new Result(VERIFIED, List.of(), values);
+        if (LATEST.equals(type) || FORECAST.equals(type)) return new Result(VERIFIED, List.of(), values, hints);
         if (target != null && !answerDates.contains(target)) {
-            return new Result(NEAR_DATE, List.of("asked " + target + ", answer dated " + answerDates), values);
+            return new Result(NEAR_DATE, List.of("asked " + target + ", answer dated " + answerDates), values, hints);
         }
-        return new Result(VERIFIED, List.of(), values);
+        return new Result(VERIFIED, List.of(), values, hints);
     }
 
     private static Page checkQuote(Map<String, Page> byId, String pageId, String text, String asOf, String what,
@@ -522,7 +566,8 @@ final class SourceQuoteCheck {
     /** Within the unit's tolerance or 1%, after reading percentage points as basis points when the other is in bp. */
     static boolean agree(List<Double> a, String unitA, List<Double> b, String unitB) {
         String familyA = family(unitA);
-        List<Double> converted = convert(b, family(unitB), familyA);
+        List<Double> converted = EvidenceCaliber.convert(b, unitB, unitA);
+        if (converted == null) converted = convert(b, family(unitB), familyA);
         if (a == null || converted == null) return false;
         double tolerance = TOLERANCE.getOrDefault(familyA, 0.0);
         // A range on one side (-10.45 to -10.44) agrees with a single figure inside it.

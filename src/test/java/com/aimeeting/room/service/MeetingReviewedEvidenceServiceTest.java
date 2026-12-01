@@ -4,15 +4,27 @@ import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.sun.net.httpserver.HttpServer;
+import okhttp3.OkHttpClient;
+import org.mockito.ArgumentCaptor;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
 
 class MeetingReviewedEvidenceServiceTest {
     private static JSONObject packet(String status, String requestId) {
@@ -271,5 +283,121 @@ class MeetingReviewedEvidenceServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void theApiAcceptsAndForwardsATwentyMinuteQuestionBudget() {
+        ApiEvidenceSearch api = mock(ApiEvidenceSearch.class);
+        when(api.search(anyString(), anyString(), anyString(), anyLong())).thenReturn(apiPacket("CROSS_CHECKED"));
+        MeetingReviewedEvidenceService service = apiService(api);
+
+        var accepted = assertDoesNotThrow(() -> service.search("meeting-a", "美国9月CPI同比", "2026-10-25", 1_200_000L));
+
+        assertEquals("CROSS_CHECKED", accepted.packet.getString("status"));
+        verify(api).search("meeting-a", "美国9月CPI同比", "2026-10-25", 1_200_000L);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"api", "n8n"})
+    void aBudgetOverTwentyMinutesIsRefusedBeforeDispatch(String provider) throws Exception {
+        AtomicInteger posts = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/webhook", exchange -> {
+            posts.incrementAndGet();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            ApiEvidenceSearch api = mock(ApiEvidenceSearch.class);
+            MeetingReviewedEvidenceService service = new MeetingReviewedEvidenceService(true,
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/webhook", "local-test-token");
+            ReflectionTestUtils.setField(service, "provider", provider);
+            ReflectionTestUtils.setField(service, "apiSearch", api);
+
+            assertEquals("REVIEWED_SEARCH_TIMEOUT_INVALID", assertThrows(MeetingReviewedEvidenceService.EvidenceRejected.class,
+                    () -> service.search("meeting-a", "美国9月CPI同比", "2026-10-25", 1_200_001L)).getMessage());
+
+            assertEquals(0, posts.get());
+            verifyNoInteractions(api);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void bothDefaultSearchOverloadsGiveTheApiTwentyMinutes() {
+        ApiEvidenceSearch api = mock(ApiEvidenceSearch.class);
+        when(api.search(anyString(), anyString(), anyString(), anyLong())).thenAnswer(call -> {
+            JSONObject response = apiPacket("CROSS_CHECKED");
+            response.put("requestId", call.getArgument(0));
+            response.put("asOf", call.getArgument(2));
+            return response;
+        });
+        MeetingReviewedEvidenceService service = apiService(api);
+
+        assertEquals("CROSS_CHECKED", service.search("meeting-a", "美国9月CPI同比", "2026-10-25").packet.getString("status"));
+        assertEquals("CROSS_CHECKED", service.search("美国9月CPI同比").packet.getString("status"));
+
+        ArgumentCaptor<Long> timeout = ArgumentCaptor.forClass(Long.class);
+        verify(api, times(2)).search(anyString(), eq("美国9月CPI同比"), anyString(), timeout.capture());
+        assertEquals(List.of(1_200_000L, 1_200_000L), timeout.getAllValues());
+    }
+
+    @Test
+    void theBaseWebhookClientAllowsTwentyMinutesForTheWholeQuestion() {
+        MeetingReviewedEvidenceService service = new MeetingReviewedEvidenceService(true,
+                "http://127.0.0.1:1/unused", "local-test-token");
+        OkHttpClient client = (OkHttpClient) ReflectionTestUtils.getField(service, "client");
+
+        assertAll(
+                () -> assertEquals(1_200_000, client.readTimeoutMillis()),
+                () -> assertEquals(1_200_000, client.callTimeoutMillis()),
+                () -> assertEquals(10_000, client.connectTimeoutMillis()));
+    }
+
+    @Test
+    void theWebhookAcceptsTwentyMinutesAndUsesItForReadAndCallTimeouts() throws Exception {
+        AtomicReference<JSONObject> submitted = new AtomicReference<>();
+        AtomicInteger readTimeout = new AtomicInteger();
+        AtomicLong callTimeout = new AtomicLong();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/webhook", exchange -> {
+            JSONObject request = JSON.parseObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            submitted.set(request);
+            byte[] bytes = packet("CROSS_CHECKED", request.getString("requestId")).toJSONString().getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (var output = exchange.getResponseBody()) { output.write(bytes); }
+        });
+        server.start();
+        try {
+            MeetingReviewedEvidenceService service = new MeetingReviewedEvidenceService(true,
+                    "http://127.0.0.1:" + server.getAddress().getPort() + "/webhook", "local-test-token");
+            OkHttpClient client = (OkHttpClient) ReflectionTestUtils.getField(service, "client");
+            ReflectionTestUtils.setField(service, "client", client.newBuilder().addInterceptor(chain -> {
+                readTimeout.set(chain.readTimeoutMillis());
+                callTimeout.set(TimeUnit.NANOSECONDS.toMillis(chain.call().timeout().timeoutNanos()));
+                return chain.proceed(chain.request());
+            }).build());
+
+            var accepted = assertDoesNotThrow(() -> service.search("meeting-c4", "联合国宪章签署年份", "2026-12-01", 1_200_000L));
+
+            assertAll(
+                    () -> assertEquals("CROSS_CHECKED", accepted.packet.getString("status")),
+                    () -> assertEquals("meeting-c4", submitted.get().getString("requestId")),
+                    () -> assertEquals("联合国宪章签署年份", submitted.get().getString("question")),
+                    () -> assertEquals("2026-12-01", submitted.get().getString("asOf")),
+                    () -> assertEquals(1_200_000, readTimeout.get()),
+                    () -> assertEquals(1_200_000L, callTimeout.get()));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static MeetingReviewedEvidenceService apiService(ApiEvidenceSearch api) {
+        MeetingReviewedEvidenceService service = new MeetingReviewedEvidenceService(true, "http://127.0.0.1:1/unused", "");
+        ReflectionTestUtils.setField(service, "provider", "api");
+        ReflectionTestUtils.setField(service, "apiSearch", api);
+        return service;
     }
 }

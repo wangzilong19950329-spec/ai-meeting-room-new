@@ -564,7 +564,7 @@ public class MeetingDebateService {
         if (remaining < 1000) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected("ROUND_SEARCH_DEADLINE_EXCEEDED");
         }
-        return Math.min(TimeUnit.MINUTES.toMillis(13), remaining);
+        return Math.min(TimeUnit.MINUTES.toMillis(20), remaining);
     }
 
     private Integer requireReviewedMeetingStatus(Long meetingId) {

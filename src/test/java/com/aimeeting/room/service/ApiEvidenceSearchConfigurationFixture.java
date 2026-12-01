@@ -92,9 +92,13 @@ final class ApiEvidenceSearchConfigurationFixture implements AutoCloseable {
             if (prompt.contains("写 1–3 条搜索词")) {
                 reply = new JSONObject().fluentPut("queries", List.of(a ? QUERY_A : QUERY_B)).toJSONString();
             } else if (prompt.contains("用来找一手来源或更新的一期")) {
-                reply = "{\"queries\":[]}";
+                reply = new JSONObject().fluentPut("queries", List.of(QUERY_B)).toJSONString();
             } else if (prompt.contains("逐项检查")) {
-                reply = "{\"verdict\":\"UNSURE\",\"answer\":null,\"reason\":\"原文不足\"}";
+                reply = new JSONObject().fluentPut("verdict", "CONFIRM").fluentPut("reason", "原文支持同一天的收盘数值")
+                        .fluentPut("answer", Map.of("value", "101.811", "unit", "点", "period", "2026-10-23",
+                                "statement", "10月23日美元指数收于101.811"))
+                        .fluentPut("quotes", List.of(Map.of("page", "P2", "text", QUOTE_B)))
+                        .fluentPut("components", List.of()).fluentPut("operation", "none").toJSONString();
             } else {
                 reply = new JSONObject().fluentPut("answer", Map.of("value", "101.811", "unit", "点",
                                 "period", "2026-10-23", "statement", "10月23日美元指数收于101.811"))

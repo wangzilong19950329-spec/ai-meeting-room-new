@@ -434,6 +434,33 @@ class MeetingDebateReviewedLedgerIntegrationTest {
         assertEquals(null, MeetingCallContext.current());
     }
 
+    @Test
+    void aFreshLegacyDebateGivesEachEvidenceQuestionTwentyMinutes() {
+        Fixture fixture = new Fixture();
+        fixture.reviewSuccess();
+
+        assertEquals(1, fixture.newDebateService().executeDebateRound(meetingId, 1).size());
+
+        ArgumentCaptor<Long> timeout = ArgumentCaptor.forClass(Long.class);
+        verify(fixture.reviewed).search(anyString(), anyString(), anyString(), timeout.capture());
+        assertEquals(1_200_000L, timeout.getValue());
+    }
+
+    @Test
+    void theTwentyMinuteQuestionLimitStillHonorsAShorterRemainingRoundBudget() {
+        Fixture fixture = new Fixture();
+        fixture.reviewSuccess();
+        MeetingDebateService service = fixture.newDebateService();
+        ReflectionTestUtils.setField(service, "reviewedRoundBudgetMinutes", 1);
+
+        assertEquals(1, service.executeDebateRound(meetingId, 1).size());
+
+        ArgumentCaptor<Long> timeout = ArgumentCaptor.forClass(Long.class);
+        verify(fixture.reviewed).search(anyString(), anyString(), anyString(), timeout.capture());
+        assertTrue(timeout.getValue() >= 1000L && timeout.getValue() <= 60_000L,
+                "the question cannot outlive the round's remaining budget: " + timeout.getValue());
+    }
+
     private static ChatResult speech(String reply) {
         return new ChatResult("{\"q\":[],\"e\":[]}\n==REPLY==\n" + reply);
     }

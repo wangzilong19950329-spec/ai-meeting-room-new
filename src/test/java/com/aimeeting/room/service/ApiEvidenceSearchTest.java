@@ -123,16 +123,19 @@ class ApiEvidenceSearchTest {
     }
 
     @Test
-    void twoModelsQuotingTheSameFigureFromTheirOwnPagesMakeAFactAndEveryRequestIsSummarised() {
+    void twoModelsQuotingTheSameFigureFromTheirOwnPagesNeedReviewAndEveryRequestIsSummarised() {
         api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
-        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"),
+                review("CONFIRM", "原文支持同一天的收盘数值", "101.811", QUOTE)));
 
         JSONObject packet = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
         assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
-        assertEquals("INDEPENDENT", packet.getJSONArray("claims").getJSONObject(0).getString("agreement"));
-        assertFalse(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("逐项检查")),
-                "agreement from two different pages needs no review");
+        JSONObject review = packet.getJSONObject("audit").getJSONObject("sides").getJSONObject("B").getJSONObject("review");
+        assertTrue(review != null, "different pages require an audited review");
+        assertEquals("CONFIRM", review.getString("verdict"));
+        assertTrue(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("逐项检查")),
+                "agreement from two different pages still needs review");
         assertTrue(api.prompts.get("gpt-5.6-luna").stream().anyMatch(prompt -> prompt.contains("起止日期")),
                 "the answer gives the span its figure covers");
         MeetingReviewedEvidenceService.ReviewedEvidence accepted =
@@ -204,7 +207,8 @@ class ApiEvidenceSearchTest {
     @Test
     void aCompanyFigureBothModelsAgreeOnIsHeldAsALeadUntilTheTrialEnds() {
         api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
-        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"), null));
+        api.replies.put("gpt-5.6-luna", model(answer("101.811", WIRE_QUOTE, "P2"),
+                review("CONFIRM", "原文支持同一天的收盘数值", "101.811", QUOTE)));
         String company = "【当日】【公司】截至2026-10-23收盘，美元指数（DXY）收盘水平是多少？";
 
         JSONObject held = search().search("meeting-a", company, ASOF, 60_000);

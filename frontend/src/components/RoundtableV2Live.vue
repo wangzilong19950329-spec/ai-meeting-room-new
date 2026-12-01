@@ -52,7 +52,16 @@
               <el-button :disabled="cardDraft.subQuestions.length >= 4" @click="addCardQuestion">添加子问题</el-button>
               <h3>取证题</h3>
               <div v-for="(_, index) in cardDraft.evidenceQuestions" :key="index" class="lv2-edit-row">
-                <el-input v-model="cardDraft.evidenceQuestions[index]" :value="cardDraft.evidenceQuestions[index]" type="textarea" :rows="2" :aria-label="`取证题 ${index + 1}`" />
+                <template v-if="typeof cardDraft.evidenceQuestions[index] === 'object'">
+                  <div>
+                    <el-input v-model="cardDraft.evidenceQuestions[index].question" :value="cardDraft.evidenceQuestions[index].question" type="textarea" :rows="2" :aria-label="`取证题 ${index + 1}`" />
+                    <el-form-item v-for="(label, field) in caliberLabels" :key="field" :label="label">
+                      <el-input v-model="cardDraft.evidenceQuestions[index].caliber[field]" :aria-label="`取证题 ${index + 1} ${label}`" />
+                    </el-form-item>
+                    <el-checkbox v-model="cardDraft.evidenceQuestions[index].caliber.sameSeries">变化两端使用同一序列或工具</el-checkbox>
+                  </div>
+                </template>
+                <el-input v-else v-model="cardDraft.evidenceQuestions[index]" :value="cardDraft.evidenceQuestions[index]" type="textarea" :rows="2" :aria-label="`取证题 ${index + 1}`" />
                 <el-button @click="cardDraft.evidenceQuestions.splice(index, 1)">删除取证题</el-button>
               </div>
               <el-button :disabled="cardDraft.evidenceQuestions.length >= 8" @click="cardDraft.evidenceQuestions.push('')">添加取证题</el-button>
@@ -129,10 +138,14 @@ const props = defineProps({
 })
 const emit = defineEmits(['intervene', 'confirm-card'])
 const cardDraft = ref(null)
+const caliberLabels = { metric: '指标定义', unit: '单位', currency: '币种', scope: '实体或分部', period: '日期或期间', series: '序列', instrument: '工具' }
 const copyCard = card => JSON.parse(JSON.stringify(card))
 function editCard() {
   cardDraft.value = copyCard(props.live.cardGate.card)
   cardDraft.value.evidenceQuestions ||= []
+  for (const question of cardDraft.value.evidenceQuestions) {
+    if (question && typeof question === 'object') question.caliber ||= {}
+  }
 }
 function confirmDraft() {
   if (!props.cardGateLoading && cardDraft.value) emit('confirm-card', { card: copyCard(cardDraft.value) })

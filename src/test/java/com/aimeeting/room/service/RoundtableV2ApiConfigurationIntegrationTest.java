@@ -225,7 +225,7 @@ class RoundtableV2ApiConfigurationIntegrationTest {
         assertAll(
                 () -> assertNotEquals(5, rooms.selectById(id).getStatus()),
                 () -> assertNull(runs.selectByMeetingId(id).getBlockedReason()),
-                () -> assertEquals(4, api.searches.get(), "two questions each searched by both sides"),
+                () -> assertEquals(6, api.searches.get(), "two questions each searched by both sides and the reviewer"),
                 () -> assertEquals(2, v2.view(id).getFacts().size()),
                 () -> assertTrue(v2.view(id).getFacts().stream()
                         .allMatch(raw -> "F".equals(((JSONObject) raw).getString("tier")))));
@@ -301,7 +301,7 @@ class RoundtableV2ApiConfigurationIntegrationTest {
         assertAll(
                 () -> assertNotEquals(5, rooms.selectById(id).getStatus()),
                 () -> assertNull(runs.selectByMeetingId(id).getBlockedReason()),
-                () -> assertEquals(4, api.searches.get()),
+                () -> assertEquals(6, api.searches.get()),
                 () -> assertEquals(0, api.webhooks.get()),
                 () -> assertEquals(2, v2.view(id).getFacts().size()),
                 () -> assertTrue(v2.view(id).getFacts().stream()

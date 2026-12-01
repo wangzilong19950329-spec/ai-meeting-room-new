@@ -134,7 +134,7 @@ public class RoundtableV2Service {
     private static final int MAX_CROSS_EXAMS = 2;
 
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
-    private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(13);
+    private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(20);
     /** Pre-meeting facts live in round 0 of the reviewed-search ledger. */
     private static final int FACT_BASE_ROUND = 0;
     /** Which trial a hand check counts toward; changing what is held or accepted starts a new trial with a fresh count. */
@@ -1540,12 +1540,13 @@ public class RoundtableV2Service {
                 .append("证据不足时由议员在理由里说明，程序会标出证据不足的共识。\n");
         sb.append("再列出不超过 8 道需要联网核实的取证题，每题只问一个可以核实的事实，多空两方面都要覆盖；")
                 .append("只问截至日期前已经公开的信息，不要问尚未发布的数据（例如还没披露的财报）。\n")
-                .append(QUESTION_TYPES).append("\n");
+                .append(QUESTION_TYPES).append("\n").append(EvidenceCaliber.QUESTION_HINT);
         sb.append("如果有合适的参照类（过去的类似情况），写在 referenceClass，否则写 null。\n");
         sb.append(domainHints);
         sb.append("把展望期折算成交易日数写在 horizonTradingDays（20–250，三个月约 60）。\n");
         sb.append("只输出 JSON：{\"topic\":\"\",\"horizon\":\"\",\"horizonTradingDays\":60,\"subQuestions\":[{\"id\":\"Q1\",\"title\":\"\",")
-                .append("\"options\":[{\"id\":\"A\",\"label\":\"\"}]}],\"evidenceQuestions\":[\"\"],\"referenceClass\":null")
+                .append("\"options\":[{\"id\":\"A\",\"label\":\"\"}]}],\"evidenceQuestions\":[")
+                .append(EvidenceCaliber.QUESTION_FORMAT).append("],\"referenceClass\":null")
                 .append(domainFields).append("}");
         return sb.toString();
     }
@@ -1584,7 +1585,7 @@ public class RoundtableV2Service {
         if (evidenceQuestions != null) {
             if (evidenceQuestions.size() > 8) return "取证题不能超过 8 道";
             for (Object question : evidenceQuestions) {
-                if (!(question instanceof String) || blank((String) question)) return "取证题不能为空";
+                if (blank(EvidenceCaliber.questionText(EvidenceCaliber.request(question)))) return "取证题不能为空";
             }
         }
         return null;
@@ -1624,7 +1625,7 @@ public class RoundtableV2Service {
         }
         for (Object item : card.getJSONArray("evidenceQuestions")) {
             if (activeRoom(meetingId, epoch) == null) return null;
-            String question = (String) item;
+            String question = EvidenceCaliber.request(item);
             MeetingReviewedEvidenceService.ReviewedEvidence evidence;
             try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.EVIDENCE_SEARCH)) {
                 evidence = resolveEvidence(meetingId, asOf, question);
@@ -1778,9 +1779,11 @@ public class RoundtableV2Service {
         JSONObject fact = new JSONObject(true);
         fact.put("id", id);
         fact.put("tier", tier);
-        fact.put("question", question);
+        fact.put("question", EvidenceCaliber.questionText(question));
+        if (EvidenceCaliber.questionCaliber(question) != null) fact.put("questionCaliber", EvidenceCaliber.questionCaliber(question));
         fact.put("statement", claim.getString("statement"));
-        for (String key : List.of("value", "unit", "period", "scope", "limitation", "confidenceScore", "agreement")) {
+        for (String key : List.of("value", "unit", "period", "scope", "limitation", "confidenceScore", "agreement",
+                "caliber", "components", "rejectedComponents", "originalStatement", "operation")) {
             if (claim.get(key) != null) fact.put(key, claim.get(key));
         }
         JSONArray sources = claim.getJSONArray("sourceUrls");
@@ -1794,7 +1797,7 @@ public class RoundtableV2Service {
         JSONObject fact = new JSONObject(true);
         fact.put("id", "G-" + index);
         fact.put("tier", "G");
-        fact.put("question", question);
+        EvidenceCaliber.putQuestion(fact, question);
         fact.put("reason", reason);
         return fact;
     }
@@ -1834,11 +1837,8 @@ public class RoundtableV2Service {
     // ---- P2a each member's own research ----
 
     /**
-     * Before answering, a member asks for whatever its lens still needs, as many questions as it wants, for up
-     * to three rounds. A question an existing verified fact (any member's) answers reuses it. One that only a
-     * low-confidence fact answers gets that fact as a lead: the member sees it, may rely on it as low-confidence,
-     * or asks the same question again to search for itself. The rest go through reviewed search. Returns null when
-     * the meeting stopped.
+     * Each planned member question goes through reviewed search, for up to three rounds.
+     * Returns null when the meeting stopped.
      */
     private JSONObject research(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
                                 AiMeetingMember member) {
@@ -1852,7 +1852,6 @@ public class RoundtableV2Service {
         JSONArray own = progress.own;
         List<String> visible = progress.visible;
         List<String> asked = progress.asked;
-        Map<String, List<String>> leads = progress.leads;
         JSONArray rounds = progress.rounds;
         int[] next = progress.next;
         for (int round = progress.round; round <= MAX_RESEARCH_ROUNDS; round++) {
@@ -1867,7 +1866,7 @@ public class RoundtableV2Service {
                 }
                 List<String> questions;
                 try {
-                    questions = researchQuestions(meetingId, card, seen, asked, leads, member);
+                    questions = researchQuestions(meetingId, card, seen, asked, member);
                 } catch (ModelUnavailable unavailable) {
                     // Not stored: answering will hit the same failure and the meeting decides there; a resume retries.
                     return researchRecord(member, rounds, own, visible);
@@ -1877,19 +1876,11 @@ public class RoundtableV2Service {
                     break;
                 }
                 asked.addAll(questions);
-                // A lead asked again is searched as asked: matching it would only find the same lead.
-                List<String> toMatch = new ArrayList<>();
-                for (String question : questions) if (!leads.containsKey(question)) toMatch.add(question);
-                Map<Integer, List<String>> matched = toMatch.isEmpty() ? Map.of() : matchExisting(meetingId, concat(pool, own), toMatch);
-                progress.plan(round, questions, toMatch, matched);
+                progress.plan(round, questions);
                 checkpoint(meetingId, epoch, member.getId(), progress);
                 applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
             }
             List<String> questions = progress.questions;
-            List<String> toMatch = progress.toMatch;
-            Map<Integer, List<String>> matched = progress.matched;
-            Map<String, JSONObject> byId = new HashMap<>();
-            for (Object item : concat(pool, own)) byId.put(((JSONObject) item).getString("id"), (JSONObject) item);
             JSONArray lines = progress.lines;
             JSONObject roundRecord = new JSONObject(true);
             roundRecord.put("round", round);
@@ -1898,31 +1889,16 @@ public class RoundtableV2Service {
             for (int i = lines.size(); i < questions.size(); i++) {
                 String question = questions.get(i);
                 JSONObject line = new JSONObject(true);
-                line.put("question", question);
-                List<String> leadIds = leads.remove(question);
-                List<String> reused = leadIds != null ? null : matched.get(toMatch.indexOf(question) + 1);
-                boolean lowConfidence = reused != null
-                        && reused.stream().anyMatch(id -> "L".equals(byId.get(id) == null ? null : byId.get(id).getString("tier")));
-                if (reused != null && lowConfidence) {
-                    line.put("leads", reused);
-                    for (String id : reused) if (!visible.contains(id)) visible.add(id);
-                    leads.put(question, reused);
-                    asked.remove(question);
-                } else if (reused != null) {
-                    line.put("reused", reused);
-                    for (String id : reused) if (!visible.contains(id)) visible.add(id);
-                } else {
-                    if (activeRoom(meetingId, epoch) == null) return null;
-                    JSONArray found = searchFor(meetingId, card, question, member.getMemberName(), member.getId(), next);
-                    own.addAll(found);
-                    JSONArray ids = new JSONArray();
-                    for (Object item : found) {
-                        ids.add(((JSONObject) item).getString("id"));
-                        visible.add(((JSONObject) item).getString("id"));
-                    }
-                    line.put("searched", ids);
-                    if (leadIds != null) line.put("independentOf", leadIds);
+                EvidenceCaliber.putQuestion(line, question);
+                if (activeRoom(meetingId, epoch) == null) return null;
+                JSONArray found = searchFor(meetingId, card, question, member.getMemberName(), member.getId(), next);
+                own.addAll(found);
+                JSONArray ids = new JSONArray();
+                for (Object item : found) {
+                    ids.add(((JSONObject) item).getString("id"));
+                    visible.add(((JSONObject) item).getString("id"));
                 }
+                line.put("searched", ids);
                 lines.add(line);
                 checkpoint(meetingId, epoch, member.getId(), progress);
                 publishLive(meetingId, member, progress);
@@ -1984,22 +1960,16 @@ public class RoundtableV2Service {
     }
 
     private List<String> researchQuestions(Long meetingId, JSONObject card, JSONArray seen, List<String> asked,
-                                           Map<String, List<String>> leads, AiMeetingMember member) {
+                                           AiMeetingMember member) {
         seen = currentFacts(meetingId, seen);
         String system = memberSystem(member) + "作答之前，你可以按自己的分析视角自行查资料。只输出 JSON。";
         StringBuilder prompt = new StringBuilder(cardAndFacts(card, seen));
         if (!asked.isEmpty()) prompt.append("\n【你已经查过的问题】\n").append(String.join("\n", asked)).append("\n");
-        if (!leads.isEmpty()) {
-            prompt.append("\n【低置信线索（未核原文）】下面的问题已有别人找到的低置信资料（见事实底稿），可以直接引用并按低置信对待；")
-                    .append("如果要独立核实，就把这个问题原样再提一次，会重新搜索：\n");
-            for (Map.Entry<String, List<String>> lead : leads.entrySet()) {
-                prompt.append(lead.getKey()).append(" → ").append(String.join("、", lead.getValue())).append("\n");
-            }
-        }
         prompt.append("\n【查资料】从你的分析视角出发，为了回答上面的子问题，你还需要查哪些资料？需要多少就列多少；")
                 .append("每题只问一个可以核实的事实，只问截至日期前已经公开的信息，不要重复上面已有的资料和你查过的问题。")
-                .append(QUESTION_TYPES)
-                .append("已经足够就返回空数组。只输出 JSON：{\"questions\":[\"\"]}");
+                .append(QUESTION_TYPES).append(EvidenceCaliber.QUESTION_HINT)
+                .append("已经足够就返回空数组。只输出 JSON：{\"questions\":[")
+                .append(EvidenceCaliber.QUESTION_FORMAT).append("]}");
         String reply;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.RESEARCH_PLAN)) {
@@ -2009,62 +1979,12 @@ public class RoundtableV2Service {
         JSONArray list = root == null ? null : root.getJSONArray("questions");
         List<String> questions = new ArrayList<>();
         for (int i = 0; list != null && i < list.size(); i++) {
-            String question = list.getString(i);
+            String question = EvidenceCaliber.request(list.get(i));
             if (!blank(question) && !asked.contains(question.trim()) && !questions.contains(question.trim())) {
                 questions.add(question.trim());
             }
         }
         return questions;
-    }
-
-    /**
-     * Which new questions an existing verified or low-confidence fact already answers, by 1-based index. The
-     * judgment is strict and only accepts ids of real F/L facts; anything doubtful is searched.
-     */
-    private Map<Integer, List<String>> matchExisting(Long meetingId, JSONArray pool, List<String> questions) {
-        Map<String, JSONObject> usable = new LinkedHashMap<>();
-        for (Object item : pool) {
-            JSONObject fact = (JSONObject) item;
-            String tier = fact.getString("tier");
-            if (("F".equals(tier) || "L".equals(tier)) && !blank(fact.getString("statement"))) {
-                usable.put(fact.getString("id"), fact);
-            }
-        }
-        Map<Integer, List<String>> matches = new LinkedHashMap<>();
-        if (usable.isEmpty()) return matches;
-        StringBuilder prompt = new StringBuilder("【现有资料】\n");
-        for (JSONObject fact : usable.values()) {
-            prompt.append(fact.getString("id")).append("：").append(fact.getString("statement")).append("\n");
-        }
-        prompt.append("\n【新问题】\n");
-        for (int i = 0; i < questions.size(); i++) prompt.append(i + 1).append(". ").append(questions.get(i)).append("\n");
-        prompt.append("\n对每个新问题，判断现有资料里是否已经有能直接回答它的事实：必须包含所问的具体数值、日期或名称，")
-                .append("而且时间口径一致。只有完全能回答才列出编号；拿不准就不要列。只输出 JSON：")
-                .append("{\"matches\":[{\"index\":1,\"factIds\":[\"F-1\"]}]}");
-        String system = "你是本场会议的资料管理员，只判断现有资料是否已经能直接回答新问题，不回答问题本身。只输出 JSON。";
-        String reply;
-        try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.RESEARCH_MATCH)) {
-            reply = strictCall(orchestrator.resolveMeetingModelType(meetingId), system, prompt.toString());
-        } catch (RuntimeException unavailable) {
-            return matches;  // Without a judgment everything is searched: slower, never less accurate.
-        }
-        JSONObject root = parseObject(reply);
-        JSONArray list = root == null ? null : root.getJSONArray("matches");
-        for (int i = 0; list != null && i < list.size(); i++) {
-            JSONObject match = list.getJSONObject(i);
-            if (match == null) continue;
-            int index = match.getIntValue("index");
-            JSONArray ids = match.getJSONArray("factIds");
-            if (index < 1 || index > questions.size() || ids == null || ids.isEmpty()) continue;
-            List<String> valid = new ArrayList<>();
-            boolean allReal = true;
-            for (Object id : ids) {
-                if (usable.containsKey(String.valueOf(id))) valid.add(String.valueOf(id));
-                else allReal = false;
-            }
-            if (allReal && !valid.isEmpty()) matches.put(index, valid);
-        }
-        return matches;
     }
 
     /** Reviewed search for one member question; new facts continue the meeting's F/L/G numbering. */
@@ -2089,7 +2009,7 @@ public class RoundtableV2Service {
         return found;
     }
 
-    /** What a member answers from: the shared base, its own research and the facts reused for its questions. */
+    /** Shared facts and the member's research, including visibility stored by older meetings. */
     private static JSONArray visibleFacts(JSONArray shared, JSONArray pool, JSONObject research) {
         JSONArray visible = new JSONArray();
         visible.addAll(shared);
@@ -3345,7 +3265,8 @@ public class RoundtableV2Service {
             }
             // A source check compares a claim with a page; it cannot tell that one model's figure answers the question.
             if (CodexSourceVerifier.VERIFIED.equals(status) && !copy.getBooleanValue("singleModel")
-                    && !copy.getBooleanValue("heldForReview")) {
+                    && !copy.getBooleanValue("heldForReview") && copy.getJSONObject("caliber") == null
+                    && copy.getJSONObject("questionCaliber") == null) {
                 copy.put("statement", check.getString("statement"));
                 for (String key : List.of("value", "unit", "period", "scope")) copy.remove(key);
                 copy.remove("confidenceScore");
@@ -3388,6 +3309,13 @@ public class RoundtableV2Service {
         version.put("source", check.getString("sourceUrl"));
         version.put("corrects", fact.getString("id"));
         version.put("sourceCheck", verified);
+        if (fact.getJSONObject("caliber") != null || fact.getJSONObject("questionCaliber") != null) {
+            version.put("tier", "L");
+            version.put("singleModel", true);
+            version.put("questionCaliber", fact.getJSONObject("questionCaliber") == null
+                    ? fact.getJSONObject("caliber") : fact.getJSONObject("questionCaliber"));
+            version.put("limitation", "原文给出了另一种说法，尚未按问题口径逐个核对数字");
+        }
         return version;
     }
 
@@ -4160,9 +4088,7 @@ public class RoundtableV2Service {
     }
 
     /**
-     * One member's research so far: the finished rounds, what they found and showed the member, the next fact
-     * numbers, and the round in flight with its planned questions, their match against existing facts and the lines
-     * already done. A resume restores exactly this, so it goes on as if the pause had not happened.
+     * Completed research and the questions still to search after a resume.
      */
     private static final class ResearchProgress {
         private int round = 1;
@@ -4170,42 +4096,33 @@ public class RoundtableV2Service {
         private final JSONArray own;
         private final List<String> visible;
         private final List<String> asked;
-        private final Map<String, List<String>> leads;
         private final int[] next;
         /** Null between rounds, when the next round still has to be planned. */
         private List<String> questions;
-        private List<String> toMatch;
-        private Map<Integer, List<String>> matched;
         private JSONArray lines = new JSONArray();
 
-        private ResearchProgress(JSONArray rounds, JSONArray own, List<String> visible, List<String> asked,
-                                 Map<String, List<String>> leads, int[] next) {
+        private ResearchProgress(JSONArray rounds, JSONArray own, List<String> visible, List<String> asked, int[] next) {
             this.rounds = rounds;
             this.own = own;
             this.visible = visible;
             this.asked = asked;
-            this.leads = leads;
             this.next = next;
         }
 
         private static ResearchProgress start(int facts, int leads, int gaps) {
             return new ResearchProgress(new JSONArray(), new JSONArray(), new ArrayList<>(), new ArrayList<>(),
-                    new LinkedHashMap<>(), new int[]{facts, leads, gaps});
+                    new int[]{facts, leads, gaps});
         }
 
-        private void plan(int round, List<String> questions, List<String> toMatch, Map<Integer, List<String>> matched) {
+        private void plan(int round, List<String> questions) {
             this.round = round;
             this.questions = questions;
-            this.toMatch = toMatch;
-            this.matched = matched;
             this.lines = new JSONArray();
         }
 
         private void finishRound() {
             round++;
             questions = null;
-            toMatch = null;
-            matched = null;
             lines = new JSONArray();
         }
 
@@ -4233,7 +4150,7 @@ public class RoundtableV2Service {
                 current.put("round", round);
                 current.put("questions", lines);
                 JSONArray pending = new JSONArray();
-                for (int i = lines.size(); i < questions.size(); i++) pending.add(questions.get(i));
+                for (int i = lines.size(); i < questions.size(); i++) pending.add(EvidenceCaliber.questionText(questions.get(i)));
                 current.put("pending", pending);
                 soFar.add(current);
             }
@@ -4249,40 +4166,23 @@ public class RoundtableV2Service {
             json.put("own", own);
             json.put("visible", visible);
             json.put("asked", asked);
-            json.put("leads", leads);
             json.put("next", next);
             json.put("questions", questions);
-            json.put("toMatch", toMatch);
-            if (matched != null) {
-                JSONObject byIndex = new JSONObject(true);
-                for (Map.Entry<Integer, List<String>> entry : matched.entrySet()) byIndex.put(String.valueOf(entry.getKey()), entry.getValue());
-                json.put("matched", byIndex);
-            }
             json.put("lines", lines);
             return json;
         }
 
         private static ResearchProgress from(JSONObject json) {
             if (json == null) return null;
-            Map<String, List<String>> leads = new LinkedHashMap<>();
-            JSONObject storedLeads = json.getJSONObject("leads");
-            if (storedLeads != null) {
-                for (String question : storedLeads.keySet()) leads.put(question, strings(storedLeads.getJSONArray(question)));
-            }
             JSONArray next = json.getJSONArray("next");
             ResearchProgress progress = new ResearchProgress(orEmpty(json.getJSONArray("rounds")),
                     orEmpty(json.getJSONArray("own")), strings(json.getJSONArray("visible")),
-                    strings(json.getJSONArray("asked")), leads,
+                    strings(json.getJSONArray("asked")),
                     new int[]{next.getIntValue(0), next.getIntValue(1), next.getIntValue(2)});
             progress.round = json.getIntValue("round");
             JSONArray questions = json.getJSONArray("questions");
             if (questions != null) {
-                Map<Integer, List<String>> matched = new LinkedHashMap<>();
-                JSONObject storedMatches = json.getJSONObject("matched");
-                if (storedMatches != null) {
-                    for (String index : storedMatches.keySet()) matched.put(Integer.valueOf(index), strings(storedMatches.getJSONArray(index)));
-                }
-                progress.plan(progress.round, strings(questions), strings(json.getJSONArray("toMatch")), matched);
+                progress.plan(progress.round, strings(questions));
                 progress.lines = orEmpty(json.getJSONArray("lines"));
             }
             return progress;

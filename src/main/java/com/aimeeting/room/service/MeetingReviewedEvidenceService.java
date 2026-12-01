@@ -56,8 +56,8 @@ public class MeetingReviewedEvidenceService {
         this.token = token;
         this.client = new OkHttpClient.Builder()
                 .connectTimeout(10, TimeUnit.SECONDS)
-                .readTimeout(13, TimeUnit.MINUTES)
-                .callTimeout(13, TimeUnit.MINUTES)
+                .readTimeout(20, TimeUnit.MINUTES)
+                .callTimeout(20, TimeUnit.MINUTES)
                 .retryOnConnectionFailure(false)
                 .build();
     }
@@ -77,7 +77,7 @@ public class MeetingReviewedEvidenceService {
 
     /** The caller persists this identity before dispatch so an unknown outcome is never resubmitted. */
     public ReviewedEvidence search(String requestId, String question, String asOf) {
-        return search(requestId, question, asOf, TimeUnit.MINUTES.toMillis(13));
+        return search(requestId, question, asOf, TimeUnit.MINUTES.toMillis(20));
     }
 
     public ReviewedEvidence search(String requestId, String question, String asOf, long timeoutMs) {
@@ -126,7 +126,7 @@ public class MeetingReviewedEvidenceService {
         } catch (RuntimeException invalid) {
             throw new EvidenceRejected("REVIEWED_SEARCH_ASOF_INVALID", invalid);
         }
-        if (timeoutMs < 1000 || timeoutMs > TimeUnit.MINUTES.toMillis(13)) {
+        if (timeoutMs < 1000 || timeoutMs > TimeUnit.MINUTES.toMillis(20)) {
             throw new EvidenceRejected("REVIEWED_SEARCH_TIMEOUT_INVALID");
         }
         if (usesApi()) {

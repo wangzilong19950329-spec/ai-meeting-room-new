@@ -1,0 +1,194 @@
+{
+  "issueCard": {
+    "topic": "历史研究记录兼容性",
+    "asOf": "2026-12-01",
+    "horizon": "三个月",
+    "subQuestions": [
+      {
+        "id": "Q1",
+        "title": "营收",
+        "options": [
+          {
+            "id": "A",
+            "label": "改善"
+          },
+          {
+            "id": "B",
+            "label": "下降"
+          }
+        ]
+      },
+      {
+        "id": "Q2",
+        "title": "需求",
+        "options": [
+          {
+            "id": "A",
+            "label": "增强"
+          },
+          {
+            "id": "B",
+            "label": "减弱"
+          }
+        ]
+      }
+    ],
+    "evidenceQuestions": []
+  },
+  "facts": [
+    {
+      "id": "F-1",
+      "tier": "F",
+      "question": "2025年营收是多少？",
+      "statement": "2025年营收100亿元",
+      "source": "http://127.0.0.1/legacy/revenue"
+    },
+    {
+      "id": "L-1",
+      "tier": "L",
+      "question": "最新订单规模是多少？",
+      "statement": "待核验的订单规模80亿",
+      "limitation": "只有一个来源",
+      "source": "http://127.0.0.1/legacy/orders"
+    },
+    {
+      "id": "F-2",
+      "tier": "F",
+      "question": "最新订单规模是多少？",
+      "statement": "独立核实订单规模81亿元",
+      "source": "http://127.0.0.1/legacy/confirmed-orders",
+      "askedBy": "甲"
+    }
+  ],
+  "research": [
+    {
+      "memberId": 21,
+      "memberName": "甲",
+      "rounds": [
+        {
+          "round": 1,
+          "questions": [
+            {
+              "question": "去年营收总额是多少？",
+              "reused": [
+                "F-1"
+              ]
+            },
+            {
+              "question": "最新订单规模是多少？",
+              "leads": [
+                "L-1"
+              ]
+            }
+          ]
+        },
+        {
+          "round": 2,
+          "questions": [
+            {
+              "question": "最新订单规模是多少？",
+              "searched": [
+                "F-2"
+              ],
+              "independentOf": [
+                "L-1"
+              ]
+            }
+          ]
+        }
+      ],
+      "facts": [
+        {
+          "id": "F-2",
+          "tier": "F",
+          "question": "最新订单规模是多少？",
+          "statement": "独立核实订单规模81亿元",
+          "source": "http://127.0.0.1/legacy/confirmed-orders",
+          "askedBy": "甲"
+        }
+      ],
+      "visibleFactIds": [
+        "F-1",
+        "L-1",
+        "F-2"
+      ]
+    }
+  ],
+  "checkpoint": {
+    "round": 2,
+    "rounds": [
+      {
+        "round": 1,
+        "questions": [
+          {
+            "question": "去年营收总额是多少？",
+            "reused": [
+              "F-1"
+            ]
+          },
+          {
+            "question": "最新订单规模是多少？",
+            "leads": [
+              "L-1"
+            ]
+          }
+        ]
+      }
+    ],
+    "own": [
+      {
+        "id": "F-2",
+        "tier": "F",
+        "question": "最新订单规模是多少？",
+        "statement": "独立核实订单规模81亿元",
+        "source": "http://127.0.0.1/legacy/confirmed-orders",
+        "askedBy": "甲"
+      }
+    ],
+    "visible": [
+      "F-1",
+      "L-1",
+      "F-2"
+    ],
+    "asked": [
+      "去年营收总额是多少？",
+      "最新订单规模是多少？",
+      "2025年营收总额是多少？",
+      "目前订单规模有多大？"
+    ],
+    "leads": {},
+    "next": [
+      2,
+      1,
+      0
+    ],
+    "questions": [
+      "最新订单规模是多少？",
+      "2025年营收总额是多少？",
+      "目前订单规模有多大？"
+    ],
+    "toMatch": [
+      "2025年营收总额是多少？",
+      "目前订单规模有多大？"
+    ],
+    "matched": {
+      "1": [
+        "F-1"
+      ],
+      "2": [
+        "L-1"
+      ]
+    },
+    "lines": [
+      {
+        "question": "最新订单规模是多少？",
+        "searched": [
+          "F-2"
+        ],
+        "independentOf": [
+          "L-1"
+        ]
+      }
+    ]
+  }
+}

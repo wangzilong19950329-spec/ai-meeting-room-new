@@ -1,0 +1,21 @@
+{
+  "provenance": "Synthetic reconstruction of the period-field mismatch reported for meeting 104, not a database export. Loading must preserve the old record without re-running evidence checks.",
+  "issueCard": {
+    "topic": "云业务收入增速", "asOf": "2026-12-01", "horizon": "三个月",
+    "subQuestions": [{"id": "Q1", "title": "云业务", "options": [{"id": "A", "label": "增长"}, {"id": "B", "label": "放缓"}]}],
+    "evidenceQuestions": [{
+      "question": "【最新】【公司】截至2026-11-30，云智能集团最新财务季度收入同比增速是多少？",
+      "caliber": {"metric": "云业务收入同比增速", "unit": "%", "currency": "不适用", "scope": "云智能集团", "period": "截至2026-11-30已披露的最新财务季度"}
+    }]
+  },
+  "facts": [
+    {
+      "id": "L-104", "tier": "L", "question": "云智能集团最新财务季度收入同比增速是多少？",
+      "statement": "云智能集团最新财务季度收入同比增长53%", "value": "53", "unit": "%", "period": "2026-07-01至2026-09-30",
+      "caliber": {"metric": "云业务收入同比增速", "unit": "%", "currency": "不适用", "scope": "云智能集团", "period": "截至2026-11-30已披露的最新财务季度"},
+      "components": [{"value": "53", "date": "2026-09-30", "page": "P1", "quote": "截至2026年9月30日止三个月，云智能集团收入同比增长53%。", "caliber": {"metric": "云业务收入同比增速", "unit": "%", "scope": "云智能集团", "period": "截至2026-11-30已披露的最新财务季度"}}],
+      "source": "http://127.0.0.1/legacy/cloud-104", "limitation": "旧记录：双方引文通过，但期间口径未通过程序比较"
+    },
+    {"id": "G-104", "tier": "G", "question": "云智能集团最新财务季度收入同比增速是多少？", "caliber": {"period": "截至2026-11-30已披露的最新财务季度"}, "reason": "口径不符：期间标签与具体季度日期不一致"}
+  ]
+}

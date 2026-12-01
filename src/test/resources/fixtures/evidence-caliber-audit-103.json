@@ -1,0 +1,33 @@
+{
+  "provenance": "Offline replay excerpts transcribed from audit-103.md L-3, L-5, L-6 and L-14/L-15; page text is a minimal fixture, not a downloaded snapshot. differentBuyback and segmentBuyback are counterfactual controls isolating amount and scope comparisons, not audited facts.",
+  "auditRows": {
+    "L-3": "回购 1,795 万股，2.21 亿美元，约合人民币 18.36 亿元。第 6 页支持股数和 2.21 亿美元；第 5 页现金流表的 18.36 亿元对应 2.74 亿美元，不能作为前者的人民币折合额。",
+    "L-5": "中国十年期国债收益率 1.69%→1.5925%，降 9.75 bp。两端分别是“26附息国债10”与“26附息国债16”的单券报价；算术差值正确，但把换券后的两个报价写成未说明口径的同一十年期收益率变化。",
+    "L-6": "美国十年期收益率 4.75%→4.98%，升 23 bp。同一财政部 CMT 序列：8 月 31 日 4.75%，11 月 30 日 4.93%，为 +18 bp。存储记录也承认末端采用另一种场外报价。",
+    "L-14/L-15": "9 月 30 日现金及等价物人民币 1,921.43 亿元；192,143 百万元人民币，换算一致。"
+  },
+  "quotes": {
+    "cnStart": "2026-08-31，26附息国债10收益率1.69%。",
+    "cnEnd": "2026-11-30，26附息国债16收益率1.5925%。",
+    "usStart": "2026-08-31，Treasury CMT十年期收益率4.75%。",
+    "usOtcEnd": "2026-11-30，美国十年期国债OTC场外报价收益率4.98%。",
+    "usCmtEnd": "2026-11-30，Treasury CMT十年期收益率4.93%。",
+    "buyback": "2026-07-01至2026-09-30，阿里巴巴集团回购1,795万股，金额221百万美元，即2.21亿美元。",
+    "cashFlow": "2026-07-01至2026-09-30，现金流量表回购支出18.36亿元人民币，对应2.74亿美元。",
+    "differentBuyback": "2026-07-01至2026-09-30，阿里巴巴集团回购金额2.74亿美元。",
+    "segmentBuyback": "2026-07-01至2026-09-30，中国电商分部回购2.21亿美元。",
+    "cashBalance": "2026-09-30，阿里巴巴集团现金及现金等价物192,143百万元人民币，即1,921.43亿元。"
+  },
+  "legacy": {
+    "issueCard": {
+      "topic": "阿里巴巴研究", "asOf": "2026-11-30", "horizon": "三个月",
+      "subQuestions": [{"id": "Q1", "title": "股东回报", "options": [{"id": "A", "label": "改善"}, {"id": "B", "label": "下降"}]}],
+      "evidenceQuestions": ["9月季度回购金额是多少？"]
+    },
+    "facts": [
+      {"id": "F-1", "tier": "F", "question": "9月季度回购金额是多少？", "statement": "9月季度回购金额2.21亿美元", "value": "2.21", "unit": "亿美元", "period": "2026-07-01至2026-09-30", "source": "http://127.0.0.1/legacy/buyback"},
+      {"id": "L-1", "tier": "L", "question": "现金流量表回购支出是多少？", "statement": "现金流量表回购支出18.36亿元人民币", "limitation": "只有一侧取得原文", "source": "http://127.0.0.1/legacy/cash-flow"},
+      {"id": "G-1", "tier": "G", "question": "中国电商单独回购金额是多少？", "reason": "未找到分部单独披露"}
+    ]
+  }
+}

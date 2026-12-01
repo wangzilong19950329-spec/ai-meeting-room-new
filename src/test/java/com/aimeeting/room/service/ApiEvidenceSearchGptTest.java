@@ -106,8 +106,8 @@ class ApiEvidenceSearchGptTest {
 
         assertAll(
                 () -> assertEquals(0, api.deepRequests.size(), "gpt mode must never contact the DeepSeek base URL"),
-                () -> assertEquals(2, api.webRequests.size(), "each side's query must use Responses web_search"),
-                () -> assertEquals(2, fetched.size(), "pages must come from SourceDocumentFetcher"),
+                () -> assertEquals(3, api.webRequests.size(), "both sides and the reviewer request a Responses search"),
+                () -> assertEquals(3, fetched.size(), "extraction and review pages come from SourceDocumentFetcher"),
                 () -> assertFact(packet));
         for (JSONObject request : api.webRequests) {
             JSONObject body = request.getJSONObject("body");
@@ -138,7 +138,7 @@ class ApiEvidenceSearchGptTest {
 
         assertFact(assertDoesNotThrow(() -> search.search(REQUEST_ID, QUESTION, ASOF, 10_000)));
 
-        assertEquals(2, api.webRequests.size());
+        assertEquals(3, api.webRequests.size());
         for (JSONObject request : api.webRequests) {
             assertEquals("/search/v1/responses", request.getString("path"));
             assertEquals("gpt-5.6-luna", request.getJSONObject("body").getString("model"));
@@ -160,7 +160,7 @@ class ApiEvidenceSearchGptTest {
         assertTrue(fetched.contains(api.base() + "/pages/unreadable"), "an unreadable page is attempted");
         assertFalse(fetched.contains(api.base() + "/pages/future"), "a YYYY-MM-DD after as-of must be excluded");
         assertTrue(fetched.containsAll(List.of(api.pageA(), api.pageB())), "valid pages survive a failed fetch");
-        assertEquals(2, packet.getJSONObject("audit").getIntValue("fetchCalls"));
+        assertEquals(3, packet.getJSONObject("audit").getIntValue("fetchCalls"));
         for (String prompt : api.extractPrompts) {
             assertFalse(prompt.contains("/pages/unreadable") || prompt.contains("/pages/future"), prompt);
         }
@@ -354,11 +354,11 @@ class ApiEvidenceSearchGptTest {
         }
 
         assertAll(
-                () -> assertEquals(2, rows.stream().filter(row -> "gpt-web-search".equals(row.getModel())).count()),
-                () -> assertEquals(2, rows.stream().filter(row -> "program-fetch".equals(row.getModel())).count()),
+                () -> assertEquals(3, rows.stream().filter(row -> "gpt-web-search".equals(row.getModel())).count()),
+                () -> assertEquals(3, rows.stream().filter(row -> "program-fetch".equals(row.getModel())).count()),
                 () -> assertEquals(2, rows.stream().filter(row -> SONNET.equals(row.getModel())).count()),
-                () -> assertEquals(2, rows.stream().filter(row -> SOL.equals(row.getModel())).count()));
-        assertEquals(8, rows.size(), "one record per side, search and page request, with no duplicate service record");
+                () -> assertEquals(4, rows.stream().filter(row -> SOL.equals(row.getModel())).count()));
+        assertEquals(12, rows.size(), "include review planning, search, fetch and review without duplicate records");
         for (AiMeetingCallLog row : rows) {
             assertEquals(MEETING_ID, row.getMeetingId());
             assertEquals(2, row.getRoundNumber());
@@ -372,7 +372,7 @@ class ApiEvidenceSearchGptTest {
         }
         MeetingUsageVO.UsageLine total = context.getBean(MeetingCallLogService.class).usage(MEETING_ID).getTotal();
         assertEquals(0, total.getMeteredCalls(), "free requests must not enter paid token metering");
-        assertEquals(8, total.getUnmeteredCalls());
+        assertEquals(12, total.getUnmeteredCalls());
         assertEquals(0, api.deepRequests.size());
     }
 
@@ -407,7 +407,7 @@ class ApiEvidenceSearchGptTest {
         JSONObject packet = assertDoesNotThrow(() -> search.search(REQUEST_ID, QUESTION, ASOF, 10_000));
 
         assertFact(packet);
-        assertEquals(2, api.pageRequests.size(), "SourceDocumentFetcher must read the local PDF bytes");
+        assertEquals(3, api.pageRequests.size(), "extraction and review must read the local PDF bytes");
         assertTrue(api.pageRequests.stream().allMatch(path -> path.endsWith(".pdf")));
         assertEquals(0, api.deepRequests.size());
     }
@@ -507,7 +507,10 @@ class ApiEvidenceSearchGptTest {
         assertEquals(1, packet.getJSONArray("claims").size());
         JSONObject claim = packet.getJSONArray("claims").getJSONObject(0);
         assertEquals("101.811", claim.getString("value"));
-        assertEquals("INDEPENDENT", claim.getString("agreement"));
+        JSONObject review = packet.getJSONObject("audit").getJSONObject("sides").getJSONObject("B").getJSONObject("review");
+        assertNotNull(review, "even agreement on different pages must have a review");
+        assertEquals("CONFIRM", review.getString("verdict"));
+        assertEquals("VERIFIED", review.getString("status"));
         assertEquals(api.pageA(), claim.getJSONArray("sourceUrls").getString(0));
         assertEquals(api.pageB(), claim.getJSONArray("reviewLinks").getString(0));
         assertEquals(2, claim.getJSONArray("quotes").size());
@@ -611,9 +614,13 @@ class ApiEvidenceSearchGptTest {
                 boolean sideA = SONNET.equals(body.getString("model"));
                 String reply;
                 if (prompt.contains("写 1–3 条搜索词")) reply = plan(sideA);
-                else if (prompt.contains("用来找一手来源或更新的一期")) reply = "{\"queries\":[]}";
-                else if (prompt.contains("逐项检查")) reply = "{\"verdict\":\"UNSURE\",\"answer\":null,\"reason\":\"原文不足\"}";
-                else {
+                else if (prompt.contains("用来找一手来源或更新的一期")) reply = plan(false);
+                else if (prompt.contains("逐项检查")) {
+                    JSONObject reviewed = JSON.parseObject(answer(QUOTE_B));
+                    reviewed.getJSONArray("quotes").getJSONObject(0).put("page", "P2");
+                    reply = reviewed.fluentPut("verdict", "CONFIRM")
+                            .fluentPut("reason", "原文支持同一天的收盘数值").toJSONString();
+                } else {
                     extractPrompts.add(prompt);
                     reply = answer(inventQuotes ? "2026-10-23 DXY closed at 101.811 points, an unprecedented record."
                             : sideA ? QUOTE_A : QUOTE_B);

@@ -194,7 +194,10 @@ class ApiEvidenceSearchBusyRetryTest {
         assertEquals(1, packet.getJSONArray("claims").size());
         JSONObject claim = packet.getJSONArray("claims").getJSONObject(0);
         assertEquals("101.811", claim.getString("value"));
-        assertEquals("INDEPENDENT", claim.getString("agreement"));
+        JSONObject review = packet.getJSONObject("audit").getJSONObject("sides").getJSONObject("B").getJSONObject("review");
+        assertNotNull(review, "recovered searches still require review before becoming facts");
+        assertEquals("CONFIRM", review.getString("verdict"));
+        assertEquals("VERIFIED", review.getString("status"));
         assertEquals(List.of(api.page(true)), claim.getJSONArray("sourceUrls"));
         assertEquals(List.of(api.page(false)), claim.getJSONArray("reviewLinks"));
         assertEquals(QUOTE_A, claim.getJSONArray("quotes").getJSONObject(0).getString("text"));
@@ -391,8 +394,13 @@ class ApiEvidenceSearchBusyRetryTest {
                                     "period", "2026-10-23", "statement", "10月23日美元指数收于101.811"))
                             .fluentPut("quotes", List.of(Map.of("page", "P1", "text", a ? QUOTE_A : QUOTE_B)))
                             .fluentPut("components", Collections.emptyList()).fluentPut("operation", "none").toJSONString();
-                } else if (prompt.contains("用来找一手来源或更新的一期")) reply = "{\"queries\":[]}";
-                else reply = "{\"verdict\":\"UNSURE\",\"answer\":null,\"reason\":\"原文不足\"}";
+                } else if (prompt.contains("用来找一手来源或更新的一期")) {
+                    reply = new JSONObject(true).fluentPut("queries", List.of(QUERY_B)).toJSONString();
+                } else reply = new JSONObject(true).fluentPut("verdict", "CONFIRM").fluentPut("reason", "原文支持收盘数值")
+                        .fluentPut("answer", Map.of("value", "101.811", "unit", "点", "period", "2026-10-23",
+                                "statement", "10月23日美元指数收于101.811"))
+                        .fluentPut("quotes", List.of(Map.of("page", "P2", "text", QUOTE_B)))
+                        .fluentPut("components", Collections.emptyList()).fluentPut("operation", "none").toJSONString();
                 send(exchange, 200, chatReply(reply));
             } else send(exchange, 404, "{}");
         }

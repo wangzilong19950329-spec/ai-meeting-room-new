@@ -55,6 +55,9 @@ class ApiEvidenceSearchSideConfigurationTest {
 
         assertEquals("CROSS_CHECKED", packet.getString("status"), packet.toJSONString());
         assertEquals(1, packet.getJSONArray("claims").size());
+        JSONObject review = packet.getJSONObject("audit").getJSONObject("sides").getJSONObject("B").getJSONObject("review");
+        assertNotNull(review, "different configured models still need an explicit review");
+        assertEquals("CONFIRM", review.getString("verdict"));
         JSONObject fact = packet.getJSONArray("claims").getJSONObject(0);
         assertAll(
                 () -> assertEquals("101.811", fact.getString("value")),
@@ -62,7 +65,7 @@ class ApiEvidenceSearchSideConfigurationTest {
                 () -> assertEquals(QUOTE_B, fact.getJSONArray("quotes").getJSONObject(1).getString("text")),
                 () -> assertEquals(List.of(api.page(true)), fact.getJSONArray("sourceUrls")),
                 () -> assertEquals(List.of(api.page(false)), fact.getJSONArray("reviewLinks")),
-                () -> assertEquals(2, api.searches.get()),
+                () -> assertEquals(3, api.searches.get(), "two extractions plus the reviewer's requested search"),
                 () -> assertTrue(api.pages.containsAll(List.of("/pages/a", "/pages/b"))),
                 () -> assertTrue(api.chatModels.containsAll(List.of(ASTRA, SOL))),
                 () -> assertTrue(packet.getJSONArray("provisionalClaims").isEmpty()),
