@@ -137,51 +137,78 @@ class ApiEvidenceSearchReviewTest {
                         + "量级.{0,40}(不符|疑|不一致)|unit.{0,40}(mismatch|convert|doubt)).*", "单位"));
     }
 
-    @ParameterizedTest(name = "veto: {0}")
-    @ValueSource(strings = {"quote", "pageAfterAsOf", "latestAfterAsOf", "number", "componentNumber",
-            "difference", "difference_bp", "percent_change"})
-    void mechanicalVetoesDiscardBothAnswersEvenIfTheReviewerWouldConfirm(String veto) {
+    @ParameterizedTest(name = "kept refusal: {0}")
+    @ValueSource(strings = {"quote", "unknownPage", "pageAfterAsOf"})
+    void onlyQuoteAndPageDateRefusalsDiscardBothAnswersEvenIfTheReviewerWouldConfirm(String veto) {
         JSONObject answer = direct("53", "点", "2026-11-30", QUOTE);
-        String question = QUESTION;
-        String date = "2026-11-30";
-        String content = QUOTE;
         String problem;
-        switch (veto) {
-            case "quote":
-                answer.getJSONArray("quotes").getJSONObject(0).put("text", "2026-11-30，收盘指数为54点。");
-                answer.getJSONObject("answer").put("value", "54");
-                problem = "verbatim";
-                break;
-            case "pageAfterAsOf": date = "2026-12-02"; problem = "after asOf"; break;
-            case "latestAfterAsOf":
-                question = "【最新】【市场】截至2026-12-01，最新已公布的指数是多少？";
-                answer.getJSONObject("answer").put("period", "2026-12-02");
-                problem = "latest published figure";
-                break;
-            case "number": answer.getJSONObject("answer").put("value", "54"); problem = "not in quotes"; break;
-            default:
-                String first = "2026-08-31，收益率为4%。";
-                String last = "2026-11-30，收益率为5%。";
-                content = first + "\n" + last;
-                question = "【区间】【市场】收益率变化多少？";
-                String operation = "componentNumber".equals(veto) ? "difference" : veto;
-                answer = computed("difference_bp".equals(veto) ? "200" : "percent_change".equals(veto) ? "50" : "2",
-                        "difference_bp".equals(veto) ? "基点" : "%", operation, "4", "5", first, last);
-                if ("componentNumber".equals(veto)) {
-                    answer.getJSONArray("components").getJSONObject(0).put("value", "3");
-                    problem = "not in its quote";
-                } else problem = "computed";
-        }
+        if ("quote".equals(veto)) {
+            answer.getJSONArray("quotes").getJSONObject(0).put("text", "2026-11-30，收盘指数为54点。");
+            answer.getJSONObject("answer").put("value", "54");
+            problem = "verbatim";
+        } else if ("unknownPage".equals(veto)) {
+            answer.getJSONArray("quotes").getJSONObject(0).put("page", "P99");
+            problem = "unknown page";
+        } else problem = "after asOf";
         api.confirm(answer);
 
-        JSONObject packet = replay(question, answer, answer, date, content, 10_000);
+        JSONObject packet = replay(QUESTION, answer, answer,
+                "pageAfterAsOf".equals(veto) ? "2026-12-02" : "2026-11-30", QUOTE, 10_000);
 
         assertDiscarded(packet, problem);
+        for (String name : List.of("A", "B")) {
+            assertEquals(answer.getJSONArray("quotes").getJSONObject(0).getString("text"),
+                    side(packet, name).getJSONArray("quotes").getJSONObject(0).getString("text"));
+        }
+    }
+
+    @ParameterizedTest(name = "side doubt reaches review: {0}")
+    @ValueSource(strings = {"number", "directComponentNumber", "componentNumber", "difference", "difference_bp",
+            "percent_change", "zeroDivisor", "ratio", "latestAfterAsOf", "latestComponentAfterAsOf", "nearDate", "stale", "caliber",
+            "volumeRatio", "componentNoNumber", "oneComponent"})
+    void numericalAndDateDoubtsReachReviewAndAuditWithoutDiscardingEitherSide(String kind) {
+        EvidenceDoubtFixture fixture = EvidenceDoubtFixture.doubt(kind);
+        api.confirm(fixture.extraction);
+
+        JSONObject packet = replay(fixture.question, fixture.extraction, fixture.extraction, fixture.content);
+
+        assertAll(() -> assertReviewed(packet, "CONFIRM"),
+                () -> assertFact(packet, fixture.extraction.getJSONObject("answer").getString("value")));
+        for (String name : List.of("A", "B")) {
+            JSONObject checked = side(packet, name);
+            assertTrue(checked.getJSONArray("problems").isEmpty());
+            List<String> hints = checked.getJSONArray("hints").toJavaList(String.class);
+            SourceQuoteCheckTest.assertChineseHint(hints, fixture.hintPatterns.toArray(new String[0]));
+            for (String hint : hints) assertTrue(promptHints().contains(hint), "hint must reach the hints slot: " + hint);
+        }
+    }
+
+    @ParameterizedTest(name = "reviewer's own doubt: {0}")
+    @ValueSource(strings = {"number", "directComponentNumber", "componentNumber", "difference", "difference_bp",
+            "percent_change", "zeroDivisor", "ratio", "latestAfterAsOf", "latestComponentAfterAsOf", "nearDate", "stale", "caliber",
+            "volumeRatio", "componentNoNumber", "oneComponent"})
+    void confirmAcceptsTheReviewersOwnAnswerWithDoubtsAndAuditsThem(String kind) {
+        EvidenceDoubtFixture fixture = EvidenceDoubtFixture.doubt(kind);
+        String value = fixture.extraction.getJSONObject("answer").getString("value");
+        String quote = "2026-11-30，主答案为" + value + "。";
+        JSONObject candidate = direct(value, fixture.extraction.getJSONObject("answer").getString("unit"),
+                "2026-11-01至2026-11-30", quote);
+        api.confirm(fixture.extraction);
+
+        JSONObject packet = replay(fixture.question, candidate, candidate, quote + "\n" + fixture.content);
+
+        assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertFact(packet, value));
+        JSONObject review = side(packet, "B").getJSONObject("review");
+        assertEquals("VERIFIED", review.getString("status"));
+        assertTrue(review.getJSONArray("problems").isEmpty());
+        SourceQuoteCheckTest.assertChineseHint(review.getJSONArray("hints").toJavaList(String.class),
+                fixture.hintPatterns.toArray(new String[0]));
+        assertFalse(review.getJSONArray("quotes").isEmpty());
     }
 
     @ParameterizedTest(name = "discard audit: {0}")
     @ValueSource(strings = {"direct", "computed", "forgedQuote", "latePage"})
-    void discardedAnswerAuditRetainsValuesQuoteTextUrlsAndReasons(String kind) {
+    void answerAuditRetainsValuesQuoteTextUrlsAndRefusalsOrHints(String kind) {
         String first = "2026-08-31，收益率为4%。";
         String last = "2026-11-30，收益率为5%。";
         boolean computed = "computed".equals(kind);
@@ -194,13 +221,19 @@ class ApiEvidenceSearchReviewTest {
         JSONObject packet = replay(question, answer, answer, "latePage".equals(kind) ? "2026-12-02" : "2026-11-30",
                 QUOTE + "\n" + first + "\n" + last, 10_000);
 
-        assertDiscarded(packet, computed ? "computed" : "forgedQuote".equals(kind) ? "verbatim"
-                : "latePage".equals(kind) ? "after asOf" : "not in quotes");
+        if ("forgedQuote".equals(kind) || "latePage".equals(kind)) {
+            assertDiscarded(packet, "forgedQuote".equals(kind) ? "verbatim" : "after asOf");
+        } else {
+            assertReviewed(packet, "CONFIRM");
+            assertFact(packet, computed ? "200" : "54");
+            SourceQuoteCheckTest.assertChineseHint(side(packet, "A").getJSONArray("hints").toJavaList(String.class),
+                    computed ? "100" : "54", computed ? "计算|重算|算出" : "引文|原文");
+        }
         for (String side : List.of("A", "B")) {
             JSONObject audit = side(packet, side);
             assertEquals(List.of(computed ? 200.0 : "latePage".equals(kind) ? 53.0 : 54.0), audit.getJSONArray("values"));
             JSONArray quotes = audit.getJSONArray("quotes");
-            assertNotNull(quotes, "discarded answers must keep their original quotes in audit: " + audit);
+            assertNotNull(quotes, "answers must keep their original quotes in audit: " + audit);
             assertEquals(computed ? 2 : 1, quotes.size());
             assertEquals(computed ? first : cited, quotes.getJSONObject(0).getString("text"));
             if (computed) assertEquals(last, quotes.getJSONObject(1).getString("text"));
@@ -209,8 +242,8 @@ class ApiEvidenceSearchReviewTest {
     }
 
     @ParameterizedTest(name = "uncheckable answer: {0}")
-    @ValueSource(strings = {"noNumber", "noQuote", "unknownPage", "componentNoNumber", "oneComponent", "zeroDivisor"})
-    void structurallyUncheckableAnswersStillCannotReachReview(String defect) {
+    @ValueSource(strings = {"noNumber", "noQuote", "unknownPage", "componentNoNumber", "oneComponent"})
+    void emptyAnswersStillFailButIncompleteComponentsBecomeHints(String defect) {
         JSONObject answer = direct("53", "点", "2026-11-30", QUOTE);
         String content = QUOTE;
         String question = QUESTION;
@@ -222,7 +255,7 @@ class ApiEvidenceSearchReviewTest {
             String last = "2026-11-30，指数为20点。";
             content = first + "\n" + last;
             question = "【区间】【市场】指数变化多少？";
-            answer = computed("20", "点", "zeroDivisor".equals(defect) ? "percent_change" : "difference",
+            answer = computed("20", "点", "difference",
                     "0", "20", first, last);
             if ("componentNoNumber".equals(defect)) answer.getJSONArray("components").getJSONObject(0).put("value", "未知");
             if ("oneComponent".equals(defect)) answer.put("components", List.of(answer.getJSONArray("components").getJSONObject(0)));
@@ -231,23 +264,54 @@ class ApiEvidenceSearchReviewTest {
 
         JSONObject packet = replay(question, answer, answer, content);
 
-        assertDiscarded(packet, "");
+        if ("componentNoNumber".equals(defect) || "oneComponent".equals(defect)) {
+            assertReviewed(packet, "CONFIRM");
+            assertFact(packet, "20");
+            SourceQuoteCheckTest.assertChineseHint(side(packet, "A").getJSONArray("hints").toJavaList(String.class),
+                    "组件|component|端点", "不足|缺|无|未|需要");
+        } else assertDiscarded(packet, "");
     }
 
     @ParameterizedTest(name = "reviewer's own answer: {0}")
-    @ValueSource(strings = {"badQuote", "differentNumber", "differentCurrency", "noAnswer"})
-    void confirmNeedsTheReviewersOwnCheckedNumericallyAgreeingAnswer(String defect) {
+    @ValueSource(strings = {"badQuote", "unknownPage", "differentNumber", "differentCurrency", "decoratedUnit581", "noAnswer"})
+    void confirmNeedsAnOwnAnswerPassingTheTwoRefusalsButNotNumericAgreement(String defect) {
         JSONObject answer = direct("53", "美元", "2026-11-30", "2026-11-30，金额为53美元。");
         JSONObject reviewed = JSON.parseObject(answer.toJSONString());
         String content = "2026-11-30，金额为53美元。\n2026-11-30，金额为54美元。\n2026-11-30，金额为53人民币元。";
         if ("badQuote".equals(defect)) reviewed.getJSONArray("quotes").getJSONObject(0).put("text", "金额肯定为53美元。");
+        if ("unknownPage".equals(defect)) reviewed.getJSONArray("quotes").getJSONObject(0).put("page", "P99");
         if ("differentNumber".equals(defect)) reviewed = direct("54", "美元", "2026-11-30", "2026-11-30，金额为54美元。");
         if ("differentCurrency".equals(defect)) reviewed = direct("53", "人民币元", "2026-11-30", "2026-11-30，金额为53人民币元。");
+        if ("decoratedUnit581".equals(defect)) {
+            content = "2026-11-30，净现金为220720百万元。";
+            answer = direct("220720", "百万元", "2026-11-30", content);
+            reviewed = direct("220720", "百万元（RMB Mn）", "2026-11-30", content);
+        }
         api.review(review("CONFIRM", "复核称一致", "noAnswer".equals(defect) ? null : reviewed));
 
         JSONObject packet = replay(QUESTION, answer, answer, content);
 
-        assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertLead(packet, "复核"));
+        assertReviewed(packet, "CONFIRM");
+        if (List.of("badQuote", "unknownPage", "noAnswer").contains(defect)) {
+            assertLead(packet, "复核");
+            if (!"noAnswer".equals(defect)) {
+                JSONObject audit = side(packet, "B").getJSONObject("review");
+                assertEquals("FAILED", audit.getString("status"));
+                assertTrue(audit.getJSONArray("problems").toJSONString().contains("badQuote".equals(defect) ? "verbatim" : "unknown page"));
+                assertEquals(reviewed.getJSONArray("quotes").getJSONObject(0).getString("text"),
+                        audit.getJSONArray("quotes").getJSONObject(0).getString("text"));
+            }
+        } else {
+            assertFact(packet, "decoratedUnit581".equals(defect) ? "220720" : "53");
+            assertFalse(SourceQuoteCheck.agree(SourceQuoteCheck.values(answer.getJSONObject("answer").getString("value")),
+                    answer.getJSONObject("answer").getString("unit"),
+                    SourceQuoteCheck.values(reviewed.getJSONObject("answer").getString("value")),
+                    reviewed.getJSONObject("answer").getString("unit")), "the fixture must exercise a negative comparison");
+            assertEquals(Boolean.FALSE, side(packet, "B").getJSONObject("review").getBoolean("numericAgreement"),
+                    "persist the comparison in the review summary without letting it veto CONFIRM");
+            assertEquals(reviewed.getJSONObject("answer").getString("value"),
+                    packet.getJSONArray("claims").getJSONObject(0).getString("reviewValue"));
+        }
     }
 
     @ParameterizedTest(name = "failed agreeing review: {0}")
@@ -323,9 +387,9 @@ class ApiEvidenceSearchReviewTest {
         assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertFact(packet, "221"));
     }
 
-    @ParameterizedTest(name = "currency must still distinguish amounts: {0}")
+    @ParameterizedTest(name = "currency disagreement is a review doubt: {0}")
     @ValueSource(strings = {"unit", "caliber"})
-    void usdAndCnyNeverBecomeNumericAgreement(String location) {
+    void usdAndCnyDisagreementStillReachesTheReviewer(String location) {
         String quote = "2026-11-30，美元金额221百万美元，人民币金额221百万元人民币。";
         String unitA = "unit".equals(location) ? "百万美元" : "百万";
         String unitB = "unit".equals(location) ? "百万元人民币" : "百万";
@@ -336,9 +400,11 @@ class ApiEvidenceSearchReviewTest {
 
         JSONObject packet = replay("【当日】【市场】截至2026-11-30，金额是多少？", a, b, quote);
 
-        assertLead(packet, "不一致");
-        assertEquals(2, packet.getJSONArray("provisionalClaims").size());
-        assertEquals(0, api.reviews(), "different currencies remain disputed even if a reviewer would confirm");
+        assertReviewed(packet, "CONFIRM");
+        assertFact(packet, "221");
+        SourceQuoteCheckTest.assertChineseHint(List.of(promptHints()), "221", "比较|比对", "不一致|无法");
+        assertTrue(promptHints().contains(unitB));
+        assertTrue(promptHints().contains("CNY"));
     }
 
     @ParameterizedTest(name = "optional labels: {0}")
@@ -406,6 +472,187 @@ class ApiEvidenceSearchReviewTest {
                 () -> assertMatches(prompt, "UNSURE.*(不足|缺少|缺失)|(不足|缺少|缺失).*UNSURE", "missing information stays unsure"));
     }
 
+    @Test
+    void programDoubtsAreExplicitlyNotRulingsAndTheHintSlotReachesThePrompt() {
+        JSONObject answer = amount("221", "百万美元", "股份回购", GROUP, PERIOD, quote("buyback"));
+        answer.getJSONObject("answer").put("unit", "亿美元");
+        api.confirm(answer);
+
+        JSONObject packet = replay(request(buybackQuestion()), answer, answer, quote("buyback"));
+
+        String prompt = api.prompt("b", "review");
+        assertAll(
+                () -> assertMatches(prompt, "程序.{0,30}(疑点|疑问|怀疑)", "program doubts"),
+                () -> assertMatches(prompt, "(不是|不代表|并非|不作|不构成).{0,12}(裁决|判定|结论)", "not a ruling"),
+                () -> assertMatches(prompt, "以.{0,8}(页面|原文).{0,8}为准|(页面|原文).{0,8}(决定|裁决)", "page decides"),
+                () -> assertFalse(prompt.contains("{hints}")));
+        List<String> hints = side(packet, "A").getJSONArray("hints").toJavaList(String.class);
+        assertFalse(hints.isEmpty());
+        for (String hint : hints) assertTrue(promptHints().contains(hint), "actual hints must populate the slot");
+    }
+
+    @ParameterizedTest(name = "disagreeing sides, verdict: {0}")
+    @ValueSource(strings = {"CONFIRM", "CONTRADICT", "UNSURE"})
+    void differingSideValuesAlwaysReachReviewWithTheOtherAnswerAndComparison(String verdict) {
+        JSONObject a = direct("53", "点", "2026-11-30", QUOTE);
+        String bQuote = "2026-11-30，另一来源收盘指数为80点。";
+        JSONObject b = direct("80", "点", "2026-11-30", bQuote);
+        b.getJSONObject("answer").put("statement", "另一侧独立提取的结论为80点");
+        String reason = "CONFIRM".equals(verdict) ? "原文支持主答案" : "另一来源与主答案有待核实";
+        api.review(review(verdict, reason, "UNSURE".equals(verdict) ? null : a));
+
+        JSONObject packet = replay(QUESTION, a, b, QUOTE + "\n" + bQuote);
+
+        assertAll(() -> assertReviewed(packet, verdict), () -> {
+            if ("CONFIRM".equals(verdict)) assertFact(packet, "53");
+            else assertLead(packet, reason);
+        });
+        String hints = promptHints();
+        assertTrue(hints.contains(b.getJSONObject("answer").getString("statement")), "give B its own earlier answer as context");
+        assertTrue(hints.contains(bQuote), "retain the other answer's quote binding");
+        SourceQuoteCheckTest.assertChineseHint(List.of(hints), "53", "80", "比较|比对", "不一致|不同");
+        assertEquals(Boolean.FALSE, packet.getJSONObject("audit").getBoolean("numericAgreement"),
+                "the side comparison belongs in audit, not in the acceptance decision");
+    }
+
+    @Test
+    void unconvertibleSideUnitsAreReviewedAndTheComparisonIsAudited() {
+        String quote = "2026-11-30，净现金为220720百万元。";
+        JSONObject a = direct("220720", "百万元", "2026-11-30", quote);
+        JSONObject b = direct("220720", "百万元（RMB Mn）", "2026-11-30", quote);
+        api.confirm(b);
+
+        JSONObject packet = replay(QUESTION, a, b, quote);
+
+        assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertFact(packet, "220720"));
+        SourceQuoteCheckTest.assertChineseHint(List.of(promptHints()), "220720", "RMB Mn", "比较|比对", "无法|不一致");
+        assertEquals(Boolean.FALSE, packet.getJSONObject("audit").getBoolean("numericAgreement"));
+        assertEquals(Boolean.FALSE, side(packet, "B").getJSONObject("review").getBoolean("numericAgreement"));
+    }
+
+    @Test
+    void positiveComparisonsAreAuditedAndStillRequireReview() {
+        JSONObject answer = direct("53", "点", "2026-11-30", QUOTE);
+        api.confirm(answer);
+
+        JSONObject packet = replay(QUESTION, answer, answer, QUOTE);
+
+        assertReviewed(packet, "CONFIRM");
+        assertFact(packet, "53");
+        assertEquals(Boolean.TRUE, packet.getJSONObject("audit").getBoolean("numericAgreement"));
+        assertEquals(Boolean.TRUE, side(packet, "B").getJSONObject("review").getBoolean("numericAgreement"));
+    }
+
+    @Test
+    void aDoubtFoundOnlyInTheOtherSidesAnswerAlsoReachesTheHintSlot() {
+        JSONObject a = direct("53", "点", "2026-11-30", QUOTE);
+        JSONObject b = direct("54", "点", "2026-11-30", QUOTE);
+        api.confirm(a);
+
+        JSONObject packet = replay(QUESTION, a, b, QUOTE);
+
+        assertReviewed(packet, "CONFIRM");
+        assertFact(packet, "53");
+        List<String> hints = side(packet, "B").getJSONArray("hints").toJavaList(String.class);
+        SourceQuoteCheckTest.assertChineseHint(hints, "54", "引文|原文", "未|不|没有");
+        for (String hint : hints) assertTrue(promptHints().contains(hint), "B's own doubts must reach its review too");
+    }
+
+    @ParameterizedTest(name = "directed review of side {0}")
+    @ValueSource(strings = {"A", "B"})
+    void directedConfirmAlsoIgnoresNumericDisagreement(String checkedSide) {
+        String content = "2026-11-30，收盘指数为53点。\n2026-11-30，另列指数为80点。";
+        JSONObject candidate = direct("53", "点", "2026-11-30", QUOTE);
+        JSONObject absent = obj("answer", null, "reason", "未找到数据");
+        api.confirm(direct("80", "点", "2026-11-30", "2026-11-30，另列指数为80点。"));
+
+        JSONObject packet = replay(QUESTION, "A".equals(checkedSide) ? candidate : absent,
+                "B".equals(checkedSide) ? candidate : absent, content);
+
+        assertFact(packet, "53");
+        assertEquals(1, api.reviews());
+        JSONObject review = side(packet, "A".equals(checkedSide) ? "B" : "A").getJSONObject("review");
+        assertEquals("VERIFIED", review.getString("status"));
+        assertEquals(Boolean.FALSE, review.getBoolean("numericAgreement"));
+    }
+
+    @Test
+    void aReviewersQuoteFromALaterStoredPageStillCannotConfirm() {
+        JSONObject candidate = direct("53", "点", "2026-11-30", QUOTE);
+        JSONObject reviewed = direct("53", "点", "2026-11-30", QUOTE);
+        reviewed.getJSONArray("quotes").getJSONObject(0).put("page", "P2");
+        api.confirm(reviewed);
+        // Two stored versions share a URL; the reviewer must respect the version it actually cites.
+        List<SourceQuoteCheck.Page> pages = List.of(
+                new SourceQuoteCheck.Page("P1", api.pageUrl("a"), "2026-11-30", QUOTE),
+                new SourceQuoteCheck.Page("P2", api.pageUrl("a"), "2026-12-02", QUOTE));
+
+        JSONObject packet = api.search.replay("late-review", QUESTION, AS_OF, candidate, pages,
+                obj("answer", null, "reason", "未找到数据"), pages, 10_000);
+
+        assertLead(packet, "复核");
+        JSONObject audit = side(packet, "B").getJSONObject("review");
+        assertEquals("FAILED", audit.getString("status"));
+        assertTrue(audit.getJSONArray("problems").toJSONString().contains("after asOf"));
+        assertEquals(QUOTE, audit.getJSONArray("quotes").getJSONObject(0).getString("text"));
+        assertEquals(api.pageUrl("a"), audit.getJSONArray("quotes").getJSONObject(0).getString("url"));
+    }
+
+    @Test
+    void meeting105FedQuotesReachReviewWithTheirOriginalPublicationDates() {
+        JSONObject answer = EvidenceDoubtFixture.fed();
+        api.confirm(answer);
+
+        JSONObject packet = api.search.replay("meeting-105-fed", "【区间】【市场】两次决议利率上限变化多少基点？", AS_OF,
+                answer, EvidenceDoubtFixture.fedPages(api.pageUrl("a")),
+                answer, EvidenceDoubtFixture.fedPages(api.pageUrl("b")), 10_000);
+
+        assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertFact(packet, "25"));
+        String prompt = api.prompt("b", "review");
+        for (String text : List.of("2026-07-29", "2026-10-28", EvidenceDoubtFixture.FED_JULY, EvidenceDoubtFixture.FED_OCTOBER)) {
+            assertTrue(prompt.contains(text), "retain the original policy quote and page date: " + text);
+        }
+    }
+
+    @Test
+    void meeting105CsvShareCountReachesReview() {
+        JSONObject answer = direct("169333241", "股", "2026-11-20", EvidenceDoubtFixture.CSV);
+        api.confirm(answer);
+
+        JSONObject packet = replay("【最新】【市场】截至2026-12-01，淡仓股数是多少？", answer, answer, EvidenceDoubtFixture.CSV);
+
+        assertAll(() -> assertReviewed(packet, "CONFIRM"), () -> assertFact(packet, "169333241"));
+        assertTrue(api.prompt("b", "review").contains(EvidenceDoubtFixture.CSV));
+    }
+
+    @ParameterizedTest(name = "empty extraction: {0}")
+    @ValueSource(strings = {"notJson", "noAnswer"})
+    void missingExtractionOrNoAnswerStillDoesNotReachReview(String kind) {
+        JSONObject answer = "notJson".equals(kind) ? null : obj("answer", null, "reason", "原文没有答案");
+
+        JSONObject packet = replay(QUESTION, answer, answer, QUOTE);
+
+        assertEquals("UNVERIFIED", packet.getString("status"));
+        assertTrue(packet.getJSONArray("claims").isEmpty());
+        assertTrue(packet.getJSONArray("provisionalClaims").isEmpty());
+        assertEquals(0, api.reviews());
+        for (String name : List.of("A", "B")) {
+            assertEquals("notJson".equals(kind) ? "REPLY_INVALID" : "NO_ANSWER", side(packet, name).getString("status"));
+        }
+    }
+
+    private String promptHints() {
+        String template = ApiEvidenceSearch.REVIEW_PROMPT;
+        int slot = template.indexOf("{hints}");
+        assertTrue(slot >= 0, "retain the hints slot");
+        String heading = template.substring(template.lastIndexOf('\n', slot - 2) + 1, slot);
+        String prompt = api.prompt("b", "review");
+        int start = prompt.indexOf(heading);
+        int end = prompt.indexOf("[P1]", start);
+        assertTrue(start >= 0 && end > start, "hints belong before the page block");
+        return prompt.substring(start + heading.length(), end);
+    }
+
     private JSONObject replay(String question, JSONObject a, JSONObject b, String content) {
         return replay(question, a, b, "2026-11-30", content, 10_000);
     }
@@ -460,7 +707,7 @@ class ApiEvidenceSearchReviewTest {
         assertAll(
                 () -> assertEquals("VERIFIED", side(packet, "A").getString("status"), packet.toJSONString()),
                 () -> assertEquals("VERIFIED", side(packet, "B").getString("status"), packet.toJSONString()),
-                () -> assertEquals(1, api.reviews(), "both agreeing answers require the other model's review"),
+                () -> assertEquals(1, api.reviews(), "both verified answers require the other model's review"),
                 () -> {
                     JSONObject review = side(packet, "B").getJSONObject("review");
                     assertNotNull(review, "persist B's review in the audit");

@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Carries source caliber to the models and converts physical units for numeric checks. */
+/** Carries source caliber to the models and converts units for advisory numeric comparisons. */
 final class EvidenceCaliber {
     private static final String MARKER = "\n【口径】";
     static final String QUESTION_FORMAT = "{\"question\":\"取证题\",\"caliber\":{\"metric\":\"指标定义\","

@@ -46,11 +46,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Two models each write their own queries. DeepSeek tools or GPT web search with program
- * fetching find pages as of the meeting date; each model answers only from
- * its own pages, quoting them; {@link SourceQuoteCheck} checks quotes, figures, cutoff and arithmetic. Only a checked
- * answer confirmed by the other model becomes a fact; two checked figures that disagree are two leads. Every request is
- * summarised in the packet's audit, which the ledger keeps, so what each search returned can be read later.
+ * Two models answer from fetched pages available by the cutoff. Genuine quotes pass to a reviewer;
+ * numeric comparisons and other program doubts are advisory and retained in the audit.
+ * Confirmation requires the reviewer's own answer to pass the same quote and page-date checks.
  */
 @Slf4j
 @Service
@@ -101,7 +99,7 @@ public class ApiEvidenceSearch {
     /** The reviewer judges meaning; matching caliber labels are not evidence. */
     static final String REVIEW_PROMPT = "复核另一个模型从原文读到的资料，只依据下面的原文判断，不要用你自己的记忆。"
             + "截至日 {asof}：只能用截至日当天或之前已发布的信息。\n问题：{question}\n资料：{claim}\n它引用的原文：\n{quotes}\n"
-            + "程序核对提示（仅提示，须结合原文判断）：\n{hints}\n\n{pages}\n\n"
+            + "程序疑点（供你对照页面核查，不是裁决，以页面原文为准）：\n{hints}\n\n{pages}\n\n"
             + "逐项检查：1 引文是否在对应页面原文中逐字出现，数字是否属于该段引文；"
             + "2 页面发布日期是否晚于截至日，所称最新已公布数据是否在截至日之前可得；"
             + "3 声明的算术运算、端点和计算结果是否正确，包括程序未支持的运算；"
@@ -291,9 +289,9 @@ public class ApiEvidenceSearch {
         try {
             if (ra.verified() != rb.verified()) {
                 SideResult checked = ra.verified() ? ra : rb;
-                review = run.review((checked == ra ? rb : ra).side, checked, false);
-            } else if (ra.verified() && agreeing(ra, rb)) {
-                review = run.review(rb.side, ra, sharedPage(ra, rb) != null);
+                review = run.review(checked == ra ? rb : ra, checked, false);
+            } else if (ra.verified()) {
+                review = run.review(rb, ra, sharedPage(ra, rb) != null);
             }
         } catch (BalanceExhausted empty) {
             throw new MeetingReviewedEvidenceService.EvidenceRejected(MeetingReviewedEvidenceService.API_BALANCE_EXHAUSTED);
@@ -354,31 +352,26 @@ public class ApiEvidenceSearch {
         String status = "UNVERIFIED";
         if (a.verified() && b.verified()) {
             String shared = sharedPage(a, b);
-            if (agreeing(a, b) && review.confirms(a)) {
+            if (review.confirms()) {
                 status = "CROSS_CHECKED";
                 claims.add(fact(a, review.result, shared == null ? "INDEPENDENT_REVIEWED" : "SHARED_PAGE_REVIEWED"));
-            } else if (agreeing(a, b) && review.contradicts(a)) {
-                String conflict = "复核模型从原文读到不同的数值：" + a.describeValue() + " 与 "
+            } else if (review.contradicts()) {
+                String conflict = "复核模型未确认原答案：" + a.describeValue() + " 与 "
                         + review.result.describeValue() + "；复核理由：" + review.reason;
                 leads.add(lead(a, "L1", conflict));
                 leads.add(lead(review.result, "L2", conflict));
-            } else if (agreeing(a, b)) {
-                leads.add(lead(a, "L1", (shared == null ? "两个模型数值一致，仍需复核确认；"
-                        : "两个模型引了同一页面（" + shared + "），只算一个来源；") + review.describe()));
             } else {
-                String conflict = "两个模型从原文读到的数值或单位、币种不一致：A=" + a.describeValue() + "，B=" + b.describeValue()
-                        + a.numberDetails() + b.numberDetails();
-                leads.add(lead(a, "L1", conflict));
-                leads.add(lead(b, "L2", conflict));
+                leads.add(lead(a, "L1", (shared == null ? "两个模型的答案仍需复核确认；"
+                        : "两个模型引了同一页面（" + shared + "），只算一个来源；") + review.describe()));
             }
         } else if (a.verified() || b.verified()) {
             SideResult checked = a.verified() ? a : b;
             SideResult other = checked == a ? b : a;
-            if (review.confirms(checked)) {
+            if (review.confirms()) {
                 status = "CROSS_CHECKED";
                 claims.add(fact(checked, review.result, "DIRECTED_REVIEW"));
-            } else if (review.contradicts(checked)) {
-                String conflict = "复核模型从原文读到不同的数值：" + checked.describeValue() + " 与 "
+            } else if (review.contradicts()) {
+                String conflict = "复核模型未确认原答案：" + checked.describeValue() + " 与 "
                         + review.result.describeValue() + "；复核理由：" + review.reason;
                 leads.add(lead(checked, "L1", conflict));
                 leads.add(lead(review.result, "L2", conflict));
@@ -400,10 +393,12 @@ public class ApiEvidenceSearch {
         audit.put("method", MeetingReviewedEvidenceService.API_METHOD);
         audit.put("searchCalls", run.searchesOk.get());
         audit.put("fetchCalls", run.fetchesOk.get());
+        if (a.verified() && b.verified()) audit.put("numericAgreement", agreeing(a, b));
         JSONObject sides = new JSONObject(true);
         sides.put("A", a.summary());
         sides.put("B", b.summary());
-        if (review != null) sides.getJSONObject(review.reviewer.name).put("review", review.summary());
+        if (review != null) sides.getJSONObject(review.reviewer.name).put("review",
+                review.summary(review.reviewer == a.side ? b : a));
         audit.put("sides", sides);
         synchronized (run.requests) {
             audit.put("requests", new JSONArray(new ArrayList<>(run.requests)));
@@ -593,26 +588,22 @@ public class ApiEvidenceSearch {
             this.result = result;
         }
 
-        private boolean checkedAgreement(SideResult checked) {
-            return result != null && result.verified() && agreeing(checked, result);
+        boolean confirms() {
+            return "CONFIRM".equals(verdict) && result != null && result.verified();
         }
 
-        boolean confirms(SideResult checked) {
-            return "CONFIRM".equals(verdict) && checkedAgreement(checked);
-        }
-
-        boolean contradicts(SideResult checked) {
-            return "CONTRADICT".equals(verdict) && result != null && result.verified() && !checkedAgreement(checked);
+        boolean contradicts() {
+            return "CONTRADICT".equals(verdict) && result != null && result.verified();
         }
 
         String describe() {
             if ("CONTRADICT".equals(verdict)) return "复核模型认为口径不符：" + reason;
-            if ("CONFIRM".equals(verdict)) return "复核模型说一致，但它自己的答案未通过程序核对或数值不一致";
+            if ("CONFIRM".equals(verdict)) return "复核模型说一致，但未提供自己的答案或未通过引文和页面日期核对";
             if ("UNSURE".equals(verdict)) return "复核模型未能确认：" + reason;
             return "复核没有完成：" + reason;
         }
 
-        JSONObject summary() {
+        JSONObject summary(SideResult checked) {
             JSONObject summary = new JSONObject(true);
             summary.put("model", reviewer.model);
             summary.put("verdict", verdict);
@@ -623,6 +614,7 @@ public class ApiEvidenceSearch {
                 summary.put("values", result.values);
                 summary.put("hints", result.hints);
                 summary.put("quotes", result.auditQuotes());
+                if (result.verified()) summary.put("numericAgreement", agreeing(checked, result));
             }
             return summary;
         }
@@ -686,9 +678,6 @@ public class ApiEvidenceSearch {
         String why() {
             switch (status) {
                 case SourceQuoteCheck.NO_ANSWER: return "在原文里没有找到能回答的数据";
-                case SourceQuoteCheck.NEAR_DATE: return "只找到了其他日期的数据";
-                case SourceQuoteCheck.CALIBER: return "给的数据口径和题目要的不符（" + String.join("；", problems) + "）";
-                case SourceQuoteCheck.STALE: return "给的是旧一期的数据（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
                 case SourceQuoteCheck.FAILED: return "的引文没有通过程序核对（" + (problems.isEmpty() ? "" : problems.get(0)) + "）";
                 case "NO_PAGES": return "没有抓到可用的页面";
                 default: return "的回复无法解析";
@@ -831,13 +820,22 @@ public class ApiEvidenceSearch {
          * The model that did not check the figure reads the pages it was quoted from, may search for a primary
          * source or a newer release, and goes through the checklist. A failed call leaves the lead as it was.
          */
-        Review review(Side reviewer, SideResult checked, boolean searchBeyond) {
+        Review review(SideResult other, SideResult checked, boolean searchBeyond) {
+            Side reviewer = other.side;
             String claim = checked.describeValue() + "：" + checked.answer().getString("statement")
                     + "\n逐个数字及其口径和引文（page 是原侧编号，复核引文请使用本次下方原文编号）：" + checked.extraction.toJSONString();
             StringBuilder quotes = new StringBuilder();
             for (Object item : checked.quotes()) {
                 JSONObject quote = (JSONObject) item;
                 quotes.append("- ").append(quote.getString("url")).append("：").append(quote.getString("text")).append('\n');
+            }
+            List<String> hints = new ArrayList<>(checked.hints);
+            if (other.verified()) {
+                hints.addAll(other.hints);
+                hints.add("另一侧原答案及引文（page 为原侧编号）：" + other.extraction.toJSONString());
+                hints.add("程序数值比较：" + (agreeing(checked, other) ? "一致" : "不同或单位、币种无法换算")
+                        + "；" + checked.describeValue() + " 与 " + other.describeValue()
+                        + checked.numberDetails() + other.numberDetails());
             }
             try {
                 JSONObject plan = ask(reviewer, "review_plan", REVIEW_PLAN_PROMPT.replace("{asof}", asOf)
@@ -857,7 +855,7 @@ public class ApiEvidenceSearch {
                 if (gpt() && lastSearchError.get() != null) throw new SideFailed("review search failed twice");
                 JSONObject reply = ask(reviewer, "review", REVIEW_PROMPT.replace("{asof}", asOf).replace("{question}", question)
                         .replace("{claim}", claim).replace("{quotes}", quotes.toString())
-                        .replace("{hints}", checked.hints.isEmpty() ? "无" : String.join("\n", checked.hints))
+                        .replace("{hints}", hints.isEmpty() ? "无" : String.join("\n", hints))
                         .replace("{pages}", pageBlock(pages)));
                 if (reply == null) return new Review(reviewer, null, "回复无法解析", null);
                 SideResult result = null;

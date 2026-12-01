@@ -108,18 +108,19 @@ class ApiEvidenceSearchCaliberTest {
     }
 
     @Test
-    void unequalBuybackAmountsRemainADisputeWithBothValues() {
+    void unequalBuybackAmountsReachReviewAndItsUncertaintyKeepsALead() {
         api.answers(amount("2.21", "亿美元", "股份回购", GROUP, PERIOD, quote("buyback")),
                 amount("2.74", "亿美元", "股份回购", GROUP, PERIOD, quote("differentBuyback")));
 
         JSONObject packet = api.packet(buybackQuestion());
 
-        assertEquals("UNVERIFIED", packet.getString("status"));
-        assertTrue(packet.getJSONArray("claims").isEmpty());
-        JSONArray leads = packet.getJSONArray("provisionalClaims");
-        assertEquals(2, leads.size(), "both conflicting answers remain inspectable");
-        assertEquals(List.of("2.21", "2.74"), List.of(leads.getJSONObject(0).getString("value"), leads.getJSONObject(1).getString("value")));
-        assertTrue(leads.getJSONObject(0).getString("limitation").contains("不一致"));
+        assertReviewedLead(packet, "原文不足以确认");
+        String prompt = api.prompt("b", "review");
+        assertTrue(prompt.contains("2.21") && prompt.contains("2.74"), "review must receive both conflicting quantities");
+        JSONObject sides = packet.getJSONObject("audit").getJSONObject("sides");
+        assertEquals("2.21", sides.getJSONObject("A").getString("value"));
+        assertEquals("2.74", sides.getJSONObject("B").getString("value"));
+        assertEquals(Boolean.FALSE, packet.getJSONObject("audit").getBoolean("numericAgreement"));
     }
 
     @ParameterizedTest(name = "question mismatch: {0}")

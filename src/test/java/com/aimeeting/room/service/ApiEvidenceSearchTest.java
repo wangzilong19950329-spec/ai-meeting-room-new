@@ -5,14 +5,14 @@ import com.aimeeting.room.config.ModelRegistryStore;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -43,7 +43,7 @@ class ApiEvidenceSearchTest {
 
     @AfterEach
     void stop() {
-        api.server.stop(0);
+        api.client.connectionPool().evictAll();
     }
 
     private static String plan() {
@@ -99,8 +99,10 @@ class ApiEvidenceSearchTest {
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
         when(registry.getByModelId("deepseek-v4-pro")).thenReturn(deepseek);
         when(registry.getByModelId("gpt-5.6-luna")).thenReturn(luna);
-        return new ApiEvidenceSearch(registry, api.base(), "deepseek-v4-pro",
+        ApiEvidenceSearch search = new ApiEvidenceSearch(registry, api.base(), "deepseek-v4-pro",
                 "deepseek-v4-pro", "deepseek-flash", "gpt-5.6-luna", "");
+        ReflectionTestUtils.setField(search, "client", api.client);
+        return search;
     }
 
     private ModelEntry entry(String id, String model, String key) {
@@ -159,7 +161,7 @@ class ApiEvidenceSearchTest {
     }
 
     @Test
-    void oneModelsCheckedQuoteIsOnlyALeadAndTwoCheckedFiguresThatDisagreeAreTwoLeads() {
+    void oneCheckedQuoteStaysALeadButDifferingCheckedFiguresStillReachReview() {
         String madeUp = answer("101.811", "美元指数当天收于101.811点");
         api.replies.put("deepseek-flash", model(answer("101.811", QUOTE), null));
         api.replies.put("gpt-5.6-luna", model(madeUp, review("UNSURE", "看不出是不是收盘价", null, null)));
@@ -174,14 +176,19 @@ class ApiEvidenceSearchTest {
         assertEquals("api-single-model-provisional", MeetingReviewedEvidenceService.acceptPacket(packet,
                 "meeting-a", QUESTION).results.get(0).provider);
 
-        api.replies.put("gpt-5.6-luna", model(answer("98.0", "美元指数23日尾盘报98.0"), null));
+        api.prompts.clear();
+        api.replies.put("gpt-5.6-luna", model(answer("98.0", "美元指数23日尾盘报98.0"),
+                review("CONFIRM", "复核原文支持101.811", "101.811", QUOTE)));
         JSONObject conflict = search().search("meeting-a", QUESTION, ASOF, 60_000);
 
-        assertEquals("UNVERIFIED", conflict.getString("status"), conflict.toJSONString());
-        JSONArray both = conflict.getJSONArray("provisionalClaims");
-        assertEquals(2, both.size(), both.toJSONString());
-        assertTrue(both.getJSONObject(1).getString("limitation").contains("不一致"), both.toJSONString());
-        assertEquals(2, MeetingReviewedEvidenceService.acceptPacket(conflict, "meeting-a", QUESTION).results.size());
+        assertEquals("CROSS_CHECKED", conflict.getString("status"), conflict.toJSONString());
+        assertEquals("101.811", conflict.getJSONArray("claims").getJSONObject(0).getString("value"));
+        assertTrue(conflict.getJSONArray("provisionalClaims").isEmpty());
+        String prompt = api.prompts.get("gpt-5.6-luna").stream().filter(p -> p.contains("逐项检查")).findFirst().orElseThrow();
+        assertTrue(prompt.contains("98.0"), "review must see the other side's answer");
+        assertEquals(Boolean.FALSE, conflict.getJSONObject("audit").getBoolean("numericAgreement"));
+        assertEquals("api-two-model-reviewed", MeetingReviewedEvidenceService.acceptPacket(conflict,
+                "meeting-a", QUESTION).results.get(0).provider);
     }
 
     @Test
@@ -313,9 +320,9 @@ class ApiEvidenceSearchTest {
         throw new AssertionError("no " + kind + " request in " + requests.toJSONString());
     }
 
-    /** A local stand-in for DeepSeek's search and fetch API and for both models' chat endpoint. */
+    /** In-process responses for search, fetch and both models keep the tests offline. */
     private static final class FakeApi {
-        private final HttpServer server;
+        private final OkHttpClient client = new OkHttpClient.Builder().addInterceptor(chain -> handle(chain.request())).build();
         private final Map<String, Function<String, String>> replies = new HashMap<>();
         private final Map<String, Integer> chatStatus = new HashMap<>();
         private int searchStatus = 200;
@@ -325,55 +332,47 @@ class ApiEvidenceSearchTest {
         private final List<String> models = new ArrayList<>();
         private final Map<String, List<String>> prompts = new HashMap<>();
 
-        private FakeApi() {
-            try {
-                server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            } catch (IOException e) {
-                throw new IllegalStateException(e);
-            }
-            server.createContext("/v1/tools/search", exchange -> {
-                JSONObject body = body(exchange);
+        private Response handle(Request request) throws IOException {
+            if (!"127.0.0.1".equals(request.url().host())) throw new AssertionError("Unexpected fixture host");
+            String path = request.url().encodedPath();
+            if ("/v1/tools/search".equals(path)) {
+                JSONObject body = EvidenceHttpFixture.body(request);
                 synchronized (this) {
                     queries.add(body.getString("query"));
-                    toolKeys.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                    toolKeys.add(request.header("Authorization"));
                 }
                 if (searchStatus != 200) {
-                    send(exchange, searchStatus, "{\"error\":{\"message\":\"Insufficient Balance\"}}");
-                    return;
+                    return EvidenceHttpFixture.reply(request, searchStatus, "application/json", "{\"error\":{\"message\":\"Insufficient Balance\"}}");
                 }
-                send(exchange, 200, "{\"results\":["
+                return EvidenceHttpFixture.reply(request, 200, "application/json", "{\"results\":["
                         + "{\"title\":\"美元指数23日上涨\",\"url\":\"" + PAGE + "\",\"date\":\"2026-10-23T16:00:00+00:00\","
                         + "\"rerank_score\":2.5,\"authority\":3},"
                         + "{\"title\":\"后来的报道\",\"url\":\"" + LATE + "\",\"date\":\"2026-10-26T16:00:00+00:00\","
                         + "\"rerank_score\":2.9,\"authority\":3},"
                         + "{\"title\":\"纽约汇市\",\"url\":\"" + WIRE + "\",\"date\":\"2026-10-23T16:00:00+00:00\","
                         + "\"rerank_score\":2.0,\"authority\":3}]}");
-            });
-            server.createContext("/v1/tools/fetch", exchange -> {
-                JSONObject body = body(exchange);
+            } else if ("/v1/tools/fetch".equals(path)) {
+                JSONObject body = EvidenceHttpFixture.body(request);
                 synchronized (this) {
                     fetched.add(body.getString("url"));
-                    toolKeys.add(exchange.getRequestHeaders().getFirst("Authorization"));
+                    toolKeys.add(request.header("Authorization"));
                 }
                 if (!PAGE.equals(body.getString("url")) && !WIRE.equals(body.getString("url"))) {
-                    send(exchange, 404, "{}");
-                    return;
+                    return EvidenceHttpFixture.reply(request, 404, "application/json", "{}");
                 }
                 JSONObject page = new JSONObject(true);
                 page.put("title", "美元指数23日上涨");
                 page.put("content", PAGE.equals(body.getString("url")) ? PAGE_TEXT : WIRE_TEXT);
-                send(exchange, 200, page.toJSONString());
-            });
-            server.createContext("/v1/chat/completions", exchange -> {
-                JSONObject body = body(exchange);
+                return EvidenceHttpFixture.reply(request, 200, "application/json", page.toJSONString());
+            } else if ("/v1/chat/completions".equals(path)) {
+                JSONObject body = EvidenceHttpFixture.body(request);
                 String model = body.getString("model");
                 synchronized (this) {
                     models.add(model);
                 }
                 int status = chatStatus.getOrDefault(model, 200);
                 if (status != 200) {
-                    send(exchange, status, "{}");
-                    return;
+                    return EvidenceHttpFixture.reply(request, status, "application/json", "{}");
                 }
                 String prompt = body.getJSONArray("messages").getJSONObject(0).getString("content");
                 synchronized (this) {
@@ -383,25 +382,11 @@ class ApiEvidenceSearchTest {
                         + "\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":20}}");
                 reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
                         .put("content", replies.get(model).apply(prompt));
-                send(exchange, 200, reply.toJSONString());
-            });
-            server.start();
-        }
-
-        private String base() {
-            return "http://127.0.0.1:" + server.getAddress().getPort();
-        }
-
-        private static JSONObject body(HttpExchange exchange) throws IOException {
-            return JSON.parseObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-        }
-
-        private static void send(HttpExchange exchange, int status, String text) throws IOException {
-            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-            exchange.sendResponseHeaders(status, bytes.length);
-            try (var output = exchange.getResponseBody()) {
-                output.write(bytes);
+                return EvidenceHttpFixture.reply(request, 200, "application/json", reply.toJSONString());
             }
+            throw new AssertionError("Unexpected fixture path: " + path);
         }
+
+        private String base() { return "http://127.0.0.1:18081"; }
     }
 }

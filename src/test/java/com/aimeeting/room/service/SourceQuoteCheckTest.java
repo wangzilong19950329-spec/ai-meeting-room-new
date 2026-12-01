@@ -3,9 +3,13 @@ package com.aimeeting.room.service;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -115,7 +119,7 @@ class SourceQuoteCheckTest {
         latestAvailable.getJSONArray("components").getJSONObject(1).put("label", "截至2026-10-23可得的最新收盘（2026-10-22）");
         SourceQuoteCheck.Result near = SourceQuoteCheck.verify("截至2026-10-23，VIX较三个月前变化多少点？", ASOF,
                 latestAvailable, List.of(fred));
-        assertEquals(SourceQuoteCheck.NEAR_DATE, near.status, "a date in the label is not the data's date");
+        assertVerifiedHint(near, "2\\.39", "2026-10-22", "2026-10-23");
 
         SourceQuoteCheck.Page tips = page("P2", "2026-10-23", "2026\\-07\\-23 | 2\\.43\n2026\\-10\\-23 | 2\\.66");
         JSONObject right = change("23", "基点", "difference_bp",
@@ -126,20 +130,19 @@ class SourceQuoteCheckTest {
         right.getJSONObject("answer").put("value", "30");
         SourceQuoteCheck.Result wrongSum = SourceQuoteCheck.verify("截至2026-10-23，10年期TIPS较三个月前变化多少基点？",
                 ASOF, right, List.of(tips));
-        assertEquals(SourceQuoteCheck.FAILED, wrongSum.status);
-        assertTrue(wrongSum.problems.toString().contains("computed"), wrongSum.problems.toString());
+        assertVerifiedHint(wrongSum, "30", "23", "计算|重算|算出");
     }
 
     @Test
-    void theQuestionsTypeDecidesWhetherTheAnswerMustBeDatedOnTheAsOfDay() {
+    void theQuestionsTypeDecidesDateHintsWithoutRefusingTheAnswer() {
         SourceQuoteCheck.Page wgc = page("P1", "2026-09-06", "8月，全球投资者加大对黄金ETF的配置力度，净买入180亿美元。");
         JSONObject august = direct("180", "亿美元", "2026-08", "P1", "8月，全球投资者加大对黄金ETF的配置力度，净买入180亿美元。");
         assertEquals(SourceQuoteCheck.VERIFIED, SourceQuoteCheck.verify(
                 "【最新】截至2026-10-23已公布的最新月度全球黄金ETF净流量是多少？", ASOF, august, List.of(wgc)).status,
                 "the latest published figure is for an earlier month");
-        assertEquals(SourceQuoteCheck.NEAR_DATE, SourceQuoteCheck.verify(
-                "截至2026-10-23已公布的最新月度全球黄金ETF净流量是多少？", ASOF, august, List.of(wgc)).status,
-                "an untagged question keeps the strict rule");
+        assertVerifiedHint(SourceQuoteCheck.verify(
+                "截至2026-10-23已公布的最新月度全球黄金ETF净流量是多少？", ASOF, august, List.of(wgc)),
+                "180", "2026-10-23", "日期|期间");
 
         SourceQuoteCheck.Page sep = page("P2", "2026-09-16", "Federal funds rate 4.1 4.1 3.9 3.6 3.2");
         JSONObject projection = direct("4.1", "%", "2027-12-31", "P2", "Federal funds rate 4.1 4.1 3.9 3.6 3.2");
@@ -148,11 +151,12 @@ class SourceQuoteCheckTest {
                 projection, List.of(sep)).status);
 
         SourceQuoteCheck.Page fred = page("P3", "1990-01-02", "2026\\-10\\-22 | 19\\.03");
-        assertEquals(SourceQuoteCheck.NEAR_DATE, SourceQuoteCheck.verify("【当日】截至2026-10-23收盘，VIX是多少点？", ASOF,
-                direct("19.03", "点", "2026-10-22", "P3", "2026-10-22 | 19.03"), List.of(fred)).status);
-        assertEquals(SourceQuoteCheck.FAILED, SourceQuoteCheck.verify("【最新】截至2026-10-23已公布的最新VIX收盘是多少点？", ASOF,
-                direct("19.03", "点", "2026-10-27", "P3", "2026-10-22 | 19.03"), List.of(fred)).status,
-                "the latest published figure cannot be dated after the as-of date");
+        assertVerifiedHint(SourceQuoteCheck.verify("【当日】截至2026-10-23收盘，VIX是多少点？", ASOF,
+                direct("19.03", "点", "2026-10-22", "P3", "2026-10-22 | 19.03"), List.of(fred)),
+                "19\\.03", "2026-10-22", "2026-10-23");
+        assertVerifiedHint(SourceQuoteCheck.verify("【最新】截至2026-10-23已公布的最新VIX收盘是多少点？", ASOF,
+                direct("19.03", "点", "2026-10-27", "P3", "2026-10-22 | 19.03"), List.of(fred)),
+                "19\\.03", "2026-10-27", ASOF);
     }
 
     private static SourceQuoteCheck.Result answered(String question, String value, String unit, String period, String statement) {
@@ -164,12 +168,11 @@ class SourceQuoteCheckTest {
 
     // The 2026-10-25/26 validation rounds: a figure for another span, or an older release, passed every other check.
     @Test
-    void aFigureForAnotherSpanThanTheQuestionAsksIsNotCheckedEvenWhenItsQuoteIs() {
+    void aFigureForAnotherSpanThanTheQuestionAsksIsVerifiedWithAHint() {
         SourceQuoteCheck.Result quarterForMonth = answered(
                 "【最新】截至2026-10-25已公布的最新一期（2026年9月）中国游戏市场实际销售收入同比增速是多少？",
                 "5.11", "%", "2026-07至2026-09", "2026年7—9月中国游戏市场实际销售收入同比增长5.11%");
-        assertEquals(SourceQuoteCheck.CALIBER, quarterForMonth.status, quarterForMonth.problems.toString());
-        assertTrue(quarterForMonth.problems.toString().contains("month"), quarterForMonth.problems.toString());
+        assertVerifiedHint(quarterForMonth, "5\\.11", "月", "季");
 
         assertEquals(SourceQuoteCheck.VERIFIED, answered(
                 "【最新】截至2026-10-25已公布的最新一期（2026年9月）中国游戏市场实际销售收入同比增速是多少？",
@@ -180,7 +183,7 @@ class SourceQuoteCheckTest {
         SourceQuoteCheck.Result halfForQuarter = answered(
                 "【最新】截至2026-10-25，腾讯控股最新一期财报（2026年第二季度）的营销服务收入同比增速是多少？",
                 "20.9", "%", "2026-06-30", "截至2026年6月30日止六个月营销服务收入增长20.9%");
-        assertEquals(SourceQuoteCheck.CALIBER, halfForQuarter.status, "a single date takes its span from the statement");
+        assertVerifiedHint(halfForQuarter, "20\\.9", "半年|六个月", "季");
         assertEquals(SourceQuoteCheck.VERIFIED, answered(
                 "【最新】截至2026-10-25已公布的最新一期中国固定资产投资累计同比增速是多少？",
                 "-7.2", "%", "2026-01至2026-09", "1—9月份全国固定资产投资同比下降7.2%").status,
@@ -188,14 +191,14 @@ class SourceQuoteCheckTest {
     }
 
     @Test
-    void theLatestFigureMustBeNewerThanTheReleaseCycleAllows() {
+    void anOlderLatestFigureCarriesAReleaseCycleHint() {
         SourceQuoteCheck.Result fiscalYear = answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的自由现金流为多少？",
                 "-466", "亿元", "2026-03-31", "截至2026年3月31日的2026财年财报显示，阿里巴巴自由现金流为-466亿元。");
-        assertEquals(SourceQuoteCheck.STALE, fiscalYear.status, "a quarterly reporter has released a newer quarter by October");
+        assertVerifiedHint(fiscalYear, "466", "2026-03-31", "周期|更新|旧|过期");
         assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的自由现金流为多少？",
                 "-446.7", "亿元", "2026-04-01至2026-06-30", "截至2026年6月30日止季度自由现金流流出446.7亿元").status);
-        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25已公布的最新一期美国失业率是多少？",
-                "4.3", "%", "2026-04", "美国4月失业率持平4.3%").status);
+        assertVerifiedHint(answered("【最新】截至2026-10-25已公布的最新一期美国失业率是多少？",
+                "4.3", "%", "2026-04", "美国4月失业率持平4.3%"), "4\\.3", "2026-04", "周期|更新|旧|过期");
         assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25已公布的最新一期中国居民消费价格指数（CPI）同比涨幅是多少？",
                 "0.9", "%", "2026-09", "2026年9月份全国居民消费价格同比上涨0.9%").status);
         assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴最近一期财报披露的年度股息总额或每股股息为多少？",
@@ -206,13 +209,13 @@ class SourceQuoteCheckTest {
     }
 
     @Test
-    void aCumulativeSeriesIsUpdatedMonthlyAndAPointInTimeFigureGoesStaleAfterHalfAYear() {
-        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25，中国社会消费品零售总额中实物商品网上零售额最近一期累计同比增速为多少？",
-                "5.2", "%", "2025-12", "2025年全年实物商品网上零售额增长5.2%").status, "last year's total is not the latest cumulative figure");
+    void cumulativeAndPointInTimeReleaseCyclesAreHints() {
+        assertVerifiedHint(answered("【最新】截至2026-10-25，中国社会消费品零售总额中实物商品网上零售额最近一期累计同比增速为多少？",
+                "5.2", "%", "2025-12", "2025年全年实物商品网上零售额增长5.2%"), "5\\.2", "2025-12", "周期|更新|旧|过期");
         assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，中国社会消费品零售总额中实物商品网上零售额最近一期累计同比增速为多少？",
                 "3.8", "%", "2026-01至2026-09", "1—9月份网上商品零售额增长3.8%").status);
-        assertEquals(SourceQuoteCheck.STALE, answered("【最新】截至2026-10-25，阿里巴巴董事会授权下剩余股份回购额度为多少？",
-                "19.1", "十亿美元", "2025-09-30", "截至2025年9月30日，剩余回购额度为191亿美元").status);
+        assertVerifiedHint(answered("【最新】截至2026-10-25，阿里巴巴董事会授权下剩余股份回购额度为多少？",
+                "19.1", "十亿美元", "2025-09-30", "截至2025年9月30日，剩余回购额度为191亿美元"), "19\\.1", "2025-09-30", "周期|更新|旧|过期");
         assertEquals(SourceQuoteCheck.VERIFIED, answered("【最新】截至2026-10-25，阿里巴巴董事会授权下剩余股份回购额度为多少？",
                 "16.2", "十亿美元", "2026-06-30", "截至2026年6月30日，剩余回购额度为162亿美元").status);
     }
@@ -247,5 +250,95 @@ class SourceQuoteCheckTest {
         assertFalse(SourceQuoteCheck.agree(List.of(3.0), "%", List.of(3.3), "%"));
         assertTrue(SourceQuoteCheck.agree(List.of(3.75, 4.0), "%", List.of(3.75, 4.0), "%"));
         assertFalse(SourceQuoteCheck.agree(List.of(-11.763), "吨", List.of(-10.056), "吨"));
+    }
+
+    @Test
+    void csvCommasKeepTheShortPositionShareCountIntact() {
+        assertTrue(SourceQuoteCheck.numbers(EvidenceDoubtFixture.CSV).contains(169333241.0),
+                "CSV field separators must not swallow the share-count column");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3-3/4, 3.75", "3-1/2, 3.5"})
+    void aMixedFractionIsOneValueRatherThanARange(String text, double expected) {
+        assertEquals(List.of(expected), SourceQuoteCheck.values(text));
+    }
+
+    @Test
+    void ordinaryRangesNegativeValuesAndThousandsKeepTheirMeaning() {
+        assertAll(
+                () -> assertEquals(List.of(3.75, 4.0), SourceQuoteCheck.values("3.75-4.00")),
+                () -> assertEquals(List.of(-10.45, -10.44), SourceQuoteCheck.values("-10.45至-10.44")),
+                () -> assertEquals(List.of(6212.0), SourceQuoteCheck.values("6,212")),
+                () -> assertEquals(List.of(30.0), SourceQuoteCheck.values("约30")));
+    }
+
+    @ParameterizedTest(name = "program doubt: {0}")
+    @ValueSource(strings = {"number", "directComponentNumber", "componentNumber", "difference", "difference_bp",
+            "percent_change", "zeroDivisor", "ratio", "latestAfterAsOf", "latestComponentAfterAsOf", "nearDate", "stale", "caliber",
+            "volumeRatio", "componentNoNumber", "oneComponent"})
+    void programObservationsAreChineseHintsInsteadOfRefusals(String kind) {
+        EvidenceDoubtFixture fixture = EvidenceDoubtFixture.doubt(kind);
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify(fixture.question, EvidenceDoubtFixture.AS_OF,
+                fixture.extraction, fixture.pages("https://example.org/doubt"));
+
+        assertVerifiedHint(result, fixture.hintPatterns.toArray(new String[0]));
+    }
+
+    @Test
+    void meeting105FedUpperBoundChangeIsTwentyFiveBasisPoints() {
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify("【区间】【市场】两次决议利率上限变化多少基点？",
+                EvidenceDoubtFixture.AS_OF, EvidenceDoubtFixture.fed(), EvidenceDoubtFixture.fedPages("https://example.org/fed"));
+
+        assertEquals(SourceQuoteCheck.VERIFIED, result.status, result.problems.toString());
+        assertEquals(List.of(25.0), result.values);
+        assertTrue(result.problems.isEmpty());
+        assertTrue(result.hints.isEmpty(), "correct mixed-fraction arithmetic must not produce a misleading doubt: " + result.hints);
+    }
+
+    @Test
+    void meeting105CsvShortPositionIsVerified() {
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify("【最新】【市场】截至2026-12-01，淡仓股数是多少？",
+                EvidenceDoubtFixture.AS_OF, EvidenceDoubtFixture.direct("169333241", "股", "2026-11-20", EvidenceDoubtFixture.CSV),
+                List.of(page("P1", "2026-11-20", EvidenceDoubtFixture.CSV)));
+
+        assertEquals(SourceQuoteCheck.VERIFIED, result.status, result.problems.toString());
+        assertEquals(List.of(169333241.0), result.values);
+        assertTrue(result.hints.isEmpty(), "the quoted CSV value must not generate a false missing-number doubt");
+    }
+
+    @ParameterizedTest(name = "{0} citation still refuses {1}")
+    @CsvSource({"direct, quote", "direct, unknownPage", "direct, latePage",
+            "computed, quote", "computed, unknownPage", "computed, latePage"})
+    void componentQuoteRefusalsSurviveOtherNumericalDoubts(String kind, String refusal) {
+        String first = "2026-08-31，收益率为4%。";
+        String last = "2026-11-30，收益率为5%。";
+        JSONObject component = component("99", "2026-11-30", "P2", last);
+        if ("quote".equals(refusal)) component.put("quote", "2026-11-30，收益率肯定为5%。");
+        if ("unknownPage".equals(refusal)) component.put("page", "P99");
+        JSONObject answer = "computed".equals(kind)
+                ? change("2", "%", "difference", component("4", "2026-08-31", "P1", first), component)
+                : direct("4", "%", "2026-08-31", "P1", first);
+        if ("direct".equals(kind)) answer.put("components", List.of(component));
+
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify("【区间】【市场】收益率变化多少？", EvidenceDoubtFixture.AS_OF,
+                answer, List.of(page("P1", "2026-08-31", first),
+                        page("P2", "latePage".equals(refusal) ? "2026-12-02" : "2026-11-30", last)));
+
+        assertEquals(SourceQuoteCheck.FAILED, result.status);
+        assertTrue(result.problems.toString().contains("quote".equals(refusal) ? "verbatim"
+                : "unknownPage".equals(refusal) ? "unknown page" : "after asOf"), result.problems.toString());
+    }
+
+    static void assertVerifiedHint(SourceQuoteCheck.Result result, String... patterns) {
+        assertAll(() -> assertEquals(SourceQuoteCheck.VERIFIED, result.status, result.problems.toString()),
+                () -> assertTrue(result.problems.isEmpty(), result.problems.toString()),
+                () -> assertChineseHint(result.hints, patterns));
+    }
+
+    static void assertChineseHint(List<String> hints, String... patterns) {
+        assertTrue(hints.stream().anyMatch(hint -> hint.matches("(?s).*[\u4e00-\u9fff].*")
+                        && java.util.Arrays.stream(patterns).allMatch(pattern -> hint.matches("(?is).*(?:" + pattern + ").*"))),
+                "one Chinese hint must name the figure and observation " + List.of(patterns) + ": " + hints);
     }
 }

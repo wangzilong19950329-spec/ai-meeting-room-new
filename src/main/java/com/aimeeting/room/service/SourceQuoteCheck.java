@@ -17,20 +17,13 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The program's own check of one model's answer against the pages the program fetched. Every quote must be in its
- * page word for word, every figure in its quote, and supported arithmetic must come out the same.
- * Date support and unit doubts are hints for the reviewing model, which judges the source's meaning.
+ * Checks that answers have figures and genuine quotes from pages available by the cutoff.
+ * Numeric, date and caliber doubts are hints for the reviewer, which judges the page's meaning.
  */
 final class SourceQuoteCheck {
     static final String VERIFIED = "VERIFIED";
     static final String FAILED = "FAILED";
     static final String NO_ANSWER = "NO_ANSWER";
-    /** Checked, but the figure is for another day than the question's 截至 date. */
-    static final String NEAR_DATE = "NEAR_DATE";
-    /** Checked, but the figure covers another span (a quarter for a month, half a year for a quarter). */
-    static final String CALIBER = "CALIBER";
-    /** Checked, but by the release cycle a newer figure was out before the as-of date. */
-    static final String STALE = "STALE";
 
     /** The fetch API returns markdown, which escapes punctuation the models quote without the backslash. */
     private static final Pattern MD_ESCAPE = Pattern.compile("\\\\([\\\\`*_{}\\[\\]()#+\\-.!%|<>~^$=&:;,\"'/?@])");
@@ -121,6 +114,7 @@ final class SourceQuoteCheck {
         }
         List<Double> values = values(answer.getString("value"));
         if (values.isEmpty()) return new Result(FAILED, List.of("answer value has no number"), null);
+        String reported = answer.getString("value");
         Map<String, Page> byId = new HashMap<>();
         for (Page page : pages) byId.put(page.id, page);
         List<String> problems = new ArrayList<>();
@@ -131,7 +125,7 @@ final class SourceQuoteCheck {
         String operation = extraction.getString("operation") == null ? "none" : extraction.getString("operation").trim();
         JSONArray components = extraction.getJSONArray("components");
         if (!"none".equals(operation) && (components == null || components.isEmpty())) {
-            problems.add("operation needs two components");
+            hints.add("答案 " + reported + " 的运算组件不足，需要两个数值端点");
         }
         String target = targetDate(question);
         Set<String> answerDates;
@@ -147,11 +141,11 @@ final class SourceQuoteCheck {
                 if (target != null && dateBacked(target, quote.getString("text"), page)) targetBacked = true;
             }
             for (double value : values) {
-                if (!inQuote(value, joined.toString())) problems.add("value " + value + " not in quotes");
+                if (!inQuote(value, joined.toString())) hints.add("数字 " + value + " 未在原文引文中找到");
             }
             answerDates = fieldDates(answer.getString("period"));
             if (target != null && answerDates.contains(target) && !targetBacked) {
-                hints.add("date " + target + " not backed by any quote or page date");
+                hints.add("数字 " + reported + " 的日期 " + target + " 未获引文或页面发布日期支持");
             }
         } else {
             List<Double> figures = new ArrayList<>();
@@ -163,15 +157,15 @@ final class SourceQuoteCheck {
                 Page page = checkQuote(byId, component.getString("page"), component.getString("quote"), asOf, what, problems);
                 List<Double> figure = values(component.getString("value"));
                 if (figure.isEmpty()) {
-                    problems.add(what + " has no number");
+                    hints.add("答案 " + reported + " 的组件 " + (i + 1) + " 缺少数值");
                     continue;
                 }
                 if (!inQuote(figure.get(0), component.getString("quote"))) {
-                    problems.add(what + " value " + figure.get(0) + " not in its quote");
+                    hints.add("组件 " + (i + 1) + " 的数字 " + figure.get(0) + " 未在自己的原文引文中找到");
                 }
                 for (String date : fieldDates(component.getString("date"))) {
                     if (!dateBacked(date, component.getString("quote"), page)) {
-                        hints.add(what + " date " + date + " not backed by its quote or page date");
+                        hints.add("组件 " + (i + 1) + " 的数字 " + figure.get(0) + "，日期 " + date + " 未获引文或页面发布日期支持");
                     }
                 }
                 double value = figure.get(0);
@@ -193,18 +187,18 @@ final class SourceQuoteCheck {
             if (figures.size() >= 2) {
                 Double computed = compute(operation, figures.get(0), figures.get(figures.size() - 1));
                 if (!supported) {
-                    hints.add("unknown operation " + operation);
+                    hints.add("答案 " + reported + " 的运算 " + operation + " 程序不支持，请依据原文核算");
                 } else if (computed == null) {
-                    problems.add("percent_change has a zero divisor");
+                    hints.add("答案 " + reported + " 的 percent_change 分母为零，程序无法计算");
                 } else if (convertible) {
                     double tolerance = Math.max(0.6 * Math.pow(10, -decimals(answer.getString("value"))),
                             0.005 * Math.abs(values.get(0)));
                     if (Math.abs(computed - values.get(0)) > tolerance) {
-                        problems.add(String.format("computed %.4f != reported %s", computed, values.get(0)));
+                        hints.add(String.format("答案 %s 按 %s 计算得 %.4f，与声明数值不同", reported, operation, computed));
                     }
                 }
             } else {
-                problems.add("operation needs two components");
+                hints.add("答案 " + reported + " 的运算组件不足，需要两个数值端点");
             }
             // The data's date is the date field; a label like "截至10-23可得的最新" says nothing about it.
             answerDates = fieldDates(components.getJSONObject(components.size() - 1).getString("date"));
@@ -212,7 +206,7 @@ final class SourceQuoteCheck {
         String type = questionType(question);
         if (LATEST.equals(type)) {
             for (String date : answerDates) {
-                if (date.compareTo(asOf) > 0) problems.add("the latest published figure is dated " + date + ", after " + asOf);
+                if (date.compareTo(asOf) > 0) hints.add("答案 " + reported + " 的最新数据日期 " + date + " 晚于截至日 " + asOf);
             }
         }
         if (!problems.isEmpty()) return new Result(FAILED, problems, values, hints);
@@ -222,9 +216,9 @@ final class SourceQuoteCheck {
                 checkQuote(byId, component.getString("page"), component.getString("quote"), asOf,
                         "component " + (i + 1), problems);
                 List<Double> figures = values(component.getString("value"));
-                if (figures.isEmpty()) problems.add("component " + (i + 1) + " has no number");
+                if (figures.isEmpty()) hints.add("答案 " + reported + " 的组件 " + (i + 1) + " 缺少数值");
                 for (double value : figures) {
-                    if (!inQuote(value, component.getString("quote"))) problems.add("数字 " + value + " 不在自己的原文引文中");
+                    if (!inQuote(value, component.getString("quote"))) hints.add("数字 " + value + " 不在自己的原文引文中");
                 }
             }
             if (!problems.isEmpty()) return new Result(FAILED, problems, values, hints);
@@ -233,19 +227,19 @@ final class SourceQuoteCheck {
             Span span = Span.of(answer.getString("period"), answer.getString("statement"));
             String asked = askedSpan(question);
             if (asked != null && span != null && span.kind != null && !asked.equals(span.kind)) {
-                return new Result(CALIBER, List.of("asked a " + asked + ", the figure covers a " + span.kind
-                        + " (" + span.start + ".." + span.end + ")"), values, hints);
+                hints.add("答案 " + reported + " 的期间跨度为" + spanName(span.kind) + "（" + span.start + "至" + span.end
+                        + "），问题要求" + spanName(asked) + "口径");
             }
             LocalDate due = nextReleaseDue(question, asked, span);
             if (due != null && due.isBefore(LocalDate.parse(asOf))) {
-                return new Result(STALE, List.of("the latest figure ends " + span.end
-                        + "; by the release cycle a newer one was due by " + due), values, hints);
+                hints.add("答案 " + reported + " 的数据期间截至 " + span.end + "，按发布周期推算 " + due + " 应有更新一期，请查原文");
             }
         }
         // The latest published figure or a named forecast is for its own period, not for the 截至 day.
         if (LATEST.equals(type) || FORECAST.equals(type)) return new Result(VERIFIED, List.of(), values, hints);
         if (target != null && !answerDates.contains(target)) {
-            return new Result(NEAR_DATE, List.of("asked " + target + ", answer dated " + answerDates), values, hints);
+            hints.add("答案 " + reported + " 的日期为 " + answerDates + "（期间 " + answer.getString("period")
+                    + "），问题要求 " + target);
         }
         return new Result(VERIFIED, List.of(), values, hints);
     }
@@ -314,6 +308,9 @@ final class SourceQuoteCheck {
         LocalDate published = parse(pageDate);
         TreeMap<Integer, String> found = new TreeMap<>();
         List<int[]> taken = new ArrayList<>();
+        // A mixed fraction's slash does not name a month and day.
+        Matcher fractions = FRACTION.matcher(t);
+        while (fractions.find()) taken.add(new int[]{fractions.start(), fractions.end()});
         for (Map.Entry<String, Pattern> form : DATE_FORMS) {
             Matcher m = form.getValue().matcher(t);
             while (m.find()) {
@@ -371,6 +368,21 @@ final class SourceQuoteCheck {
 
     static List<Double> numbers(String text) {
         String t = MD_ESCAPE.matcher(nfkc(text)).replaceAll("$1");
+        // Identifier fields distinguish CSV rows from decimal commas and grouped thousands in prose.
+        StringBuilder rows = new StringBuilder();
+        for (String row : t.split("\\R")) {
+            String[] fields = row.split(",", -1);
+            if (fields.length >= 3) {
+                for (String field : fields) {
+                    if (field.trim().matches("[\\p{L}][\\p{L}\\d_-]*")) {
+                        row = row.replace(',', ' ');
+                        break;
+                    }
+                }
+            }
+            rows.append(row).append('\n');
+        }
+        t = rows.toString();
         List<Double> numbers = new ArrayList<>();
         Matcher fraction = FRACTION.matcher(t);
         while (fraction.find()) {
@@ -394,9 +406,18 @@ final class SourceQuoteCheck {
         return false;
     }
 
-    /** "3.75-4.00" is two values; "约30" is 30. */
+    /** Mixed fractions are one value; a hyphen between decimals separates a range. */
     static List<Double> values(String value) {
-        String s = nfkc(value).replace(",", "").replaceAll("(?<=\\d)\\s*[-–~至到]\\s*(?=\\d)", " | ");
+        Matcher fraction = FRACTION.matcher(nfkc(value));
+        StringBuffer expanded = new StringBuffer();
+        while (fraction.find()) {
+            int base = fraction.group(1) != null ? 1 : 4;
+            double number = Integer.parseInt(fraction.group(base))
+                    + Double.parseDouble(fraction.group(base + 1)) / Double.parseDouble(fraction.group(base + 2));
+            fraction.appendReplacement(expanded, Double.toString(number));
+        }
+        fraction.appendTail(expanded);
+        String s = expanded.toString().replace(",", "").replaceAll("(?<=\\d)\\s*[-–~至到]\\s*(?=\\d)", " | ");
         List<Double> values = new ArrayList<>();
         Matcher m = Pattern.compile("-?\\d+(?:\\.\\d+)?").matcher(s);
         while (m.find()) values.add(Double.parseDouble(m.group()));
@@ -495,6 +516,18 @@ final class SourceQuoteCheck {
         if (ASK_HALF.matcher(q).find()) return "half-year";
         if (ASK_YEAR.matcher(q).find()) return "year";
         return null;
+    }
+
+    private static String spanName(String kind) {
+        switch (kind) {
+            case "day": return "单日";
+            case "month": return "月度";
+            case "quarter": return "季度";
+            case "half-year": return "半年";
+            case "cumulative": return "累计";
+            case "year": return "年度";
+            default: return "多年";
+        }
     }
 
     /**

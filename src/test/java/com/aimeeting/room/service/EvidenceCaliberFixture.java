@@ -5,13 +5,13 @@ import com.aimeeting.room.config.ModelRegistryStore;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpServer;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,7 +30,7 @@ final class EvidenceCaliberFixture implements AutoCloseable {
     final List<JSONObject> calls = new CopyOnWriteArrayList<>();
     final ApiEvidenceSearch search;
     final MeetingReviewedEvidenceService reviewed;
-    private final HttpServer server;
+    private final OkHttpClient client;
     private JSONObject a;
     private JSONObject b;
     private JSONObject review;
@@ -42,9 +42,7 @@ final class EvidenceCaliberFixture implements AutoCloseable {
     }
 
     EvidenceCaliberFixture(String engine) throws IOException {
-        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext("/", this::handle);
-        server.start();
+        client = new OkHttpClient.Builder().addInterceptor(chain -> handle(chain.request())).build();
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
         for (String side : List.of("a", "b", "search")) {
             ModelEntry entry = new ModelEntry();
@@ -59,7 +57,10 @@ final class EvidenceCaliberFixture implements AutoCloseable {
                 "search", "a", "", "b", "");
         ReflectionTestUtils.setField(search, "engine", engine);
         ReflectionTestUtils.setField(search, "searchModel", "search");
-        ReflectionTestUtils.setField(search, "fetcher", new SourceDocumentFetcher());
+        ReflectionTestUtils.setField(search, "client", client);
+        SourceDocumentFetcher fetcher = new SourceDocumentFetcher();
+        ReflectionTestUtils.setField(fetcher, "client", client);
+        ReflectionTestUtils.setField(search, "fetcher", fetcher);
         // Test verification independently of the unrelated company rollout hold.
         ReflectionTestUtils.setField(search, "holdCompany", false);
         reviewed = new MeetingReviewedEvidenceService(true, "http://127.0.0.1:1/unused", "");
@@ -174,26 +175,26 @@ final class EvidenceCaliberFixture implements AutoCloseable {
                 .map(call -> call.getString("prompt")).findFirst().orElseThrow(() -> new AssertionError("No " + side + " " + phase + " prompt"));
     }
 
-    private String base() { return "http://127.0.0.1:" + server.getAddress().getPort(); }
+    private String base() { return "http://127.0.0.1:18080"; }
 
-    private void handle(HttpExchange exchange) throws IOException {
-        String path = exchange.getRequestURI().getPath();
+    private Response handle(Request request) throws IOException {
+        String path = request.url().encodedPath();
+        if (!"127.0.0.1".equals(request.url().host())) throw new AssertionError("Unexpected fixture host");
         if (path.startsWith("/pages/")) {
             // Source text is fixed independently of model replies, including the counterfactual controls.
             StringBuilder text = new StringBuilder();
             for (Object quote : DATA.getJSONObject("quotes").values()) text.append(quote).append('\n');
-            send(exchange, "text/html", "<html><body><pre>" + text + "</pre><p>"
+            return EvidenceHttpFixture.reply(request, 200, "text/html", "<html><body><pre>" + text + "</pre><p>"
                     + "本地审计复现材料，仅用于测试引文、数字及其口径。".repeat(20) + "</p></body></html>");
-            return;
         }
-        JSONObject body = JSON.parseObject(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+        JSONObject body = EvidenceHttpFixture.body(request);
         if (path.equals("/v1/tools/search")) {
-            send(exchange, "application/json", "{\"results\":[]}");
+            return EvidenceHttpFixture.reply(request, 200, "application/json", "{\"results\":[]}");
         } else if (path.endsWith("/responses")) {
             String side = body.toJSONString().contains("caliber-side-a") ? "a" : "b";
             String result = obj("results", List.of(obj("url", base() + "/pages/" + side,
                     "title", "审计复现原文", "date", "2026-11-30"))).toJSONString();
-            send(exchange, "application/json", obj("output", List.of(obj("type", "message", "role", "assistant",
+            return EvidenceHttpFixture.reply(request, 200, "application/json", obj("output", List.of(obj("type", "message", "role", "assistant",
                     "content", List.of(obj("type", "output_text", "text", result))))).toJSONString());
         } else if (path.endsWith("/chat/completions")) {
             String side = path.startsWith("/a/") ? "a" : "b";
@@ -203,26 +204,16 @@ final class EvidenceCaliberFixture implements AutoCloseable {
                     : prompt.contains("逐项检查") ? "review" : "extract";
             calls.add(obj("side", side, "phase", phase, "prompt", prompt));
             if ("review".equals(phase) && reviewStatus != 200) {
-                exchange.sendResponseHeaders(reviewStatus, -1);
-                exchange.close();
-                return;
+                return EvidenceHttpFixture.reply(request, reviewStatus, "application/json", "");
             }
             JSONObject reply = "plan".equals(phase) ? obj("queries", List.of("caliber-side-" + side))
                     : "review_plan".equals(phase) ? obj("queries", List.of())
                     : "review".equals(phase) ? review : "a".equals(side) ? a : b;
             String content = "review".equals(phase) && rawReview != null ? rawReview : reply.toJSONString();
-            send(exchange, "application/json", obj("choices", List.of(obj("message", obj("content", content)))).toJSONString());
+            return EvidenceHttpFixture.reply(request, 200, "application/json", obj("choices", List.of(obj("message", obj("content", content)))).toJSONString());
         } else {
-            exchange.sendResponseHeaders(404, -1);
-            exchange.close();
+            throw new AssertionError("Unexpected fixture path: " + path);
         }
-    }
-
-    private static void send(HttpExchange exchange, String type, String text) throws IOException {
-        byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-        exchange.getResponseHeaders().set("Content-Type", type + "; charset=utf-8");
-        exchange.sendResponseHeaders(200, bytes.length);
-        try (var output = exchange.getResponseBody()) { output.write(bytes); }
     }
 
     private static JSONObject readFixture(String path) {
@@ -232,5 +223,5 @@ final class EvidenceCaliberFixture implements AutoCloseable {
         } catch (IOException failure) { throw new AssertionError(failure); }
     }
 
-    @Override public void close() { server.stop(0); }
+    @Override public void close() { client.connectionPool().evictAll(); }
 }
