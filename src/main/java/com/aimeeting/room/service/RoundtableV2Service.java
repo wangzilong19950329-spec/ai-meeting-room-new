@@ -3234,7 +3234,7 @@ public class RoundtableV2Service {
 
     /**
      * Facts as members see them after the source check: a confirmed fact or a gap the source answered becomes
-     * verified in the source's own wording (the wording that passed the number check and the support reading); a
+     * verified in the source's own wording (the wording the reading model judged supported); a
      * claim the source contradicts, or whose event the source does not hold, stays as it was, marked so members do
      * not rely on it, with what the source says beside it as its own fact; a fact the check could not settle stays
      * as it was, carrying the check so the page can say so.

@@ -9,8 +9,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Compares the amounts in a claim with the source after converting units. A reading model judges meaning well but
- * misreads orders of magnitude (it called 80 亿 and 800 億 "the same" twice), so the arithmetic is the program's.
+ * Finds possible amount, currency and missing-number issues after unit conversion. Findings are doubts for a reading
+ * model to check against the page, not verdicts.
  */
 final class SourceNumberCheck {
     private static final String MONTHS = "january|february|march|april|may|june|july|august|september|october|november|december";

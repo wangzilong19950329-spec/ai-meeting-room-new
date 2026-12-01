@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -24,9 +25,10 @@ import java.util.concurrent.TimeUnit;
  * Third evidence tier for one low-confidence fact or gap. The user's local Codex API (the Responses endpoint with
  * web search, on luna) finds the original source; the program fetches that source itself; a separate reading of the
  * fetched text on sol — no search, nothing but the claim and the source — says whether it supports, contradicts, partly
- * supports or does not address the claim; and the program compares the amounts after converting units, since the reading
- * misses orders of magnitude. Codex's own quote is never taken on trust. A source the program cannot read makes
- * Codex look once more for a public copy; if that cannot be read either, or a call fails, the check did not happen.
+ * supports or does not address the claim. Number findings are doubts: a supported reading with doubts is read once
+ * more, and that reading decides. A failed recheck stays partial with its doubts. Codex's own quote is never taken on
+ * trust. An unreadable source gets one search for a public copy; without a readable source or first reading, the check
+ * did not happen.
  */
 @Slf4j
 @Service
@@ -119,28 +121,33 @@ public class CodexSourceVerifier {
         return entry != null && entry.isEnabled() && entry.getApiUrl() != null;
     }
 
-    /** A separate call judges the claim against the source the program read, then the amounts are compared. */
+    /** The reader decides; number doubts prompt one recheck of a supported claim and remain available for audit. */
     private JSONObject checkAgainstSource(ModelEntry entry, String asOf, JSONObject fact, JSONObject reply, String text) {
         String sourceUrl = reply.getString("sourceUrl");
         boolean gap = "G".equals(fact.getString("tier"));
         String claim = gap ? reply.getString("statement") : fact.getString("statement");
-        JSONObject reading = read(entry, asOf, fact, claim, sourceUrl, text);
+        JSONObject reading = read(entry, asOf, fact, claim, sourceUrl, text, "");
         if (reading == null) return withSource(verdict(fact, UNAVAILABLE, "SUPPORT_CHECK_FAILED"), reply, null);
-        String judged = reading.getString("verdict");
         String quote = trimmed(reading.getString("quote"));
-        String explanation = trimmed(reading.getString("explanation"));
         SourceNumberCheck.Result numbers = SourceNumberCheck.check(claim, quote, text);
+        List<String> doubts = new ArrayList<>(numbers.mismatches);
+        if (!numbers.absent.isEmpty()) doubts.add("程序在原文未找到数值：" + String.join("、", numbers.absent));
+        if ("SUPPORTED".equals(reading.getString("verdict")) && !doubts.isEmpty()) {
+            reading = read(entry, asOf, fact, claim, sourceUrl, text, String.join("；", doubts));
+            if (reading == null) {
+                JSONObject failed = verdict(fact, PARTIAL, "SUPPORT_RECHECK_FAILED");
+                failed.put("explanation", "支持复核失败，以下程序疑点尚未核清，不是裁决：" + String.join("；", doubts));
+                failed.put("numberDoubts", doubts);
+                return withSource(failed, reply, quote);
+            }
+            quote = trimmed(reading.getString("quote"));
+        }
+        String judged = reading.getString("verdict");
+        String explanation = trimmed(reading.getString("explanation"));
         JSONObject verdict;
-        if (!numbers.mismatches.isEmpty()) {
-            verdict = gap ? verdict(fact, NOT_FOUND, "ANSWER_NOT_SUPPORTED") : verdict(fact, CONTRADICTED, "NUMBER_MAGNITUDE");
-            explanation = join(String.join("；", numbers.mismatches), explanation);
-            if (!gap) verdict.put("statement", firstNonBlank(quote, explanation));
-        } else if ("SUPPORTED".equals(judged) && numbers.absent.isEmpty()) {
+        if ("SUPPORTED".equals(judged)) {
             verdict = verdict(fact, VERIFIED, null);
             verdict.put("statement", claim);
-        } else if ("SUPPORTED".equals(judged)) {
-            verdict = gap ? verdict(fact, NOT_FOUND, "ANSWER_NOT_SUPPORTED") : verdict(fact, PARTIAL, "NUMBER_NOT_IN_SOURCE");
-            explanation = join("原文找不到：" + String.join("、", numbers.absent), explanation);
         } else if ("NOT_ADDRESSED".equals(judged)) {
             verdict = verdict(fact, NOT_FOUND, "NOT_ADDRESSED");
         } else if (gap) {
@@ -159,6 +166,7 @@ public class CodexSourceVerifier {
             explanation = "原文发布于 " + published + "，早于说法里的 " + event + "：找到的是另一件事，没有找到说法里的事件";
         }
         if (explanation != null) verdict.put("explanation", explanation);
+        if (!doubts.isEmpty()) verdict.put("numberDoubts", doubts);
         return withSource(verdict, reply, quote);
     }
 
@@ -179,7 +187,7 @@ public class CodexSourceVerifier {
         return earliest;
     }
 
-    private JSONObject read(ModelEntry entry, String asOf, JSONObject fact, String claim, String url, String text) {
+    private JSONObject read(ModelEntry entry, String asOf, JSONObject fact, String claim, String url, String text, String doubts) {
         String source = text.length() > SOURCE_CHARS ? text.substring(0, SOURCE_CHARS) : text;
         String prompt = "截至 " + asOf + "，核对这条资料是否与原文一致。\n资料：" + claim
                 + "\n它回答的问题：" + fact.getString("question")
@@ -188,6 +196,9 @@ public class CodexSourceVerifier {
                 + "CONTRADICTED（原文与资料的某个部分相反或数值不同）；PARTIAL（一部分能从原文读出，其余部分原文没有提到，且没有相反的说法）；"
                 + "NOT_ADDRESSED（原文没有谈这件事）。quote 逐字复制原文中支撑判断的句子（两处可用“……”连接）。"
                 + "\n只输出 JSON：{\"verdict\":\"\",\"quote\":\"\",\"explanation\":\"不超过80字\"}";
+        if (!doubts.isEmpty()) {
+            prompt += "\n\n【程序疑点】以下只是程序疑点，不是裁决。请逐项对照原文复核，以原文为准，重新给出判断：\n" + doubts;
+        }
         JSONObject body = new JSONObject(true);
         body.put("model", entry.getModelId());
         body.put("messages", List.of(
@@ -345,10 +356,6 @@ public class CodexSourceVerifier {
 
     private static String stripTracking(String url) {
         return url.replaceAll("([?&])utm_[a-z]+=[^&#]*&?", "$1").replaceAll("[?&]$", "");
-    }
-
-    private static String join(String first, String second) {
-        return second == null ? first : first + "；" + second;
     }
 
     private static String firstNonBlank(String first, String second) {
