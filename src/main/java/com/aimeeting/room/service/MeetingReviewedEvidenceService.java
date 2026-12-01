@@ -64,6 +64,13 @@ public class MeetingReviewedEvidenceService {
 
     public boolean isEnabled() { return enabled; }
 
+    /** Non-API providers do not use the model registry. */
+    public void validateConfiguration() {
+        if (!enabled || !usesApi()) return;
+        if (apiSearch == null) throw new ConfigurationRejected("API_SEARCH_MODEL_MISSING", "API 审核搜索服务未配置");
+        apiSearch.validateConfiguration();
+    }
+
     public ReviewedEvidence search(String question) {
         return search("meeting-" + UUID.randomUUID(), question, LocalDate.now().toString());
     }
@@ -123,7 +130,7 @@ public class MeetingReviewedEvidenceService {
             throw new EvidenceRejected("REVIEWED_SEARCH_TIMEOUT_INVALID");
         }
         if (usesApi()) {
-            if (apiSearch == null) throw new EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            if (apiSearch == null) throw new ConfigurationRejected("API_SEARCH_MODEL_MISSING", "API 审核搜索服务未配置");
             return acceptPacket(apiSearch.search(requestId, question, asOf, timeoutMs), requestId, question);
         }
         JSONObject body = new JSONObject();
@@ -475,8 +482,20 @@ public class MeetingReviewedEvidenceService {
         }
     }
 
-    public static final class EvidenceRejected extends RuntimeException {
+    public static class EvidenceRejected extends RuntimeException {
         public EvidenceRejected(String reason) { super(reason); }
         public EvidenceRejected(String reason, Throwable cause) { super(reason, cause); }
+    }
+
+    /** A local configuration refusal is retryable after repair, never evidence that a fact is missing. */
+    public static final class ConfigurationRejected extends EvidenceRejected {
+        private final String pauseReason;
+
+        public ConfigurationRejected(String code, String problem) {
+            super(code);
+            this.pauseReason = "审核搜索配置错误：" + problem + "，会议暂停";
+        }
+
+        public String getPauseReason() { return pauseReason; }
     }
 }

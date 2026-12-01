@@ -46,7 +46,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Two models of different families each write their own queries. DeepSeek tools or GPT web search with program
+ * Two models each write their own queries. DeepSeek tools or GPT web search with program
  * fetching find pages as of the meeting date; each model answers only from
  * its own pages, quoting them; {@link SourceQuoteCheck} checks every quote, figure and date. Both models checked and
  * agreeing is a fact, one checked is a lead, and two checked figures that disagree are two leads. Every request is
@@ -191,39 +191,52 @@ public class ApiEvidenceSearch {
         return finish(requestId, run, stored(a, question, asOf, extractionA, pagesA), stored(b, question, asOf, extractionB, pagesB));
     }
 
+    /** Resolves the same configuration as a search without dispatching any work or HTTP requests. */
+    public void validateConfiguration() {
+        newRun(null, null, 0L, side("A", sideA, sideAName), side("B", sideB, sideBName));
+    }
+
     private Run newRun(String question, String asOf, long timeoutMs, Side a, Side b) {
-        if (a == null || b == null) {
-            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
-        }
         if ("gpt".equalsIgnoreCase(engine.trim())) {
-            if (blank(a.model) || blank(b.model) || blank(a.entry.getModelId()) || blank(b.entry.getModelId())) {
-                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            for (Side side : List.of(a, b)) {
+                if (blank(side.model) || blank(side.entry.getModelId())) {
+                    throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING",
+                            side.name + " 侧模型名称未配置");
+                }
             }
             if (a.model.equalsIgnoreCase(b.model) || a.entry.getModelId().equalsIgnoreCase(b.entry.getModelId())) {
-                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_SAME_MODEL");
+                throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_SAME_MODEL",
+                        "A 侧与 B 侧不能使用同一模型");
             }
-            if (family(a.model).equals(family(b.model))) {
-                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_SAME_MODEL_FAMILY");
+            ModelEntry searchEntry = configuredEntry(searchModel, "搜索模型");
+            if (blank(searchEntry.getModelId())) {
+                throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING", "搜索模型名称未配置");
             }
-            ModelEntry searchEntry = usable(registry.getByModelId(searchModel));
-            if (searchEntry == null || blank(searchEntry.getModelId()) || fetcher == null || ((cli(a) || cli(b)) && aiClient == null)) {
-                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+            if (fetcher == null || ((cli(a) || cli(b)) && aiClient == null)) {
+                throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING",
+                        "搜索所需的原文抓取器或 CLI 客户端未配置");
             }
             if (!"gpt".equals(family(searchEntry.getModelId())) || !allowedGptUrl(searchEntry.getApiUrl())
-                    || "claude-cli".equalsIgnoreCase(searchEntry.getApiFormat())
-                    || "deepseek".equals(family(a.model)) || "deepseek".equals(family(b.model))
-                    || (!cli(a) && !allowedGptUrl(a.entry.getApiUrl()))
-                    || (!cli(b) && !allowedGptUrl(b.entry.getApiUrl()))) {
-                throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_INVALID");
+                    || "claude-cli".equalsIgnoreCase(searchEntry.getApiFormat())) {
+                throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_INVALID",
+                        "搜索模型必须使用 GPT HTTP 接口，且不能指向 DeepSeek");
+            }
+            for (Side side : List.of(a, b)) {
+                if ("deepseek".equals(family(side.model)) || (!cli(side) && !allowedGptUrl(side.entry.getApiUrl()))) {
+                    throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_INVALID",
+                            side.name + " 侧模型接口无效或指向 DeepSeek，不能用于 GPT 检索");
+                }
             }
             return new Run(question, asOf, null, searchEntry, clock.millis() + timeoutMs);
         }
         if (!"deepseek".equalsIgnoreCase(engine.trim())) {
-            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_ENGINE_INVALID");
+            throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_ENGINE_INVALID",
+                    "检索引擎无效，仅支持 gpt 或 deepseek");
         }
-        ModelEntry keyEntry = usable(registry.getByModelId(keyModel));
-        if (keyEntry == null || blank(keyEntry.getApiKey())) {
-            throw new MeetingReviewedEvidenceService.EvidenceRejected("API_SEARCH_MODEL_MISSING");
+        ModelEntry keyEntry = configuredEntry(keyModel, "DeepSeek 检索模型");
+        if (blank(keyEntry.getApiKey())) {
+            throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING",
+                    "DeepSeek 检索模型未配置 API 密钥");
         }
         return new Run(question, asOf, keyEntry.getApiKey().trim(), null, clock.millis() + timeoutMs);
     }
@@ -275,12 +288,22 @@ public class ApiEvidenceSearch {
     }
 
     private Side side(String name, String selector, String override) {
-        ModelEntry entry = usable(registry.getByModelId(selector));
-        return entry == null ? null : new Side(name, entry, blank(override) ? entry.getModelId() : override.trim());
+        ModelEntry entry = configuredEntry(selector, name + " 侧模型");
+        return new Side(name, entry, blank(override) ? entry.getModelId() : override.trim());
     }
 
-    private static ModelEntry usable(ModelEntry entry) {
-        return entry != null && entry.isEnabled() && !blank(entry.getApiUrl()) ? entry : null;
+    private ModelEntry configuredEntry(String selector, String label) {
+        ModelEntry entry = registry.getByModelId(selector);
+        if (entry == null) {
+            throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING", label + "未在注册表中找到");
+        }
+        if (!entry.isEnabled()) {
+            throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING", label + "未启用");
+        }
+        if (blank(entry.getApiUrl())) {
+            throw new MeetingReviewedEvidenceService.ConfigurationRejected("API_SEARCH_MODEL_MISSING", label + "未配置接口地址");
+        }
+        return entry;
     }
 
     private static <T> Callable<T> inContext(MeetingCallContext.Frame frame, Callable<T> work) {

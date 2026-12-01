@@ -1324,6 +1324,7 @@ public class RoundtableV2Service {
     private void runStages(Long meetingId, Long epoch) {
         AiMeetingRoom room = activeRoom(meetingId, epoch);
         if (room == null) return;
+        validateSearchConfiguration();
         JSONObject card = issueCard(meetingId, epoch, room);
         if (activeRoom(meetingId, epoch) == null) return;
         if (isCardConfirmationPending(meetingId)) throw new Blocked(CARD_GATE_REASON);
@@ -1703,8 +1704,17 @@ public class RoundtableV2Service {
         }
     }
 
+    private void validateSearchConfiguration() {
+        try {
+            reviewedEvidenceService.validateConfiguration();
+        } catch (MeetingReviewedEvidenceService.ConfigurationRejected rejected) {
+            throw new Blocked(rejected.getPauseReason());
+        }
+    }
+
     private MeetingReviewedEvidenceService.ReviewedEvidence resolveEvidenceOnce(Long meetingId, String asOf,
                                                                                 String question) {
+        validateSearchConfiguration();
         MeetingReviewedSearchGap gap = reviewedSearchLedgerService.findOrCreateGap(
                 meetingId, FACT_BASE_ROUND, asOf, question);
         if (isAccepted(gap)) return accepted(gap, question);
@@ -1725,6 +1735,10 @@ public class RoundtableV2Service {
         MeetingReviewedEvidenceService.ReviewedEvidence reviewed;
         try {
             reviewed = reviewedEvidenceService.search(gap.getRequestId(), question, asOf, SEARCH_TIMEOUT_MS);
+        } catch (MeetingReviewedEvidenceService.ConfigurationRejected rejected) {
+            // The registry can change after preflight; no request was dispatched by this refusal.
+            reviewedSearchLedgerService.requeue(gap.getId(), rejected.getMessage());
+            throw new Blocked(rejected.getPauseReason());
         } catch (MeetingReviewedEvidenceService.EvidenceRejected rejected) {
             if (isSearchOutage(rejected.getMessage())) {
                 reviewedSearchLedgerService.requeue(gap.getId(), keepExhaustedMarker(gap, rejected.getMessage()));

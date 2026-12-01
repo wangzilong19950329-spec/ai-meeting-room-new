@@ -286,6 +286,16 @@ public class MeetingRoomService {
     }
 
     private long claimReviewedStart(Long meetingId, int expectedStatus, long expectedEpoch, int nextStatus) {
+        try {
+            reviewedEvidenceService.validateConfiguration();
+        } catch (MeetingReviewedEvidenceService.ConfigurationRejected rejected) {
+            if (roomMapper.updateStatusIfCurrentAndEpoch(meetingId, expectedStatus, expectedEpoch,
+                    MeetingStatusEnum.PAUSED.getCode()) == 1) {
+                workflowService.ensureWorkflowForMeeting(roomMapper.selectById(meetingId), null);
+                workflowService.markReviewedEvidenceBlocked(meetingId, rejected.getPauseReason());
+            }
+            throw rejected;
+        }
         if (roomMapper.claimReviewedRun(meetingId, expectedStatus, expectedEpoch, nextStatus) != 1) {
             AiMeetingRoom current = roomMapper.selectById(meetingId);
             throw new IllegalStateException("会议状态已变化，无法重复启动: status="
