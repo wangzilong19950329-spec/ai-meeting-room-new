@@ -5,6 +5,7 @@ import com.aimeeting.room.dao.AiMeetingRoomMapper;
 import com.aimeeting.room.dao.AiMeetingV2ModelCallMapper;
 import com.aimeeting.room.entity.AiMeetingRoom;
 import com.aimeeting.room.entity.AiMeetingV2ModelCall;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -23,6 +24,8 @@ public class RoundtableV2ModelCallService {
     private final RoundtableV2ModelCallSchemaInitializer schema;
     private final TransactionTemplate transaction;
     private final ThreadLocal<Run> current = new ThreadLocal<>();
+    @Value("${ai.meeting.crux.max-peer-calls:60}")
+    private int maxPeerCalls = 60;
 
     public RoundtableV2ModelCallService(AiMeetingV2ModelCallMapper mapper, AiMeetingRoomMapper rooms,
                                        RoundtableV2ModelCallSchemaInitializer schema, PlatformTransactionManager manager) {
@@ -84,6 +87,10 @@ public class RoundtableV2ModelCallService {
         row.setDurationMs(0L);
         transaction.executeWithoutResult(status -> {
             if (mapper.lockMeeting(run.meetingId) == null) throw new IllegalStateException("会议不存在");
+            // The meeting lock makes the budget check and attempt reservation atomic across runs.
+            if (frame.stage.startsWith("crux-peer-") && mapper.countPeerCalls(run.meetingId) >= maxPeerCalls) {
+                throw new PeerCallLimitExceeded(maxPeerCalls);
+            }
             row.setSequenceNumber(mapper.nextSequence(run.meetingId));
             mapper.insert(row);
         });
@@ -122,6 +129,10 @@ public class RoundtableV2ModelCallService {
         run.previous = modelCalls(run.meetingId, null, null).stream()
                 .filter(call -> callId.equals(call.getId())).findFirst()
                 .orElseThrow(() -> new IllegalStateException("重写的原始调用记录不存在"));
+    }
+
+    static final class PeerCallLimitExceeded extends RuntimeException {
+        private PeerCallLimitExceeded(int limit) { super("超出调用上限（" + limit + "次）"); }
     }
 
     private static final class Run {

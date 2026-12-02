@@ -12,6 +12,8 @@ public interface AiMeetingV2ModelCallMapper {
 
     Long nextSequence(@Param("meetingId") Long meetingId);
 
+    long countPeerCalls(@Param("meetingId") Long meetingId);
+
     int insert(AiMeetingV2ModelCall call);
 
     int complete(AiMeetingV2ModelCall call);

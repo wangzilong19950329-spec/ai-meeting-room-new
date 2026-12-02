@@ -1071,6 +1071,7 @@ public class RoundtableV2Service {
             else if (record.getKind().matches("PEER_REVIEW_[ME]\\d+")) view.getPeerReviews().add(JSON.parseObject(record.getPayload()));
             else if (CruxPeerDiscussion.RESPONSE.equals(record.getKind())) view.getPeerResponses().add(JSON.parseObject(record.getPayload()));
             else if (CruxPeerDiscussion.ESTIMATE.equals(record.getKind())) view.getPeerReestimates().add(JSON.parseObject(record.getPayload()));
+            else if (record.getKind().matches("PEER_REPLY_[ME]\\d+")) view.getPeerReplies().add(JSON.parseObject(record.getPayload()));
             else if (RESULT.equals(record.getKind())) view.setResult(JSON.parseObject(record.getPayload()));
             else if (AGENDA.equals(record.getKind())) view.setAgenda(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(SECOND_CROSS_EXAM)) view.getSecondCrossExams().add(JSON.parseObject(record.getPayload()));
@@ -1107,6 +1108,7 @@ public class RoundtableV2Service {
             if (stageKind.startsWith(CruxPeerDiscussion.REVIEW)) view.getPeerReviews().add(failure);
             else if (CruxPeerDiscussion.RESPONSE.equals(stageKind)) view.getPeerResponses().add(failure);
             else if (CruxPeerDiscussion.ESTIMATE.equals(stageKind)) view.getPeerReestimates().add(failure);
+            else if (stageKind.startsWith(CruxPeerDiscussion.REPLY)) view.getPeerReplies().add(failure);
         }
         // Finished records win over live snapshots, then checkpoints recover any remaining members.
         Set<Long> shown = new HashSet<>();
@@ -2256,7 +2258,61 @@ public class RoundtableV2Service {
             }
             estimates.add(estimate);
         }
+        for (AiMeetingMember author : members) {
+            JSONObject response = CruxPeerDiscussion.byAuthor(responses, author.getId());
+            if (response == null || response.getBooleanValue("failed")) continue;
+            JSONObject answer = loadObject(meetingId, ANSWER, author.getId());
+            JSONArray facts = peerFacts(meetingId, author, shared, pool);
+            for (int r = 0; r < members.size(); r++) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                AiMeetingMember reviewer = members.get(r);
+                if (!peerReply(meetingId, epoch, CruxPeerDiscussion.REPLY + "M" + r, author, reviewer.getId(),
+                        reviewer.getModelType(), reviewer.getMemberName(), memberSystem(reviewer), response, answer, card, facts)) return null;
+            }
+            Set<String> repliedModels = new HashSet<>();
+            for (int e = 0; external != null && e < external.size(); e++) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                String model = external.getString(e);
+                if (!repliedModels.add(model)) continue;
+                if (!peerReply(meetingId, epoch, CruxPeerDiscussion.REPLY + "E" + e, author, null, model, "独立审查员",
+                        "你是独立审查员，不是议员。请独立核对事实与推理，明确不确定性。", response, answer, card, facts)) return null;
+            }
+        }
         return estimates;
+    }
+
+    private boolean peerReply(Long meetingId, Long epoch, String kind, AiMeetingMember author, Long reviewerId,
+                              String model, String who, String system, JSONObject response, JSONObject answer,
+                              JSONObject card, JSONArray facts) {
+        if (loadObject(meetingId, kind, author.getId()) != null) return true;
+        JSONArray opinions = CruxPeerDiscussion.replyOpinions(response, reviewerId, model);
+        if (opinions.isEmpty()) return true;
+        JSONObject record = peerAuthor(author);
+        record.put("reviewerMemberId", reviewerId);
+        record.put("reviewerModel", model);
+        record.put("opinions", opinions);
+        try {
+            record = peerStage(meetingId, epoch, kind, author.getId(), reviewerId, MeetingCallContext.CRUX_PEER_REPLY,
+                    model, who, system, CruxPeerDiscussion.replyPrompt(answer, outcomeOf(card), opinions, cruxCardAndFacts(card, facts)),
+                    record, raw -> CruxPeerParser.reply(raw, opinions, factIds(facts)), value -> null);
+            if (record == null) return false;
+        } catch (ModelUnavailable failure) {
+            if (reviewerId != null) throw failure;
+            record = loadObject(meetingId, kind + "_ERROR", author.getId());
+        }
+        if (record.getBooleanValue("failed")) {
+            JSONArray unanswered = new JSONArray();
+            for (Object raw : record.getJSONArray("opinions")) {
+                JSONObject opinion = (JSONObject) raw, item = new JSONObject(true);
+                for (String key : List.of("number", "opinionNumber", "targetId")) item.put(key, opinion.get(key));
+                item.put("reply", "未答复");
+                unanswered.add(item);
+            }
+            record.put("items", unanswered);
+        }
+        CruxPeerDiscussion.replyConsequences(record, answer);
+        save(meetingId, kind, author.getId(), epoch, record);
+        return true;
     }
 
     private JSONObject peerReview(Long meetingId, Long epoch, String kind, AiMeetingMember author, Long reviewerId,
@@ -2281,7 +2337,8 @@ public class RoundtableV2Service {
         AiMeetingV2Record snapshot = recordMapper.selectOne(meetingId, "CRUX_FACTS", author.getId());
         if (snapshot != null) return JSON.parseArray(snapshot.getPayload());
         JSONObject research = loadObject(meetingId, RESEARCH, author.getId());
-        return currentFacts(meetingId, research == null ? shared : visibleFacts(shared, pool, research));
+        return save(meetingId, "CRUX_FACTS", author.getId(), roomMapper.selectById(meetingId).getRunEpoch(),
+                currentFacts(meetingId, research == null ? shared : visibleFacts(shared, pool, research)));
     }
 
     private static JSONObject peerAuthor(AiMeetingMember author) {
@@ -2297,6 +2354,19 @@ public class RoundtableV2Service {
                                  java.util.function.Function<JSONObject, String> consistency) {
         try {
             return peerStageAttempts(meetingId, epoch, kind, ownerId, callerId, stage, model, who, system, prompt, metadata, parser, consistency);
+        } catch (RoundtableV2ModelCallService.PeerCallLimitExceeded limit) {
+            JSONObject input = loadObject(meetingId, kind + "_INPUT", ownerId);
+            JSONObject record = JSON.parseObject((input == null ? metadata : input.getJSONObject("record")).toJSONString());
+            record.put("failed", true);
+            record.put("stage", stage);
+            record.put("reason", limit.getMessage());
+            record.put("items", new JSONArray());
+            JSONObject first = loadObject(meetingId, kind + "_CALL", ownerId);
+            if (first != null) {
+                record.put("rawText", first.getString("rawText"));
+                record.put("firstRawReply", first.getString("rawText"));
+            }
+            return record;
         } catch (ModelUnavailable failure) {
             JSONObject record = JSON.parseObject(metadata.toJSONString());
             record.put("failed", true);
@@ -2332,27 +2402,33 @@ public class RoundtableV2Service {
         JSONObject rewrite = null;
         CruxPeerParser.Parsed firstParsed = parsed;
         String rewriteError = null;
+        String rewriteLimit = null;
         if (problem != null) {
             if (activeRoom(meetingId, epoch) == null) return null;
             JSONObject correction = JSON.parseObject(input.toJSONString());
             correction.put("prompt", input.getString("prompt") + "\n\n【上一版需要重写】" + problem
                     + "。请按要求重写完整分节中文作答。\n上一版原文：\n" + first.getString("rawText"));
-            rewrite = peerAttempt(meetingId, epoch, kind + "_FIX", ownerId, callerId, stage + "-rewrite", who, correction, first.getLong("callId"));
-            parsed = parser.apply(rewrite.getString("rawText"));
-            accepted = rewrite;
-            if (parsed.error != null && firstParsed.error == null) {
-                rewriteError = parsed.error;
-                parsed = firstParsed;
-                accepted = first;
+            try {
+                rewrite = peerAttempt(meetingId, epoch, kind + "_FIX", ownerId, callerId, stage + "-rewrite", who, correction, first.getLong("callId"));
+                parsed = parser.apply(rewrite.getString("rawText"));
+                accepted = rewrite;
+                if (parsed.error != null && firstParsed.error == null) {
+                    rewriteError = parsed.error;
+                    parsed = firstParsed;
+                    accepted = first;
+                }
+            } catch (RoundtableV2ModelCallService.PeerCallLimitExceeded limit) {
+                if (firstParsed.error != null) throw limit;
+                rewriteLimit = limit.getMessage();
             }
         }
         JSONObject record = JSON.parseObject(input.getJSONObject("record").toJSONString());
         record.putAll(parsed.value);
         record.put("rawText", accepted.getString("rawText"));
         record.put("failed", parsed.error != null);
-        if (rewrite != null) {
+        if (rewrite != null || rewriteLimit != null) {
             record.put("firstRawReply", first.getString("rawText"));
-            record.put("rewriteRawReply", rewrite.getString("rawText"));
+            if (rewrite != null) record.put("rewriteRawReply", rewrite.getString("rawText"));
             record.put("rewriteReason", problem);
         }
         if (parsed.error != null) record.put("reason", "重写后仍不合格：" + parsed.error);
@@ -2360,7 +2436,8 @@ public class RoundtableV2Service {
             String residual = consistency.apply(parsed.value);
             if (residual != null) {
                 record.put("unexplainedOutcome", List.of("OUTCOME"));
-                record.put("reason", "未说明理由：" + residual + (rewriteError == null ? "" : "；重写解析失败：" + rewriteError));
+                record.put("reason", "未说明理由：" + residual + (rewriteError == null ? "" : "；重写解析失败：" + rewriteError)
+                        + (rewriteLimit == null ? "" : "；" + rewriteLimit));
             }
         }
         return record;
@@ -2611,6 +2688,8 @@ public class RoundtableV2Service {
     private String call(String model, String who, String system, String prompt, boolean continuation) {
         try {
             return strictCall(model, system, prompt, continuation);
+        } catch (RoundtableV2ModelCallService.PeerCallLimitExceeded limit) {
+            throw limit;
         } catch (ModelCallFailed failure) {
             throw new ModelUnavailable(who, firstNonBlank(failure.getNote(), failure.getMessage())
                     + (failure.isTransient() ? "，已重试 1 次" : ""));

@@ -9,6 +9,11 @@
         SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM ai_meeting_v2_model_call WHERE meeting_id = #{meetingId}
     </select>
 
+    <select id="countPeerCalls" resultType="long">
+        SELECT COUNT(*) FROM ai_meeting_v2_model_call
+        WHERE meeting_id = #{meetingId} AND stage LIKE 'crux-peer-%'
+    </select>
+
     <insert id="insert" useGeneratedKeys="true" keyProperty="id">
         INSERT INTO ai_meeting_v2_model_call
             (meeting_id, run_epoch, sequence_number, stage, member_id, model, system_text, prompt_text,

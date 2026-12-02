@@ -96,6 +96,15 @@ abstract class CruxSlice2bFixture extends CruxSlice1Fixture {
             case RESPONSE_REWRITE: return responseReply(call);
             case ESTIMATE:
             case ESTIMATE_REWRITE: return estimateReply(call);
+            case "crux-peer-reply":
+            case "crux-peer-reply-rewrite": {
+                Matcher numbers = Pattern.compile("答复 (\\d+)").matcher(call.prompt);
+                Map<String, String> replies = new LinkedHashMap<>();
+                while (numbers.find()) replies.put(numbers.group(1), "【答复 " + numbers.group(1)
+                        + "】仍坚持\n理由：F-1只确定起点，推理上的不同解释仍存在。\n分歧类型：推理");
+                assertFalse(replies.isEmpty(), "reply prompt must number its items");
+                return String.join("\n\n", replies.values());
+            }
             default: return defaultReply(call);
         }
     }

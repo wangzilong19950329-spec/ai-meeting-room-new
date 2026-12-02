@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Random;
 
 /** Peer prompts follow the replay protocol; projections use durable stage records only. */
@@ -17,6 +18,8 @@ final class CruxPeerDiscussion {
     static final String REVIEW = "PEER_REVIEW_";
     static final String RESPONSE = "PEER_RESPONSE";
     static final String ESTIMATE = "PEER_REESTIMATE";
+    static final String REPLY = "PEER_REPLY_";
+    private static final List<String> REPLY_FIELDS = List.of("reply", "replyReason", "disputeType", "observable", "reviewerPrediction", "resolvingData");
     private static final String FACT_RULE = "仅使用下方可见底稿。F为已核实陈述；L是线索，未交叉核实；G只有问题，是缺口，不代表已有答案。不要联网或调用工具。\n";
     private static final List<String> CLASSES = List.of("未审", "经审查成立", "经审查修正", "未回应", "最终分歧");
 
@@ -126,8 +129,75 @@ final class CruxPeerDiscussion {
         return new JSONArray(opinions);
     }
 
+    static JSONArray replyOpinions(JSONObject response, Long reviewerId, String model) {
+        JSONArray opinions = new JSONArray();
+        if (response == null || response.getBooleanValue("failed")) return opinions;
+        for (Object raw : response.getJSONArray("opinions")) {
+            JSONObject opinion = (JSONObject) raw;
+            if (!Objects.equals(reviewerId, opinion.getLong("reviewerMemberId")) || !Objects.equals(model, opinion.getString("reviewerModel"))) continue;
+            JSONObject answer = byNumber(response.getJSONArray("items"), opinion.getIntValue("number"));
+            if (answer == null || !"坚持".equals(answer.getString("response"))) continue;
+            JSONObject item = JSON.parseObject(opinion.toJSONString());
+            item.put("opinionNumber", opinion.get("number"));
+            item.put("number", opinions.size() + 1);
+            item.put("response", answer.get("response"));
+            item.put("responseReason", answer.get("reason"));
+            opinions.add(item);
+        }
+        return opinions;
+    }
+
+    static String replyPrompt(JSONObject answer, JSONObject outcome, JSONArray opinions, String facts) {
+        StringBuilder text = new StringBuilder();
+        for (Object raw : opinions) {
+            JSONObject item = (JSONObject) raw;
+            text.append("答复 ").append(item.getIntValue("number")).append('（').append(item.getString("targetId")).append("）\n")
+                    .append("你的原质疑：").append(item.getString("explanation"))
+                    .append("\n问题类型：").append(item.getString("problemType"))
+                    .append("\n作者回应：").append(item.getString("response"))
+                    .append("\n作者理由：").append(item.getString("responseReason")).append("\n\n");
+        }
+        return "作者对你的以下质疑选择坚持。请结合原文和作者理由，对每一项作一次答复，不要求继续坚持。\n" + FACT_RULE
+                + "每个编号恰好一次，只选撤回或仍坚持；理由必须引用可见的完整事实编号。\n"
+                + "仍坚持时，分歧类型只选事实口径、推理或预测。数字、单位、口径等纯事实争执归为事实口径，待来源核对；不要冒充预测争议。\n"
+                + "只有双方在同一可观察量、同一窗口上作出互斥预测时才选预测，并明确可观察量、我的预测和判定数据。"
+                + "判定数据用一行写明数据名称、发布方和可判定日期，日期用YYYY-MM-DD；不要把普通概率差异说成互斥。\n"
+                + "撤回不写分歧类型；非预测不写预测字段。只输出分段中文，不输出JSON或代码围栏。格式：\n"
+                + "【答复 n】撤回／仍坚持\n理由：……（引用事实编号）\n分歧类型：事实口径／推理／预测\n可观察量：……\n我的预测：……\n"
+                + "判定数据：数据名称；发布方：……；可判定日期：YYYY-MM-DD\n\n"
+                + "作者的完整答案：\n" + answerText(answer, outcome) + "\n\n" + facts + "\n\n待答复的坚持项：\n" + text;
+    }
+
+    static void replyConsequences(JSONObject reply, JSONObject answer) {
+        JSONArray cruxes = new JSONArray(), sourceChecks = new JSONArray();
+        if (!reply.getBooleanValue("failed")) for (Object raw : reply.getJSONArray("items")) {
+            JSONObject item = (JSONObject) raw;
+            if (!"仍坚持".equals(item.getString("reply"))) continue;
+            JSONObject opinion = byNumber(reply.getJSONArray("opinions"), item.getIntValue("number"));
+            JSONObject row = new JSONObject(true);
+            for (String key : List.of("authorId", "reviewerMemberId", "reviewerModel", "targetId", "problemType", "explanation", "response", "responseReason"))
+                row.put(key, opinion.get(key));
+            for (String key : REPLY_FIELDS) row.put(key, item.get(key));
+            if ("事实口径".equals(item.getString("disputeType"))) sourceChecks.add(row);
+            else if ("预测".equals(item.getString("disputeType"))) {
+                int target = targets(answer).indexOf(item.getString("targetId"));
+                row.put("authorPrediction", target == 0 ? answer.getJSONArray("answers").getJSONObject(0).getJSONObject("probabilities")
+                        : answer.getJSONArray("drivers").getJSONObject(target - 1).getString("prediction"));
+                cruxes.add(row);
+            }
+        }
+        reply.put("cruxes", cruxes);
+        reply.put("sourceChecks", sourceChecks);
+    }
+
     static void project(long meetingId, RoundtableV2ViewVO view) {
         if (view.getPeerReviews().isEmpty() && view.getPeerReestimates().isEmpty()) return;
+        for (Object raw : view.getPeerReplies()) {
+            JSONObject reply = (JSONObject) raw;
+            if (reply.getBooleanValue("failed")) continue;
+            if (reply.getJSONArray("cruxes") != null) view.getCruxes().addAll(reply.getJSONArray("cruxes"));
+            if (reply.getJSONArray("sourceChecks") != null) view.getSourceChecks().addAll(reply.getJSONArray("sourceChecks"));
+        }
         Map<String, String> classes = new LinkedHashMap<>();
         for (Object raw : view.getAnswers()) {
             JSONObject answer = (JSONObject) raw;
@@ -158,9 +228,23 @@ final class CruxPeerDiscussion {
                 row.put("responseReason", replied == null ? null : replied.get("reason"));
                 row.put("changes", influence == null ? null : influence.get("changes"));
                 row.put("influenceText", influence == null ? null : influence.get("text"));
+                if ("坚持".equals(stance)) {
+                    JSONObject reply = reviewerReply(view.getPeerReplies(), opinion);
+                    // Old completed meetings have no reply checkpoint and retain their original meaning.
+                    if (reply != null) {
+                        JSONObject item = null;
+                        if (!reply.getBooleanValue("failed")) for (Object rawReply : reply.getJSONArray("items")) {
+                            JSONObject candidate = (JSONObject) rawReply;
+                            if (candidate.getIntValue("opinionNumber") == opinion.getIntValue("number")) item = candidate;
+                        }
+                        if (item == null) row.put("reply", "未答复");
+                        else for (String key : REPLY_FIELDS) row.put(key, item.get(key));
+                    }
+                }
                 view.getCritiqueLedger().add(row);
                 String target = opinion.getString("targetId");
-                String category = "坚持".equals(stance) ? "最终分歧" : "未回应".equals(stance) ? "未回应" : "经审查修正";
+                String category = "撤回".equals(row.getString("reply")) ? "经审查成立"
+                        : "坚持".equals(stance) ? "最终分歧" : "未回应".equals(stance) ? "未回应" : "经审查修正";
                 if (CLASSES.indexOf(category) > CLASSES.indexOf(classes.get(target))) classes.put(target, category);
             }
         }
@@ -172,7 +256,17 @@ final class CruxPeerDiscussion {
         }
     }
 
-    private static JSONObject byNumber(JSONArray items, int number) {
+    private static JSONObject reviewerReply(JSONArray replies, JSONObject opinion) {
+        for (Object raw : replies) {
+            JSONObject reply = (JSONObject) raw;
+            if (Objects.equals(reply.getLong("authorId"), opinion.getLong("authorId"))
+                    && Objects.equals(reply.getLong("reviewerMemberId"), opinion.getLong("reviewerMemberId"))
+                    && Objects.equals(reply.getString("reviewerModel"), opinion.getString("reviewerModel"))) return reply;
+        }
+        return null;
+    }
+
+    static JSONObject byNumber(JSONArray items, int number) {
         for (Object raw : items == null ? new JSONArray() : items) if (((JSONObject) raw).getIntValue("number") == number) return (JSONObject) raw;
         return null;
     }
