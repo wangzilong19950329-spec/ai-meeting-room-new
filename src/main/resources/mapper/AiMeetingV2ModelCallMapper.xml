@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.aimeeting.room.dao.AiMeetingV2ModelCallMapper">
+    <select id="lockMeeting" resultType="java.lang.Long">
+        SELECT id FROM ai_meeting_room WHERE id = #{meetingId} FOR UPDATE
+    </select>
+
+    <select id="nextSequence" resultType="java.lang.Long">
+        SELECT COALESCE(MAX(sequence_number), 0) + 1 FROM ai_meeting_v2_model_call WHERE meeting_id = #{meetingId}
+    </select>
+
+    <insert id="insert" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ai_meeting_v2_model_call
+            (meeting_id, run_epoch, sequence_number, stage, member_id, model, system_text, prompt_text,
+             status, duration_ms, attempt, parent_call_id)
+        VALUES (#{meetingId}, #{runEpoch}, #{sequenceNumber}, #{stage}, #{memberId}, #{model}, #{systemText},
+                #{promptText}, #{status}, #{durationMs}, #{attempt}, #{parentCallId})
+    </insert>
+
+    <update id="complete">
+        UPDATE ai_meeting_v2_model_call
+        SET raw_reply = #{rawReply}, status = #{status}, error_message = #{errorMessage}, duration_ms = #{durationMs}
+        WHERE id = #{id} AND status = 'running'
+    </update>
+
+    <select id="selectCalls" resultType="com.aimeeting.room.entity.AiMeetingV2ModelCall">
+        SELECT * FROM ai_meeting_v2_model_call WHERE meeting_id = #{meetingId}
+        <if test="memberId != null">AND member_id = #{memberId}</if>
+        <if test="stage != null">AND stage = #{stage}</if>
+        ORDER BY sequence_number
+    </select>
+
+    <delete id="deleteByMeetingId">
+        DELETE FROM ai_meeting_v2_model_call WHERE meeting_id = #{meetingId}
+    </delete>
+</mapper>

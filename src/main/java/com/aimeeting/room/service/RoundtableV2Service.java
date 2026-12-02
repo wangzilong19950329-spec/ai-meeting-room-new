@@ -9,6 +9,7 @@ import com.aimeeting.room.dto.ProgramTrackingItemSpec;
 import com.aimeeting.room.dto.RoundtableV2ViewVO;
 import com.aimeeting.room.entity.AiMeetingMember;
 import com.aimeeting.room.entity.AiMeetingRoom;
+import com.aimeeting.room.entity.AiMeetingV2ModelCall;
 import com.aimeeting.room.entity.AiMeetingV2Record;
 import com.aimeeting.room.entity.MeetingReviewedSearchGap;
 import com.aimeeting.room.enums.MeetingStatusEnum;
@@ -158,9 +159,11 @@ public class RoundtableV2Service {
     @Autowired private AiModelProperties aiModelProperties;
     @Autowired(required = false) private List<MeetingDomain> domains;
     @Autowired(required = false) private CodexSourceVerifier sourceVerifier;
+    @Autowired(required = false) private RoundtableV2ModelCallService modelCallService;
 
     public void run(Long meetingId, Long expectedEpoch) {
-        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+        try (MeetingCallContext.Scope calls = modelCallScope(meetingId, expectedEpoch);
+             MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, null, MeetingCallContext.OTHER)) {
             runStages(meetingId, expectedEpoch);
         } catch (Blocked blocked) {
@@ -177,6 +180,12 @@ public class RoundtableV2Service {
      * Only a valid answer is stored; failures are reported so the request can simply be repeated.
      */
     public JSONObject solo(Long meetingId) {
+        try (MeetingCallContext.Scope calls = modelCallScope(meetingId, null)) {
+            return createSolo(meetingId);
+        }
+    }
+
+    private JSONObject createSolo(Long meetingId) {
         JSONObject stored = loadObject(meetingId, SOLO, MEETING_LEVEL);
         if (stored != null) return stored;
         AiMeetingV2Record summary = recordMapper.selectOne(meetingId, RESULT, MEETING_LEVEL);
@@ -202,7 +211,7 @@ public class RoundtableV2Service {
                 rewriteReason = parsed.error;
                 try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                         meetingId, 1, null, MeetingCallContext.SOLO_REWRITE)) {
-                    parsed = parseAnswer(call(model, "单人分析", system,
+                    parsed = parseAnswer(rewriteCall(model, "单人分析", system,
                             prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
                 }
             }
@@ -317,7 +326,8 @@ public class RoundtableV2Service {
         JSONObject item = JSON.parseObject(record.getPayload());
         if (!QUEUED.equals(item.getString("status"))) return;
         Long meetingId = record.getMeetingId();
-        try {
+        try (MeetingCallContext.Scope calls = modelCallScope(meetingId, record.getRunEpoch());
+             MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, null, MeetingCallContext.SOURCE_CHECK)) {
             RoundtableV2ViewVO snapshot = view(meetingId);
             JSONObject fact = findFact(snapshot, item.getString("factId"));
             if (fact == null) throw new IllegalStateException("这条事实已不存在");
@@ -873,7 +883,7 @@ public class RoundtableV2Service {
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.REVIEW_INFORMED_REWRITE)) {
-                parsed = parseAnswer(call(member.getModelType(), member.getMemberName(), system,
+                parsed = parseAnswer(rewriteCall(member.getModelType(), member.getMemberName(), system,
                         prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。"), card, factIds, standing, corpora);
             }
         }
@@ -1043,6 +1053,10 @@ public class RoundtableV2Service {
         return result;
     }
 
+    public List<AiMeetingV2ModelCall> modelCalls(Long meetingId, Long memberId, String stage) {
+        return modelCallService == null ? List.of() : modelCallService.modelCalls(meetingId, memberId, stage);
+    }
+
     public RoundtableV2ViewVO view(Long meetingId) {
         RoundtableV2ViewVO view = new RoundtableV2ViewVO();
         List<AiMeetingV2Record> stored = recordMapper.selectByMeetingId(meetingId);
@@ -1186,6 +1200,7 @@ public class RoundtableV2Service {
 
     public void deleteByMeetingId(Long meetingId) {
         liveResearch.remove(meetingId);
+        if (modelCallService != null) modelCallService.deleteByMeetingId(meetingId);
         recordMapper.deleteByMeetingId(meetingId);
     }
 
@@ -1504,7 +1519,7 @@ public class RoundtableV2Service {
             error = validateIssueCard(card);
             if (error != null) {
                 reply = strictCall(model, system, prompt + "\n\n【上一版问题卡不合格】" + error
-                        + "。请按要求重新输出完整 JSON。");
+                        + "。请按要求重新输出完整 JSON。", true);
                 card = parseObject(reply);
                 error = validateIssueCard(card);
             }
@@ -2055,7 +2070,7 @@ public class RoundtableV2Service {
             rewriteReason = parsed.error;
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.DIVERGENCE_REWRITE)) {
-                rewriteReply = call(member.getModelType(), member.getMemberName(), system,
+                rewriteReply = rewriteCall(member.getModelType(), member.getMemberName(), system,
                         prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。");
                 parsed = parseAnswer(rewriteReply, card, factIds, standing, corpora);
             }
@@ -2117,8 +2132,16 @@ public class RoundtableV2Service {
 
     /** A provider failure is not a bad answer: it surfaces as ModelUnavailable instead of an empty reply. */
     private String call(String model, String who, String system, String prompt) {
+        return call(model, who, system, prompt, false);
+    }
+
+    private String rewriteCall(String model, String who, String system, String prompt) {
+        return call(model, who, system, prompt, true);
+    }
+
+    private String call(String model, String who, String system, String prompt, boolean continuation) {
         try {
-            return strictCall(model, system, prompt);
+            return strictCall(model, system, prompt, continuation);
         } catch (ModelCallFailed failure) {
             throw new ModelUnavailable(who, firstNonBlank(failure.getNote(), failure.getMessage())
                     + (failure.isTransient() ? "，已重试 1 次" : ""));
@@ -2129,14 +2152,28 @@ public class RoundtableV2Service {
 
     /** Every meeting call: a passing failure (silence, dropped connection, 5xx, 429) is asked again once. */
     private String strictCall(String model, String system, String prompt) {
+        return strictCall(model, system, prompt, false);
+    }
+
+    private String strictCall(String model, String system, String prompt, boolean continuation) {
         try {
-            return orchestrator.callModelStrict(model, system, prompt, null);
+            return recordedCall(model, system, prompt, continuation);
         } catch (ModelCallFailed failure) {
             if (!failure.isTransient()) throw failure;
             log.warn("Model {} failed ({}), asking again in {} ms", model, failure.getKind(), modelRetryWaitMs);
             pauseQuietly(modelRetryWaitMs);
-            return orchestrator.callModelStrict(model, system, prompt, null);
+            return recordedCall(model, system, prompt, true);
         }
+    }
+
+    private String recordedCall(String model, String system, String prompt, boolean continuation) {
+        return modelCallService == null ? orchestrator.callModelStrict(model, system, prompt, null)
+                : modelCallService.call(model, system, prompt, continuation,
+                        () -> orchestrator.callModelStrict(model, system, prompt, null));
+    }
+
+    private MeetingCallContext.Scope modelCallScope(Long meetingId, Long epoch) {
+        return modelCallService == null ? () -> { } : modelCallService.enter(meetingId, epoch);
     }
 
     private static String answerPrompt(JSONObject card, JSONArray facts) {
@@ -2592,7 +2629,7 @@ public class RoundtableV2Service {
         if (gated != null) return gated;
         String why = blank(reply) ? "没有输出内容" : unsupportedNumbers(reply, corpora);
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, member.getId(), rewriteStage)) {
-            reply = call(member.getModelType(), member.getMemberName(), system, prompt + "\n\n【上一版不合格】" + why);
+            reply = rewriteCall(member.getModelType(), member.getMemberName(), system, prompt + "\n\n【上一版不合格】" + why);
         }
         return blank(reply) ? null : gateNumbers(reply.trim(), corpora);
     }
@@ -2682,7 +2719,7 @@ public class RoundtableV2Service {
         if (parsed.error != null) {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, round, member.getId(), MeetingCallContext.REESTIMATE_REWRITE)) {
-                rewriteReply = call(member.getModelType(), member.getMemberName(), system,
+                rewriteReply = rewriteCall(member.getModelType(), member.getMemberName(), system,
                         prompt + "\n\n【上一版作答不合格】" + parsed.error + "。请按要求重新输出完整 JSON。");
                 parsed = parseAnswer(rewriteReply, card, factIds, standing, corpora);
             }
@@ -2819,7 +2856,7 @@ public class RoundtableV2Service {
             Set<String> missing = new LinkedHashSet<>(expected);
             missing.removeAll(valid.keySet());
             try (MeetingCallContext.Scope ignored = MeetingCallContext.stage(MeetingCallContext.CLASSIFY_REWRITE)) {
-                Map<String, JSONObject> retried = parseClassification(call(model, "主持人", system, prompt
+                Map<String, JSONObject> retried = parseClassification(rewriteCall(model, "主持人", system, prompt
                         + "\n\n【上一版不合格】这些分歧缺少合格的类型、关键分歧点或取证题：" + missing
                         + "。请重新输出全部分歧的完整 JSON。"), expected);
                 for (Map.Entry<String, JSONObject> entry : retried.entrySet()) valid.putIfAbsent(entry.getKey(), entry.getValue());

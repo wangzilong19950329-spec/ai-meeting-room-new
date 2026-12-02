@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Third evidence tier for one low-confidence fact or gap. The user's local Codex API (the Responses endpoint with
@@ -52,6 +55,7 @@ public class CodexSourceVerifier {
 
     private final ModelRegistryStore registry;
     private final MeetingCallLogService callLog;
+    @Autowired(required = false) private RoundtableV2ModelCallService modelCallService;
     private final SourceDocumentFetcher fetcher;
     private final String selector;
     private final String readSelector;
@@ -97,10 +101,10 @@ public class CodexSourceVerifier {
         ModelEntry reader = registry.getByModelId(readSelector);
         if (!usable(entry) || !usable(reader)) return verdict(fact, UNAVAILABLE, "SOURCE_CHECK_MODEL_MISSING");
         String input = prompt(asOf, fact) + extra;
-        JSONObject reply = ask(entry, input, asOf, fact);
+        JSONObject reply = ask(entry, input, asOf, fact, false);
         String retry = RETRY_REASONS.get(String.valueOf(reply.getString("reason")));
         if (retry != null) {
-            reply = ask(entry, input + "\n\n【上一版不合格】" + retry + "。请重新打开原文核对，按要求输出完整 JSON。", asOf, fact);
+            reply = ask(entry, input + "\n\n【上一版不合格】" + retry + "。请重新打开原文核对，按要求输出完整 JSON。", asOf, fact, true);
         }
         if (reply.getString("reason") != null) return reply;
         String text = fetcher.fetchText(reply.getString("sourceUrl"));
@@ -108,7 +112,7 @@ public class CodexSourceVerifier {
             // Some sites refuse programs (sec.gov answers 403); the same filing is usually public elsewhere.
             JSONObject other = ask(entry, input + "\n\n【上一版不合格】程序打不开你给的链接（" + reply.getString("sourceUrl")
                     + "）。请换一个可公开访问的原文页面：优先公司官网投资者关系、港交所披露易、巨潮资讯，不要用 sec.gov。"
-                    + "按要求输出完整 JSON。", asOf, fact);
+                    + "按要求输出完整 JSON。", asOf, fact, true);
             String otherText = other.getString("reason") == null ? fetcher.fetchText(other.getString("sourceUrl")) : null;
             if (otherText == null) return withSource(verdict(fact, UNAVAILABLE, "SOURCE_FETCH_FAILED"), reply, null);
             reply = other;
@@ -204,7 +208,7 @@ public class CodexSourceVerifier {
         body.put("messages", List.of(
                 Map.of("role", "system", "content", "你是严格的事实核对员。只依据给出的原文判断，不用常识或记忆补全。只输出 JSON。"),
                 Map.of("role", "user", "content", prompt)));
-        JSONObject response = post(entry, entry.getApiUrl(), body);
+        JSONObject response = post(entry, entry.getApiUrl(), body, !doubts.isEmpty());
         if (response == null) return null;
         try {
             String content = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
@@ -216,52 +220,68 @@ public class CodexSourceVerifier {
     }
 
     /** Posts one request and records its usage; returns the parsed body, or null when the call failed. */
-    private JSONObject post(ModelEntry entry, String url, JSONObject body) {
-        Request.Builder request = new Request.Builder().url(url).post(RequestBody.create(body.toJSONString(), JSON_TYPE));
-        if (entry.getApiKey() != null && !entry.getApiKey().isBlank()) {
-            request.header("Authorization", "Bearer " + entry.getApiKey().trim());
-        }
-        long started = System.currentTimeMillis();
-        try (Response response = client.newCall(request.build()).execute()) {
-            String text = response.body() == null ? null : response.body().string();
-            if (callLog != null) {
-                callLog.recordApiCall(entry.getModelId(), System.currentTimeMillis() - started,
-                        response.isSuccessful() ? "ok" : "http_" + response.code(), body, text);
-            }
-            return response.isSuccessful() && text != null ? JSON.parseObject(text) : null;
-        } catch (Exception failure) {
-            log.warn("Codex call to {} failed: {}", url, failure.getMessage());
-            if (callLog != null) callLog.recordApiCall(entry.getModelId(), System.currentTimeMillis() - started, "error", body, null);
+    private JSONObject post(ModelEntry entry, String url, JSONObject body, boolean continuation) {
+        try {
+            return request(entry, url, body, false, continuation);
+        } catch (ModelCallFailed failure) {
+            log.warn("Codex reading failed: {}", failure.getKind());
             return null;
         }
     }
 
-    private JSONObject ask(ModelEntry entry, String input, String asOf, JSONObject fact) {
+    private JSONObject ask(ModelEntry entry, String input, String asOf, JSONObject fact, boolean continuation) {
         JSONObject body = new JSONObject(true);
         body.put("model", entry.getModelId());
         body.put("instructions", INSTRUCTIONS);
         body.put("input", input);
         body.put("tools", List.of(Map.of("type", "web_search")));
-        Request.Builder request = new Request.Builder().url(responsesUrl(entry.getApiUrl()))
-                .post(RequestBody.create(body.toJSONString(), JSON_TYPE));
-        if (entry.getApiKey() != null && !entry.getApiKey().isBlank()) {
-            request.header("Authorization", "Bearer " + entry.getApiKey().trim());
+        try {
+            return readReply(request(entry, responsesUrl(entry.getApiUrl()), body, true, continuation), asOf, fact);
+        } catch (ModelCallFailed failure) {
+            log.warn("Codex source check failed for {}: {}", fact.getString("id"), failure.getKind());
+            String reason = failure.getKind().startsWith("http_")
+                    ? "CODEX_HTTP_" + failure.getKind().substring(5) : "CODEX_OUTCOME_UNKNOWN";
+            return verdict(fact, UNAVAILABLE, reason);
         }
+    }
+
+    private JSONObject request(ModelEntry entry, String url, JSONObject body, boolean responses, boolean continuation) {
+        String system = responses ? body.getString("instructions")
+                : body.getJSONArray("messages").getJSONObject(0).getString("content");
+        String prompt = responses ? body.getString("input")
+                : body.getJSONArray("messages").getJSONObject(1).getString("content");
+        Supplier<JSONObject> send = () -> send(entry, url, body);
+        Function<JSONObject, String> raw = responses ? CodexSourceVerifier::responseText
+                : response -> response.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
+        return modelCallService == null ? send.get()
+                : modelCallService.call(entry.getModelId(), system, prompt, continuation, send, raw);
+    }
+
+    private JSONObject send(ModelEntry entry, String url, JSONObject body) {
         long started = System.currentTimeMillis();
-        try (Response response = client.newCall(request.build()).execute()) {
-            String text = response.body() == null ? null : response.body().string();
-            if (callLog != null) {
-                callLog.recordApiCall(entry.getModelId(), System.currentTimeMillis() - started,
-                        response.isSuccessful() ? "ok" : "http_" + response.code(), body, text);
+        try {
+            Request.Builder request = new Request.Builder().url(url).post(RequestBody.create(body.toJSONString(), JSON_TYPE));
+            if (entry.getApiKey() != null && !entry.getApiKey().isBlank()) {
+                request.header("Authorization", "Bearer " + entry.getApiKey().trim());
             }
-            if (!response.isSuccessful() || text == null) return verdict(fact, UNAVAILABLE, "CODEX_HTTP_" + response.code());
-            return readReply(JSON.parseObject(text), asOf, fact);
+            try (Response response = client.newCall(request.build()).execute()) {
+                String text = response.body() == null ? null : response.body().string();
+                if (callLog != null) {
+                    callLog.recordApiCall(entry.getModelId(), System.currentTimeMillis() - started,
+                            response.isSuccessful() ? "ok" : "http_" + response.code(), body, text);
+                }
+                if (!response.isSuccessful() || text == null) {
+                    throw new ModelCallFailed("http_" + response.code(), "原文核对模型调用失败：HTTP " + response.code());
+                }
+                return JSON.parseObject(text);
+            }
+        } catch (ModelCallFailed failure) {
+            throw failure;
         } catch (Exception failure) {
-            log.warn("Codex source check failed for {}: {}", fact.getString("id"), failure.getMessage());
             if (callLog != null) {
                 callLog.recordApiCall(entry.getModelId(), System.currentTimeMillis() - started, "error", body, null);
             }
-            return verdict(fact, UNAVAILABLE, "CODEX_OUTCOME_UNKNOWN");
+            throw new ModelCallFailed("error", failure.getMessage());
         }
     }
 
@@ -271,18 +291,7 @@ public class CodexSourceVerifier {
      * program's own reading of the source.
      */
     static JSONObject readReply(JSONObject response, String asOf, JSONObject fact) {
-        StringBuilder text = new StringBuilder();
-        JSONArray output = response == null ? null : response.getJSONArray("output");
-        for (int i = 0; output != null && i < output.size(); i++) {
-            JSONObject item = output.getJSONObject(i);
-            if (!"message".equals(item.getString("type"))) continue;
-            JSONArray content = item.getJSONArray("content");
-            for (int j = 0; content != null && j < content.size(); j++) {
-                String part = content.getJSONObject(j).getString("text");
-                if (part != null) text.append(part);
-            }
-        }
-        JSONObject reply = parseObject(text.toString());
+        JSONObject reply = parseObject(responseText(response));
         String status = reply == null ? null : reply.getString("status");
         if (!VERIFIED.equals(status) && !CONTRADICTED.equals(status) && !NOT_FOUND.equals(status)) {
             return verdict(fact, UNAVAILABLE, "CODEX_REPLY_INVALID");
@@ -305,6 +314,21 @@ public class CodexSourceVerifier {
         found.put("sourceUrl", stripTracking(sourceUrl));
         found.put("publishedAt", published.toString());
         return found;
+    }
+
+    private static String responseText(JSONObject response) {
+        StringBuilder text = new StringBuilder();
+        JSONArray output = response == null ? null : response.getJSONArray("output");
+        for (int i = 0; output != null && i < output.size(); i++) {
+            JSONObject item = output.getJSONObject(i);
+            if (!"message".equals(item.getString("type"))) continue;
+            JSONArray content = item.getJSONArray("content");
+            for (int j = 0; content != null && j < content.size(); j++) {
+                String part = content.getJSONObject(j).getString("text");
+                if (part != null) text.append(part);
+            }
+        }
+        return text.toString();
     }
 
     private static String prompt(String asOf, JSONObject fact) {

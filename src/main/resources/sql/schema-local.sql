@@ -882,3 +882,24 @@ CREATE TABLE IF NOT EXISTS ai_meeting_v2_record (
     gmt_create TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
     CONSTRAINT uk_v2_record UNIQUE (meeting_id, kind, member_id)
 );
+
+CREATE TABLE IF NOT EXISTS ai_meeting_v2_model_call (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    meeting_id BIGINT NOT NULL,
+    run_epoch BIGINT NOT NULL,
+    sequence_number BIGINT NOT NULL,
+    stage VARCHAR(255) NOT NULL,
+    member_id BIGINT,
+    model VARCHAR(255),
+    system_text CLOB,
+    prompt_text CLOB,
+    raw_reply CLOB,
+    status VARCHAR(16) NOT NULL,
+    error_message CLOB,
+    duration_ms BIGINT NOT NULL,
+    attempt INT NOT NULL,
+    parent_call_id BIGINT,
+    gmt_create TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT uk_v2_model_call_sequence UNIQUE (meeting_id, sequence_number)
+);
+CREATE INDEX IF NOT EXISTS idx_v2_model_call_member ON ai_meeting_v2_model_call(meeting_id, member_id, sequence_number);

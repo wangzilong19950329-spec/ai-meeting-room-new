@@ -16,6 +16,7 @@ import com.aimeeting.room.dto.WorkflowStageSubmitRequest;
 import com.aimeeting.room.dto.WorkflowTemplateRequest;
 import com.aimeeting.room.dto.WorkflowTemplateVO;
 import com.aimeeting.room.entity.AiMeetingScoreLog;
+import com.aimeeting.room.entity.AiMeetingV2ModelCall;
 import com.aimeeting.room.entity.AiWorkflowTemplate;
 import com.aimeeting.room.entity.MeetingReviewedTurnSkip;
 import com.aimeeting.room.service.MeetingCallLogService;
@@ -131,6 +132,12 @@ public class MeetingController {
     @GetMapping("/meetings/{id}/roundtable-v2")
     public ApiResponse<RoundtableV2ViewVO> getRoundtableV2(@PathVariable Long id) {
         return ApiResponse.ok(roundtableV2Service.view(id));
+    }
+
+    @GetMapping("/meetings/{id}/roundtable-v2/model-calls")
+    public ApiResponse<List<AiMeetingV2ModelCall>> getRoundtableV2ModelCalls(@PathVariable Long id,
+            @RequestParam(required = false) Long memberId, @RequestParam(required = false) String stage) {
+        return ApiResponse.ok(roundtableV2Service.modelCalls(id, memberId, stage));
     }
 
     @GetMapping("/meetings/{id}/roundtable-v2/reestimate-input")

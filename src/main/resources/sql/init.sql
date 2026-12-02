@@ -317,6 +317,28 @@ CREATE TABLE IF NOT EXISTS `ai_meeting_v2_record` (
     UNIQUE KEY `uk_v2_record` (`meeting_id`, `kind`, `member_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='圆桌 v2 阶段产物检查点';
 
+CREATE TABLE IF NOT EXISTS ai_meeting_v2_model_call (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    meeting_id BIGINT NOT NULL,
+    run_epoch BIGINT NOT NULL,
+    sequence_number BIGINT NOT NULL,
+    stage VARCHAR(255) NOT NULL,
+    member_id BIGINT NULL,
+    model VARCHAR(255),
+    system_text MEDIUMTEXT,
+    prompt_text MEDIUMTEXT,
+    raw_reply MEDIUMTEXT,
+    status VARCHAR(16) NOT NULL,
+    error_message MEDIUMTEXT,
+    duration_ms BIGINT NOT NULL,
+    attempt INT NOT NULL,
+    parent_call_id BIGINT NULL,
+    gmt_create DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_v2_model_call_sequence (meeting_id, sequence_number),
+    KEY idx_v2_model_call_member (meeting_id, member_id, sequence_number)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='圆桌 v2 模型调用原文';
+
 -- 投票记录
 CREATE TABLE `ai_meeting_vote` (
     `id`            BIGINT        NOT NULL AUTO_INCREMENT COMMENT '主键',
