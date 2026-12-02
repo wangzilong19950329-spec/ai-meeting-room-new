@@ -26,7 +26,7 @@ final class PriceSeriesOutcome {
      * Five return intervals cut symmetrically at ±0.5σ and ±1.5σ, where σ is the recent daily volatility scaled
      * to the horizon. Bounds are whole percentage points and are stored for judging the outcome at expiry.
      */
-    static JSONObject question(List<BigDecimal> closes, int horizon, String baseDate, String title) {
+    static JSONObject question(List<BigDecimal> closes, int horizon, String firstDate, String baseDate, String title) {
         List<Double> daily = new ArrayList<>();
         for (int i = closes.size() - VOLATILITY_WINDOW; i < closes.size(); i++) {
             daily.add(closes.get(i).doubleValue() / closes.get(i - 1).doubleValue() - 1);
@@ -52,7 +52,26 @@ final class PriceSeriesOutcome {
         question.put("baseClose", closes.get(closes.size() - 1));
         question.put("sigmaPct", BigDecimal.valueOf(sigmaPct).setScale(2, RoundingMode.HALF_UP));
         question.put("options", options);
+        int sampleCount = closes.size() - horizon;
+        int[] counts = new int[options.size()];
+        for (int i = 0; i < sampleCount; i++) {
+            double change = returnPct(closes.get(i), closes.get(i + horizon));
+            counts[RoundtableV2OutcomeJudge.bin(options, change)]++;
+        }
+        JSONObject historyBins = new JSONObject(true);
+        for (int i = 0; i < counts.length; i++) {
+            historyBins.put(options.getJSONObject(i).getString("id"), (double) counts[i] / sampleCount);
+        }
+        question.put("historyBins", historyBins);
+        question.put("historySampleCount", sampleCount);
+        question.put("historyStartDate", firstDate);
+        question.put("historyEndDate", baseDate);
         return question;
+    }
+
+    /** Historical and realized returns share the same precision before applying interval bounds. */
+    static double returnPct(BigDecimal baseClose, BigDecimal endClose) {
+        return endClose.divide(baseClose, 10, RoundingMode.HALF_UP).subtract(BigDecimal.ONE).doubleValue() * 100;
     }
 
     /** Reference class: the distribution of every rolling horizon-day return in the sample, as fact text. */

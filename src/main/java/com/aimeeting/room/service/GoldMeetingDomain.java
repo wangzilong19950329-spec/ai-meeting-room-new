@@ -114,7 +114,7 @@ public class GoldMeetingDomain implements MeetingDomain {
         }
         facts.add(referenceFact(closes, horizon, firstDate, lastDate));
         String title = "未来" + horizon + "个交易日现货黄金收益率（以" + lastDate + "收盘价为起点，美元计价）";
-        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, lastDate, title));
+        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, firstDate, lastDate, title));
     }
 
     @Override

@@ -114,11 +114,13 @@ public class StockMeetingDomain implements MeetingDomain {
             }
         }
         List<BigDecimal> closes = new ArrayList<>();
+        String firstDate = null;
         String baseDate = null;
         for (Map<String, Object> bar : history == null ? List.<Map<String, Object>>of() : history) {
             BigDecimal close = decimal(bar.get("close"));
             if (close != null && close.signum() > 0) {
                 closes.add(close);
+                if (firstDate == null) firstDate = text(bar.get("date"));
                 baseDate = text(bar.get("date"));
             }
         }
@@ -130,7 +132,7 @@ public class StockMeetingDomain implements MeetingDomain {
         String startDate = baseDate == null ? issueCard.getString("asOf") : baseDate;
         String title = "未来" + horizon + "个交易日收益率（以" + startDate + "收盘价为起点，"
                 + (fetched.adjusted ? "前复权）" : "不复权，未计分红）");
-        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, startDate, title));
+        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, firstDate, startDate, title));
     }
 
     /**

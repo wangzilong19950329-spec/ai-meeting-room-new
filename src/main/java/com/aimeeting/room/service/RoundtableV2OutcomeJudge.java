@@ -65,7 +65,17 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         if (MeetingDomain.OutcomeObservation.UNAVAILABLE.equals(observed.status)) {
             return verdict("UNAVAILABLE", observed.reason);
         }
-        return save(meetingId, scored(question, result, finalAnswers(meetingId),
+        JSONObject mode = load(meetingId, RoundtableV2Service.MEETING_MODE);
+        boolean dualOutcome = mode != null && "CRUX".equals(mode.getString("discussionMode"))
+                && result.getJSONObject("blindOutcome") != null;
+        List<AiMeetingV2Record> records = recordMapper.selectByMeetingId(meetingId);
+        List<JSONObject> answers = dualOutcome ? answersOf(records, RoundtableV2Service.ANSWER) : finalAnswers(records);
+        JSONArray reestimates = null;
+        if (dualOutcome) {
+            reestimates = new JSONArray();
+            reestimates.addAll(answersOf(records, CruxPeerDiscussion.ESTIMATE));
+        }
+        return save(meetingId, scored(question, result, answers, reestimates,
                 load(meetingId, RoundtableV2Service.SOLO), observed));
     }
 
@@ -96,10 +106,9 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
     }
 
     private static JSONObject scored(JSONObject question, JSONObject result, List<JSONObject> answers,
-                                     JSONObject solo, MeetingDomain.OutcomeObservation observed) {
+                                     JSONArray reestimates, JSONObject solo, MeetingDomain.OutcomeObservation observed) {
         JSONArray options = question.getJSONArray("options");
-        double returnPct = observed.endClose.divide(observed.baseClose, 10, RoundingMode.HALF_UP)
-                .subtract(BigDecimal.ONE).doubleValue() * 100;
+        double returnPct = PriceSeriesOutcome.returnPct(observed.baseClose, observed.endClose);
         int hit = bin(options, returnPct);
         JSONObject verdict = verdict("JUDGED", null);
         verdict.put("baseDate", observed.baseDate);
@@ -113,18 +122,18 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         verdict.put("source", observed.source);
         verdict.put("priceCaliber", observed.priceCaliber);
 
-        double[] pooled = new double[options.size()];
-        JSONArray summary = result.getJSONObject("outcome").getJSONArray("options");
-        for (int i = 0; i < options.size(); i++) {
-            String id = options.getJSONObject(i).getString("id");
-            for (Object item : summary) {
-                JSONObject line = (JSONObject) item;
-                if (id.equals(line.getString("id"))) pooled[i] = line.getDoubleValue("mean");
-            }
-        }
+        double[] pooled = pooledForecast(result.getJSONObject("outcome"), options);
         double[] uniform = new double[options.size()];
         java.util.Arrays.fill(uniform, 1.0 / options.size());
         verdict.put("pooled", scores(pooled, hit));
+        if (reestimates != null) {
+            double[] blindPooled = pooledForecast(result.getJSONObject("blindOutcome"), options);
+            verdict.put("blindPooled", scores(blindPooled, hit));
+            verdict.put("deliberationEffect", round(rps(pooled, hit) - rps(blindPooled, hit), 4));
+        }
+        JSONObject history = question.getJSONObject("historyBins");
+        if (history == null) verdict.put("historyUnavailable", "建题时未记录历史分布，无法计算历史基准");
+        else verdict.put("history", scores(probabilitiesOf(history, options), hit));
         verdict.put("uniform", scores(uniform, hit));
         double[] walk = randomWalk(options, question.getDoubleValue("sigmaPct"));
         if (walk != null) {
@@ -140,6 +149,18 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
             double[] forecast = forecastOf(answer, question.getString("id"), options);
             if (forecast == null) continue;
             JSONObject member = scores(forecast, hit);
+            if (reestimates != null) {
+                JSONObject blindScore = member;
+                JSONObject estimate = CruxPeerDiscussion.byAuthor(reestimates, answer.getLongValue("memberId"));
+                // Authors without opinions have a checkpoint, but no attempted re-estimate or fallback flag.
+                boolean reestimated = estimate != null && Boolean.FALSE.equals(estimate.getBoolean("fallback"))
+                        && !estimate.getBooleanValue("failed");
+                double[] finalForecast = reestimated ? forecastOf(estimate, question.getString("id"), options) : null;
+                if (finalForecast != null) member = scores(finalForecast, hit);
+                member.put("blindRps", blindScore.get("rps"));
+                member.put("blindBrier", blindScore.get("brier"));
+                member.put("finalSource", finalForecast == null ? "盲答" : "再估");
+            }
             member.put("memberId", answer.get("memberId"));
             member.put("memberName", answer.getString("memberName"));
             members.add(member);
@@ -172,7 +193,6 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         throw new IllegalStateException("return " + returnPct + "% matches no outcome interval");
     }
 
-    /** RPS = mean squared gap between cumulative forecast and cumulative outcome; Brier = squared gap per interval. */
     /**
      * What a driftless random walk with the question's own σ (the horizon volatility the intervals were cut from)
      * gives each interval: a harder baseline than equal odds, since the middle interval is the likeliest.
@@ -200,7 +220,8 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
     }
 
-    private static JSONObject scores(double[] forecast, int hit) {
+    /** Unrounded so deliberation effects are rounded only after subtracting the two scores. */
+    private static double rps(double[] forecast, int hit) {
         double cumulativeForecast = 0;
         double rps = 0;
         for (int k = 0; k < forecast.length - 1; k++) {
@@ -208,10 +229,15 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
             double cumulativeOutcome = k >= hit ? 1 : 0;
             rps += Math.pow(cumulativeForecast - cumulativeOutcome, 2);
         }
+        return rps / (forecast.length - 1);
+    }
+
+    /** RPS averages cumulative squared gaps; Brier sums squared gaps per interval. */
+    private static JSONObject scores(double[] forecast, int hit) {
         double brier = 0;
         for (int k = 0; k < forecast.length; k++) brier += Math.pow(forecast[k] - (k == hit ? 1 : 0), 2);
         JSONObject scores = new JSONObject(true);
-        scores.put("rps", round(rps / (forecast.length - 1), 4));
+        scores.put("rps", round(rps(forecast, hit), 4));
         scores.put("brier", round(brier, 4));
         return scores;
     }
@@ -221,29 +247,50 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         for (int i = 0; items != null && i < items.size(); i++) {
             JSONObject probabilities = items.getJSONObject(i).getJSONObject("probabilities");
             if (!questionId.equals(items.getJSONObject(i).getString("questionId")) || probabilities == null) continue;
-            double[] forecast = new double[options.size()];
-            for (int k = 0; k < options.size(); k++) {
-                forecast[k] = probabilities.getDoubleValue(options.getJSONObject(k).getString("id"));
-            }
-            return forecast;
+            return probabilitiesOf(probabilities, options);
         }
         return null;
     }
 
+    private static double[] probabilitiesOf(JSONObject probabilities, JSONArray options) {
+        double[] forecast = new double[options.size()];
+        for (int k = 0; k < forecast.length; k++) {
+            forecast[k] = probabilities.getDoubleValue(options.getJSONObject(k).getString("id"));
+        }
+        return forecast;
+    }
+
+    private static double[] pooledForecast(JSONObject pooled, JSONArray options) {
+        double[] forecast = new double[options.size()];
+        JSONArray summary = pooled.getJSONArray("options");
+        for (int i = 0; i < options.size(); i++) {
+            String id = options.getJSONObject(i).getString("id");
+            for (Object item : summary) {
+                JSONObject line = (JSONObject) item;
+                if (id.equals(line.getString("id"))) forecast[i] = line.getDoubleValue("mean");
+            }
+        }
+        return forecast;
+    }
+
     /** The answers the summary was built from: the latest re-estimate round, else the first answers. */
-    private List<JSONObject> finalAnswers(Long meetingId) {
-        List<AiMeetingV2Record> records = recordMapper.selectByMeetingId(meetingId);
+    private static List<JSONObject> finalAnswers(List<AiMeetingV2Record> records) {
         for (String kind : List.of(RoundtableV2Service.FINAL_ANSWER + RoundtableV2Service.SECOND_ROUND,
                 RoundtableV2Service.FINAL_ANSWER, RoundtableV2Service.ANSWER)) {
-            List<JSONObject> answers = new ArrayList<>();
-            for (AiMeetingV2Record record : records == null ? List.<AiMeetingV2Record>of() : records) {
-                if (!kind.equals(record.getKind())) continue;
-                JSONObject answer = JSON.parseObject(record.getPayload());
-                if (!answer.getBooleanValue("skipped")) answers.add(answer);
-            }
+            List<JSONObject> answers = answersOf(records, kind);
             if (!answers.isEmpty()) return answers;
         }
         return List.of();
+    }
+
+    private static List<JSONObject> answersOf(List<AiMeetingV2Record> records, String kind) {
+        List<JSONObject> answers = new ArrayList<>();
+        for (AiMeetingV2Record record : records == null ? List.<AiMeetingV2Record>of() : records) {
+            if (!kind.equals(record.getKind())) continue;
+            JSONObject answer = JSON.parseObject(record.getPayload());
+            if (!answer.getBooleanValue("skipped")) answers.add(answer);
+        }
+        return answers;
     }
 
     private static String note(JSONObject verdict) {
@@ -252,8 +299,17 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
                 .append(verdict.getString("baseDate")).append(" 收盘 ").append(verdict.getBigDecimal("baseClose"))
                 .append(" → ").append(verdict.getString("endDate")).append(" 收盘 ").append(verdict.getBigDecimal("endClose"))
                 .append("，").append(priceCaliber(verdict)).append("），落在「")
-                .append(verdict.getString("observedLabel")).append("」。合议 RPS ")
-                .append(verdict.getJSONObject("pooled").getBigDecimal("rps")).append("（越低越好），均匀猜测基准 ")
+                .append(verdict.getString("observedLabel")).append("」。");
+        JSONObject blindPooled = verdict.getJSONObject("blindPooled");
+        if (blindPooled == null) sb.append("合议 RPS ").append(verdict.getJSONObject("pooled").getBigDecimal("rps"));
+        else {
+            sb.append("盲答合并 RPS ").append(blindPooled.getBigDecimal("rps"))
+                    .append("，最终合并 RPS ").append(verdict.getJSONObject("pooled").getBigDecimal("rps"))
+                    .append("，差值（最终−盲答） ").append(verdict.getBigDecimal("deliberationEffect"));
+            JSONObject history = verdict.getJSONObject("history");
+            if (history != null) sb.append("，历史分布基准 RPS ").append(history.getBigDecimal("rps"));
+        }
+        sb.append("（越低越好），均匀猜测基准 ")
                 .append(verdict.getJSONObject("uniform").getBigDecimal("rps"));
         JSONArray members = verdict.getJSONArray("members");
         for (int i = 0; i < members.size(); i++) {
@@ -303,8 +359,7 @@ public class RoundtableV2OutcomeJudge implements ProgramTrackingHandler {
         int horizon = question.getIntValue("horizonTradingDays");
         if (observed.elapsedTradingDays < 1 || !(sigmaPct > 0) || horizon <= 0 || observed.baseClose == null
                 || observed.endClose == null || observed.baseClose.signum() <= 0) return;
-        double returnPct = observed.endClose.divide(observed.baseClose, 10, RoundingMode.HALF_UP)
-                .subtract(BigDecimal.ONE).doubleValue() * 100;
+        double returnPct = PriceSeriesOutcome.returnPct(observed.baseClose, observed.endClose);
         double z = returnPct / (sigmaPct * Math.sqrt((double) observed.elapsedTradingDays / horizon));
         pending.put("returnPct", round(returnPct, 2));
         pending.put("z", round(z, 2));
