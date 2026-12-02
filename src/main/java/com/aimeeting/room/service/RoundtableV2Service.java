@@ -2143,6 +2143,7 @@ public class RoundtableV2Service {
         }
         record.put("answers", parsed.answers);
         record.put("drivers", parsed.drivers);
+        record.put("rawText", rewriteReply == null ? firstReply : rewriteReply);
         return save(meetingId, ANSWER, member.getId(), epoch, record);
     }
 

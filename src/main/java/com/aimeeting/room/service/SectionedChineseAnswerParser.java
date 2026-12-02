@@ -61,6 +61,7 @@ final class SectionedChineseAnswerParser {
             driver.put("id", memberId + "-D" + n);
             driver.put("claim", section.firstLine.trim());
             driver.put("factIds", ids);
+            driver.put("basis", fields.get("依据"));
             driver.put("prediction", fields.get("我的预测"));
             driver.put("falsifier", fields.get("什么情况说明我错了"));
             driver.put("outcomeImpact", fields.get("对结果题的影响"));
