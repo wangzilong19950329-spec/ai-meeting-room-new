@@ -1,0 +1,38 @@
+{
+  "topic": "现货黄金未来半年走势",
+  "priceSeries": "XAU",
+  "horizon": "未来130个交易日",
+  "horizonTradingDays": 130,
+  "asOf": "2026-12-01",
+  "subQuestions": [
+    {
+      "id": "Q1",
+      "title": "影子专用：央行购金持续性",
+      "options": [
+        {
+          "id": "A",
+          "label": "影子增持"
+        },
+        {
+          "id": "B",
+          "label": "影子减持"
+        }
+      ]
+    },
+    {
+      "id": "Q2",
+      "title": "影子专用：ETF流入持续性",
+      "options": [
+        {
+          "id": "A",
+          "label": "影子流入"
+        },
+        {
+          "id": "B",
+          "label": "影子流出"
+        }
+      ]
+    }
+  ],
+  "evidenceQuestions": []
+}

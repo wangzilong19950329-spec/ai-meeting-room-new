@@ -1,0 +1,26 @@
+[
+  {
+    "file": "part1/blind-M1-attempt1.txt",
+    "sha256": "fef49122e1c5b9b6c3ee2c56784da081ddc74bc398378a214a5fe0a01f88c46b"
+  },
+  {
+    "file": "part1/blind-M2-attempt1.txt",
+    "sha256": "2ee5ca47f46123b9235c9ea6208fc2087dd24f2f4682407dbf6e9009848da67d"
+  },
+  {
+    "file": "part1/blind-M3-attempt1.txt",
+    "sha256": "3715f52761b59965fb78ef9b1264ded3653019b5c92f77f4011f82d5daa425ea"
+  },
+  {
+    "file": "part1b/blind-M1-attempt1.txt",
+    "sha256": "6335bf43b290c219cb9affb166d12039fb02c420eacd71d08096ad000fbe3596"
+  },
+  {
+    "file": "part1b/blind-M2-attempt1.txt",
+    "sha256": "915baa5f6a1fd262479c2405b7cb4404eda6fad3ce5d0826e728af717e08c756"
+  },
+  {
+    "file": "part1b/blind-M3-attempt1.txt",
+    "sha256": "4ea5395d5e74669c90d0461d68d8d7f0224a0bc7d783f9d6212e8b6801911594"
+  }
+]

@@ -1,0 +1,41 @@
+{
+  "id": "OUTCOME",
+  "kind": "PROBABILITY",
+  "title": "未来130个交易日现货黄金收益率",
+  "horizonTradingDays": 130,
+  "baseDate": "2026-12-01",
+  "baseClose": 3606.57,
+  "source": "本地价格夹具",
+  "priceCaliber": "现货黄金美元/盎司",
+  "sigmaPct": 20.67,
+  "options": [
+    {
+      "id": "A",
+      "label": "跌超31%",
+      "upperPct": -31
+    },
+    {
+      "id": "B",
+      "label": "跌10–31%",
+      "lowerPct": -31,
+      "upperPct": -10
+    },
+    {
+      "id": "C",
+      "label": "±10%以内",
+      "lowerPct": -10,
+      "upperPct": 10
+    },
+    {
+      "id": "D",
+      "label": "涨10–31%",
+      "lowerPct": 10,
+      "upperPct": 31
+    },
+    {
+      "id": "E",
+      "label": "涨超31%",
+      "lowerPct": 31
+    }
+  ]
+}

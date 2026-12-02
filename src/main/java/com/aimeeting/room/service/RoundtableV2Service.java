@@ -55,6 +55,8 @@ public class RoundtableV2Service {
 
     static final String ISSUE_CARD = "ISSUE_CARD";
     static final String CARD_GATE = "CARD_GATE";
+    static final String MEETING_MODE = "MEETING_MODE";
+    static final String CARD_ANSWER = "CARD_ANSWER";
     private static final String CARD_GATE_REASON = "问题卡待确认，确认后开始取证";
     static final String FACT_BASE = "FACT_BASE";
     static final String ANSWER = "ANSWER";
@@ -1207,7 +1209,7 @@ public class RoundtableV2Service {
     /** A restart runs the meeting again from its issue card; a review keeps the input it was opened with. */
     public void clearForRestart(Long meetingId) {
         liveResearch.remove(meetingId);
-        recordMapper.deleteByMeetingIdExceptKinds(meetingId, List.of(REVIEW_SOURCE, CARD_GATE));
+        recordMapper.deleteByMeetingIdExceptKinds(meetingId, List.of(REVIEW_SOURCE, CARD_GATE, MEETING_MODE));
         AiMeetingV2Record gate = recordMapper.selectOne(meetingId, CARD_GATE, MEETING_LEVEL);
         if (gate != null) {
             JSONObject reset = new JSONObject(true);
@@ -1220,6 +1222,17 @@ public class RoundtableV2Service {
         JSONObject gate = new JSONObject(true);
         gate.put("enabled", true);
         save(meetingId, CARD_GATE, MEETING_LEVEL, 0L, gate);
+    }
+
+    public void enableCruxMode(Long meetingId) {
+        JSONObject mode = new JSONObject(true);
+        mode.put("discussionMode", "CRUX");
+        save(meetingId, MEETING_MODE, MEETING_LEVEL, 0L, mode);
+    }
+
+    private boolean isCruxMode(Long meetingId) {
+        JSONObject mode = loadObject(meetingId, MEETING_MODE, MEETING_LEVEL);
+        return mode != null && "CRUX".equals(mode.getString("discussionMode"));
     }
 
     public boolean isCardConfirmationPending(Long meetingId) {
@@ -1348,6 +1361,8 @@ public class RoundtableV2Service {
         JSONObject reviewSource = loadObject(meetingId, REVIEW_SOURCE, MEETING_LEVEL);
         boolean isReview = reviewSource != null;
         card = withOutcome(card, loadObject(meetingId, OUTCOME, MEETING_LEVEL));
+        boolean crux = isCruxMode(meetingId);
+        if (crux) requirePriceOutcome(card);
         List<AiMeetingMember> members = memberMapper.selectByMeetingId(meetingId);
         Map<Long, AiMeetingMember> membersById = new LinkedHashMap<>();
         JSONArray answers = new JSONArray();
@@ -1373,12 +1388,18 @@ public class RoundtableV2Service {
                     : research(meetingId, epoch, card, facts, pool, member);
             if (research == null) return;
             pool.addAll(research.getJSONArray("facts"));
-            JSONObject answer = answer(meetingId, epoch, card, visibleFacts(facts, pool, research), member);
+            JSONObject answer = crux
+                    ? cruxAnswer(meetingId, epoch, card, visibleFacts(facts, pool, research), member)
+                    : answer(meetingId, epoch, card, visibleFacts(facts, pool, research), member);
             if (answer.getBooleanValue(UNSETTLED)) unsettled.add(answer);
             answers.add(answer);
             boundary = interventionBoundary("blind", member, member.getMemberName() + "背靠背作答之后");
         }
         settleSkipped(meetingId, epoch, answers, unsettled);
+        if (crux) {
+            finishCrux(meetingId, epoch, card, facts, pool, members, answers);
+            return;
+        }
         // From the cross-examination on, everyone works from every fact anyone found.
         facts = pool;
         if (isReview) {
@@ -1978,9 +1999,11 @@ public class RoundtableV2Service {
                                            AiMeetingMember member) {
         seen = currentFacts(meetingId, seen);
         String system = memberSystem(member) + "作答之前，你可以按自己的分析视角自行查资料。只输出 JSON。";
-        StringBuilder prompt = new StringBuilder(cardAndFacts(card, seen));
+        boolean crux = isCruxMode(meetingId);
+        StringBuilder prompt = new StringBuilder(crux ? cruxCardAndFacts(card, seen) : cardAndFacts(card, seen));
         if (!asked.isEmpty()) prompt.append("\n【你已经查过的问题】\n").append(String.join("\n", asked)).append("\n");
-        prompt.append("\n【查资料】从你的分析视角出发，为了回答上面的子问题，你还需要查哪些资料？需要多少就列多少；")
+        prompt.append(crux ? "\n【查资料】从你的分析视角出发，为了预测上面的结果题，你还需要查哪些资料？需要多少就列多少；"
+                : "\n【查资料】从你的分析视角出发，为了回答上面的子问题，你还需要查哪些资料？需要多少就列多少；")
                 .append("每题只问一个可以核实的事实，只问截至日期前已经公开的信息，不要重复上面已有的资料和你查过的问题。")
                 .append(QUESTION_TYPES).append(EvidenceCaliber.QUESTION_HINT)
                 .append("已经足够就返回空数组。只输出 JSON：{\"questions\":[")
@@ -2041,6 +2064,159 @@ public class RoundtableV2Service {
         all.addAll(first);
         all.addAll(second);
         return all;
+    }
+
+    private static void requirePriceOutcome(JSONObject card) {
+        JSONObject outcome = outcomeOf(card);
+        if (outcome == null || !"OUTCOME".equals(outcome.getString("id"))
+                || outcome.getBigDecimal("baseClose") == null || outcome.getBigDecimal("baseClose").signum() <= 0
+                || blank(outcome.getString("baseDate")) || outcome.getIntValue("horizonTradingDays") <= 0
+                || outcome.getJSONArray("options") == null || outcome.getJSONArray("options").size() != 5) {
+            throw new Blocked("CRUX 模式需要可按价格序列判定的结果题 OUTCOME，请确认议题和价格资料后继续");
+        }
+    }
+
+    private static JSONObject outcomeCard(JSONObject card) {
+        JSONObject projected = new JSONObject(true);
+        projected.putAll(card);
+        JSONArray questions = new JSONArray();
+        questions.add(outcomeOf(card));
+        projected.put("subQuestions", questions);
+        return projected;
+    }
+
+    private static String cruxCardAndFacts(JSONObject card, JSONArray facts) {
+        return cardAndFacts(outcomeCard(card), facts, Set.of(), true);
+    }
+
+    private static String cruxAnswerPrompt(JSONObject card, JSONArray facts) {
+        StringBuilder prompt = new StringBuilder(cruxCardAndFacts(card, facts));
+        prompt.append("\n【作答要求】用分节中文独立表达判断，不使用 JSON。先给结果题五档百分比，每档在 0–100% 之间，合计 100%（允许舍入误差 ±1）。\n【结果题】");
+        for (Object raw : outcomeOf(card).getJSONArray("options")) {
+            prompt.append(((JSONObject) raw).getString("label")).append("：x%　");
+        }
+        prompt.append("\n理由：说明概率判断并引用可见的事实编号。\n")
+                .append("然后给 3–5 个驱动，编号从 1 连续递增，每个都用以下格式，所有字段必须填写：\n")
+                .append("【驱动 N】主张\n依据：引用上面可见的事实编号（F-、L-、G-），说明证据及限制。\n")
+                .append("我的预测：可核验的未来预测，明确范围和期限；预测数字要明确为假设，不冒充已知事实。\n")
+                .append("什么情况说明我错了：可以推翻判断的具体信号。\n对结果题的影响：说明哪些区间概率会改变以及方向。\n")
+                .append("重要性：1–5 的整数\n低置信资料和缺口应保留其限制，不要杜撰事实编号。");
+        return prompt.toString();
+    }
+
+    private JSONObject cruxAnswer(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
+        JSONObject stored = loadObject(meetingId, ANSWER, member.getId());
+        if (stored != null) return stored;
+        facts = currentFacts(meetingId, facts);
+        Set<String> visible = factIds(facts);
+        JSONObject outcome = outcomeOf(card);
+        String system = memberSystem(member) + "你独立预测结果题，看不到其他议员的观点。请用分节中文作答。";
+        String prompt = cruxAnswerPrompt(card, facts);
+        String firstReply;
+        String rewriteReply = null;
+        String rewriteReason = null;
+        SectionedChineseAnswerParser.Parsed parsed;
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_ANSWER)) {
+            firstReply = call(member.getModelType(), member.getMemberName(), system, prompt);
+            parsed = SectionedChineseAnswerParser.blind(firstReply, outcome, visible, member.getId());
+        }
+        if (parsed.error != null) {
+            rewriteReason = parsed.error;
+            try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                    meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_REWRITE)) {
+                rewriteReply = rewriteCall(member.getModelType(), member.getMemberName(), system,
+                        prompt + "\n\n【上一版作答不合格】" + rewriteReason + "。请按要求重写完整的分节中文作答。");
+                parsed = SectionedChineseAnswerParser.blind(rewriteReply, outcome, visible, member.getId());
+            }
+        }
+        JSONObject record = new JSONObject(true);
+        record.put("memberId", member.getId());
+        record.put("memberName", member.getMemberName());
+        record.put("skipped", parsed.error != null);
+        if (rewriteReason != null) record.put("rewriteReason", rewriteReason);
+        if (parsed.error != null) {
+            record.put("reason", "「" + member.getMemberName() + "」作答不合格：" + parsed.error);
+            saveRawReplies(record, firstReply, rewriteReply);
+            record.put(UNSETTLED, true);
+            return record;
+        }
+        record.put("answers", parsed.answers);
+        record.put("drivers", parsed.drivers);
+        return save(meetingId, ANSWER, member.getId(), epoch, record);
+    }
+
+    /** Shadow votes are private checkpoints and never enter deliberation or consensus calculations. */
+    private JSONObject shadowVote(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
+        JSONObject stored = loadObject(meetingId, CARD_ANSWER, member.getId());
+        if (stored != null) return stored;
+        JSONObject shadowCard = new JSONObject(true);
+        shadowCard.putAll(card);
+        JSONArray questions = new JSONArray();
+        for (Object raw : card.getJSONArray("subQuestions")) {
+            if (!isProbability((JSONObject) raw)) questions.add(raw);
+        }
+        shadowCard.put("subQuestions", questions);
+        String system = memberSystem(member) + "请独立完成问题卡影子投票，用分节中文回答，不使用 JSON。";
+        StringBuilder prompt = new StringBuilder(cardAndFacts(shadowCard, currentFacts(meetingId, facts)));
+        prompt.append("\n【影子投票】每题只选一个已有选项并说明理由，不讨论其他议员的观点。逐题使用以下格式：\n");
+        for (Object raw : questions) {
+            JSONObject question = (JSONObject) raw;
+            prompt.append("【").append(question.getString("id")).append("】选 ")
+                    .append(question.getJSONArray("options").getJSONObject(0).getString("id"))
+                    .append("\n理由：你的判断依据\n");
+        }
+        SectionedChineseAnswerParser.Parsed parsed;
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                meetingId, 1, member.getId(), MeetingCallContext.SHADOW_CARD_VOTE)) {
+            String reply = call(member.getModelType(), member.getMemberName(), system, prompt.toString());
+            parsed = SectionedChineseAnswerParser.shadow(reply, questions);
+        }
+        if (parsed.error != null) throw new Blocked("「" + member.getMemberName() + "」影子投票格式不合格：" + parsed.error);
+        JSONObject record = new JSONObject(true);
+        record.put("memberId", member.getId());
+        record.put("memberName", member.getMemberName());
+        record.put("answers", parsed.answers);
+        return save(meetingId, CARD_ANSWER, member.getId(), epoch, record);
+    }
+
+    /** Slice 1 finishes with the blind pool even when no driver disagreements exist. */
+    private void finishCrux(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
+                            List<AiMeetingMember> members, JSONArray answers) {
+        JSONArray votes = new JSONArray();
+        for (AiMeetingMember member : members) {
+            if (activeRoom(meetingId, epoch) == null) return;
+            JSONObject research = loadObject(meetingId, RESEARCH, member.getId());
+            votes.add(shadowVote(meetingId, epoch, card,
+                    research == null ? shared : visibleFacts(shared, pool, research), member));
+        }
+        if (activeRoom(meetingId, epoch) == null) return;
+        JSONObject result = loadObject(meetingId, RESULT, MEETING_LEVEL);
+        if (result == null) {
+            result = summarize(outcomeCard(card), answers);
+            JSONArray drivers = new JSONArray();
+            for (JSONObject answer : answeredOnly(answers)) {
+                for (Object raw : answer.getJSONArray("drivers")) {
+                    JSONObject driver = new JSONObject(true);
+                    driver.putAll((JSONObject) raw);
+                    driver.put("memberId", answer.get("memberId"));
+                    driver.put("memberName", answer.get("memberName"));
+                    drivers.add(driver);
+                }
+            }
+            JSONArray openQuestions = new JSONArray();
+            for (Object raw : pool) {
+                JSONObject fact = (JSONObject) raw;
+                if ("G".equals(fact.getString("tier"))) openQuestions.add(fact.getString("question"));
+            }
+            result.put("drivers", drivers);
+            result.put("shadowVotes", votes);
+            result.put("openQuestions", openQuestions);
+            result.put("changes", new JSONArray());
+            result.put("loops", 0);
+            result = save(meetingId, RESULT, MEETING_LEVEL, epoch, result);
+        }
+        conclude(meetingId, epoch, card, pool, result);
     }
 
     /**
@@ -2217,14 +2393,19 @@ public class RoundtableV2Service {
     }
 
     private static String cardAndFacts(JSONObject card, JSONArray facts, Set<String> addedAfterAnswer) {
+        return cardAndFacts(card, facts, addedAfterAnswer, false);
+    }
+
+    private static String cardAndFacts(JSONObject card, JSONArray facts, Set<String> addedAfterAnswer, boolean crux) {
         StringBuilder sb = new StringBuilder();
         sb.append("【问题卡】\n议题：").append(card.getString("topic"));
         if (!blank(card.getString("horizon"))) sb.append("；展望期：").append(card.getString("horizon"));
-        sb.append("；截至：").append(card.getString("asOf")).append("\n子问题：\n");
+        sb.append("；截至：").append(card.getString("asOf")).append(crux ? "\n结果题：\n" : "\n子问题：\n");
         for (Object item : card.getJSONArray("subQuestions")) {
             JSONObject question = (JSONObject) item;
             sb.append(question.getString("id")).append(" ").append(question.getString("title"))
-                    .append(isProbability(question) ? "（结果题：给每个区间打概率，合计为 1）" : "").append("：");
+                    .append(isProbability(question) ? (crux ? "（给每个区间打百分比，合计为 100%）"
+                            : "（结果题：给每个区间打概率，合计为 1）") : "").append("：");
             List<String> options = new ArrayList<>();
             for (Object option : question.getJSONArray("options")) {
                 JSONObject json = (JSONObject) option;

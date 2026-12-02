@@ -77,7 +77,15 @@ public class MeetingRoomService {
     private ExecutorService meetingExecutor;
 
     /** 创建会议，返回 meetingId */
+    @Transactional
     public Long createMeeting(MeetingCreateRequest request) {
+        String discussionMode = request.getDiscussionMode();
+        if (discussionMode != null && !List.of("CARD", "CRUX").contains(discussionMode)) {
+            throw new IllegalArgumentException("讨论模式只能为 CARD 或 CRUX");
+        }
+        if ("CRUX".equals(discussionMode) && roundtableV2Service == null) {
+            throw new IllegalStateException("当前服务不支持 CRUX 讨论模式");
+        }
         workflowService.validateMeetingMembers(request.getWorkflowTemplateKey(), request.getMembers());
         AiMeetingRoom room = new AiMeetingRoom();
         room.setTitle(request.getTitle());
@@ -110,6 +118,12 @@ public class MeetingRoomService {
             memberMapper.batchInsert(members);
         }
         workflowService.ensureWorkflowForMeeting(room, request.getWorkflowTemplateKey());
+        if ("CRUX".equals(discussionMode)) {
+            if (!workflowService.isRoundtableV2Workflow(room.getId())) {
+                throw new IllegalArgumentException("CRUX 讨论模式仅支持圆桌 v2 会议");
+            }
+            roundtableV2Service.enableCruxMode(room.getId());
+        }
         if (Boolean.TRUE.equals(request.getRequireIssueCardConfirmation())
                 && workflowService.isRoundtableV2Workflow(room.getId())) {
             roundtableV2Service.enableCardGate(room.getId());

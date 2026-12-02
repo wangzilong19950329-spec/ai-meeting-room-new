@@ -10,6 +10,9 @@ public final class MeetingCallContext {
     public static final String ISSUE_CARD = "issue_card";
     public static final String DIVERGENCE = "divergence";
     public static final String DIVERGENCE_REWRITE = "divergence_rewrite";
+    public static final String CRUX_BLIND_ANSWER = "crux-blind-answer";
+    public static final String CRUX_BLIND_REWRITE = "crux-blind-rewrite";
+    public static final String SHADOW_CARD_VOTE = "shadow-card-vote";
     public static final String CROSS_EXAM = "cross_exam";
     public static final String CROSS_EXAM_REWRITE = "cross_exam_rewrite";
     public static final String RED_TEAM = "red_team";
