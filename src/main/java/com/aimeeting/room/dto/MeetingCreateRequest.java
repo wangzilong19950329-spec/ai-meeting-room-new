@@ -18,6 +18,7 @@ public class MeetingCreateRequest {
     private String workflowTemplateKey;
     private String discussionMode;
     private List<String> externalReviewerModelTypes = List.of();
+    private String redTeamModelType = "";
     private Boolean requireIssueCardConfirmation;
 
     private Long creatorId;

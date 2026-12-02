@@ -19,6 +19,7 @@ final class CruxPeerParser {
     private static final Set<String> PROBLEMS = Set.of("事实读错", "事实撑不住结论", "跳步或跨期限", "口径偷换", "有别的解释", "其他");
     private static final Set<String> RESPONSES = Set.of("承认", "部分承认", "坚持");
     private static final Pattern REVIEW_FIELDS = Pattern.compile("(?m)^[ \\t]*(结论|问题类型|说明)[：:][ \\t]*");
+    private static final Pattern RED_FIELDS = Pattern.compile("(?m)(?:^[ \\t]*|[ \\t　]+)(结论|问题类型|说明|涉及)[：:][ \\t]*");
     private static final Pattern RESPONSE_FIELDS = Pattern.compile("(?m)^[ \\t]*(理由|保留)[：:][ \\t]*");
     private static final Pattern REPLY_FIELDS = Pattern.compile("(?m)^[ \\t]*(理由|分歧类型|可观察量|我的预测|判定数据)[：:][ \\t]*");
     private static final Set<String> DISPUTES = Set.of("事实口径", "推理", "预测");
@@ -68,6 +69,70 @@ final class CruxPeerParser {
             items.add(item);
         }
         return new Parsed("items", items, errors);
+    }
+
+    static Parsed redTeam(String raw, JSONArray answers, Set<String> visible) {
+        List<String> errors = new ArrayList<>();
+        Map<String, Long> owners = new LinkedHashMap<>();
+        List<String> outcomes = new ArrayList<>();
+        for (Object value : answers) {
+            JSONObject answer = (JSONObject) value;
+            if (answer.getBooleanValue("skipped")) continue;
+            List<String> targets = CruxPeerDiscussion.targets(answer);
+            outcomes.add(targets.get(0));
+            for (String target : targets) owners.put(target, answer.getLong("memberId"));
+        }
+        Map<String, Section> sections = new LinkedHashMap<>();
+        List<String> required = List.of("结果题-偏离", "结果题-居中");
+        for (Section section : sections(raw)) {
+            String name = section.heading.startsWith("红队 ") ? section.heading.substring(3).trim() : "";
+            if (!required.contains(name) && !name.matches("共同判断 [1-9]\\d*")) {
+                errors.add("未知红队块【" + section.heading + "】");
+                continue;
+            }
+            if (sections.putIfAbsent(name, section) != null) errors.add("重复【红队 " + name + "】");
+        }
+        for (String name : required) if (!sections.containsKey(name)) errors.add("缺少【红队 " + name + "】");
+        JSONArray blocks = new JSONArray();
+        for (Map.Entry<String, Section> entry : sections.entrySet()) {
+            String name = entry.getKey();
+            Section section = entry.getValue();
+            Map<String, String> fields = fields(section.firstLine + "\n" + section.body, name, errors, RED_FIELDS);
+            boolean shared = !required.contains(name);
+            String conclusion = fields.get("结论"), type = fields.get("问题类型");
+            if (!shared && !List.of("没问题", "有问题").contains(conclusion == null ? "" : conclusion))
+                errors.add(name + " 结论“" + conclusion + "”只能为没问题或有问题");
+            if ((shared || "有问题".equals(conclusion) || type != null) && !PROBLEMS.contains(type == null ? "" : type))
+                errors.add(name + " 问题类型“" + type + "”不合格");
+            if (shared || "有问题".equals(conclusion)) {
+                require(fields, "说明", name, errors);
+                List<String> reasonErrors = new ArrayList<>();
+                checkReason(fields.get("说明"), visible, reasonErrors);
+                for (String error : reasonErrors) errors.add(name + " " + error);
+            }
+            Set<String> targets = new LinkedHashSet<>();
+            if (shared) {
+                require(fields, "涉及", name, errors);
+                Set<Long> members = new LinkedHashSet<>();
+                String involved = fields.getOrDefault("涉及", "").trim();
+                for (String target : involved.split("[、，,；;\\s　]+")) {
+                    if (target.isEmpty()) continue;
+                    if (!targets.add(target)) errors.add(name + " 重复目标 " + target);
+                    if (!owners.containsKey(target)) errors.add(name + " 未知目标 " + target);
+                    else members.add(owners.get(target));
+                }
+                if (members.size() < 2) errors.add(name + " 必须涉及至少两位不同议员的已有目标");
+            } else targets.addAll(outcomes);
+            JSONObject block = new JSONObject(true);
+            block.put("name", name);
+            if (!shared) block.put("conclusion", conclusion);
+            block.put("problemType", type);
+            block.put("explanation", fields.get("说明"));
+            block.put("targetIds", new JSONArray(new ArrayList<>(targets)));
+            blocks.add(block);
+        }
+        // An invalid group never contributes partially accepted critiques.
+        return new Parsed("blocks", errors.isEmpty() ? blocks : new JSONArray(), errors);
     }
 
     static Parsed estimate(String raw, JSONObject outcome, JSONArray responses, Set<String> visible) {

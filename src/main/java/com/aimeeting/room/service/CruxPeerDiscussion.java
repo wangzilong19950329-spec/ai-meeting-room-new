@@ -19,6 +19,9 @@ final class CruxPeerDiscussion {
     static final String RESPONSE = "PEER_RESPONSE";
     static final String ESTIMATE = "PEER_REESTIMATE";
     static final String REPLY = "PEER_REPLY_";
+    static final String RED_TEAM = "PEER_RED_TEAM";
+    static final String RED_SOURCE = "红队";
+    static final String RED_SYSTEM = "你是红队审查员，不是议员。请独立审查共同判断及合并概率，不预设必须居中或偏离基准。";
     private static final List<String> REPLY_FIELDS = List.of("reply", "replyReason", "disputeType", "observable", "reviewerPrediction", "resolvingData");
     private static final String FACT_RULE = "仅使用下方可见底稿。F为已核实陈述；L是线索，未交叉核实；G只有问题，是缺口，不代表已有答案。不要联网或调用工具。\n";
     private static final List<String> CLASSES = List.of("未审", "经审查成立", "经审查修正", "未回应", "最终分歧");
@@ -76,6 +79,74 @@ final class CruxPeerDiscussion {
                 + "你先前的完整答案：\n" + answerText(answer, outcome) + "\n\n" + facts + "\n\n同事意见：\n" + opinionsText(opinions);
     }
 
+    static JSONObject redTeamState(String model) {
+        JSONObject state = new JSONObject(true);
+        state.put("model", model == null ? "" : model.strip());
+        state.put("failed", false);
+        state.put("reason", state.getString("model").isEmpty() ? "未设红队" : "待审查");
+        state.put("blocks", new JSONArray());
+        return state;
+    }
+
+    static String redTeamPrompt(JSONArray answers, JSONObject outcome, JSONObject pooled, String facts) {
+        StringBuilder text = new StringBuilder();
+        for (Object raw : answers) {
+            JSONObject answer = (JSONObject) raw;
+            if (answer.getBooleanValue("skipped")) continue;
+            List<String> targets = targets(answer);
+            text.append("议员 M").append(answer.getLong("memberId")).append(" 的完整盲答；结果题对应 ")
+                    .append(targets.get(0)).append("，驱动依次对应 ").append(targets.subList(1, targets.size())).append("：\n")
+                    .append(answerText(answer, outcome)).append("\n\n");
+        }
+        return "请审查至少两位议员共有的相同判断或同一推理步骤，不只检查个别驱动。\n"
+                + "对合并结果题作对称审查：为什么合并概率偏离历史分布等基准？为什么概率靠近中间，是否被共同保守假设挤向居中？"
+                + "两个方向分别判断，不要求必须发现问题，也不强制分布向任一方向变化。\n" + FACT_RULE
+                + "【红队 结果题-偏离】和【红队 结果题-居中】各恰好一次；结论只写没问题或有问题。"
+                + "有问题时须写问题类型和说明，引用完整事实编号；没问题时可简短说明。\n"
+                + "共同判断可以零个或多个，按【红队 共同判断 n】分别编号且不重复，不写结论行。"
+                + "每个共同块用“涉及：”列出至少两位不同议员的已有 O 或 D 目标，用顿号分隔，同一块内不能重复目标；须写问题类型和说明。\n"
+                + "问题类型只选一种：事实读错／事实撑不住结论／跳步或跨期限／口径偷换／有别的解释／其他。"
+                + "只输出分节中文，不输出JSON或代码围栏。格式：\n"
+                + "【红队 结果题-偏离】结论：没问题／有问题\n问题类型：……\n说明：……（引用事实编号）\n"
+                + "【红队 结果题-居中】结论：没问题／有问题\n问题类型：……\n说明：……（引用事实编号）\n"
+                + "【红队 共同判断 n】涉及：M<id>-Dk、M<id>-Dj\n问题类型：……\n说明：……（引用事实编号）\n\n"
+                + text + "盲答合并分布：\n" + JSON.toJSONString(pooled) + "\n\n" + facts;
+    }
+
+    /** Expand blocks without collapsing distinct critiques of the same target. */
+    static JSONArray redTeamReviews(JSONObject redTeam, JSONArray answers) {
+        JSONArray reviews = new JSONArray();
+        if (redTeam == null || redTeam.getBooleanValue("failed") || redTeam.getJSONArray("blocks") == null) return reviews;
+        for (Object raw : answers) {
+            JSONObject answer = (JSONObject) raw;
+            if (answer.getBooleanValue("skipped")) continue;
+            List<String> targets = targets(answer);
+            JSONArray items = new JSONArray();
+            for (Object value : redTeam.getJSONArray("blocks")) {
+                JSONObject block = (JSONObject) value;
+                for (Object target : block.getJSONArray("targetIds")) {
+                    if (!targets.contains(target)) continue;
+                    JSONObject item = new JSONObject(true);
+                    item.put("targetId", target);
+                    item.put("conclusion", block.getString("conclusion") == null ? "有问题" : block.getString("conclusion"));
+                    item.put("problemType", block.get("problemType"));
+                    item.put("explanation", block.get("explanation"));
+                    item.put("source", RED_SOURCE);
+                    item.put("blockName", block.get("name"));
+                    items.add(item);
+                }
+            }
+            if (items.isEmpty()) continue;
+            JSONObject review = new JSONObject(true);
+            review.put("authorId", answer.get("memberId"));
+            review.put("reviewerMemberId", null);
+            review.put("reviewerModel", redTeam.get("model"));
+            review.put("items", items);
+            reviews.add(review);
+        }
+        return reviews;
+    }
+
     static String estimatePrompt(JSONObject answer, JSONObject outcome, JSONObject response, String facts) {
         List<Integer> required = new ArrayList<>();
         for (Object raw : response.getJSONArray("items")) {
@@ -129,12 +200,13 @@ final class CruxPeerDiscussion {
         return new JSONArray(opinions);
     }
 
-    static JSONArray replyOpinions(JSONObject response, Long reviewerId, String model) {
+    static JSONArray replyOpinions(JSONObject response, Long reviewerId, String model, String source) {
         JSONArray opinions = new JSONArray();
         if (response == null || response.getBooleanValue("failed")) return opinions;
         for (Object raw : response.getJSONArray("opinions")) {
             JSONObject opinion = (JSONObject) raw;
             if (!Objects.equals(reviewerId, opinion.getLong("reviewerMemberId")) || !Objects.equals(model, opinion.getString("reviewerModel"))) continue;
+            if (!Objects.equals(source, opinion.getString("source"))) continue;
             JSONObject answer = byNumber(response.getJSONArray("items"), opinion.getIntValue("number"));
             if (answer == null || !"坚持".equals(answer.getString("response"))) continue;
             JSONObject item = JSON.parseObject(opinion.toJSONString());
@@ -177,6 +249,7 @@ final class CruxPeerDiscussion {
             JSONObject row = new JSONObject(true);
             for (String key : List.of("authorId", "reviewerMemberId", "reviewerModel", "targetId", "problemType", "explanation", "response", "responseReason"))
                 row.put(key, opinion.get(key));
+            copySource(opinion, row);
             for (String key : REPLY_FIELDS) row.put(key, item.get(key));
             if ("事实口径".equals(item.getString("disputeType"))) sourceChecks.add(row);
             else if ("预测".equals(item.getString("disputeType"))) {
@@ -191,7 +264,9 @@ final class CruxPeerDiscussion {
     }
 
     static void project(long meetingId, RoundtableV2ViewVO view) {
-        if (view.getPeerReviews().isEmpty() && view.getPeerReestimates().isEmpty()) return;
+        JSONArray reviews = new JSONArray(new ArrayList<>(view.getPeerReviews()));
+        reviews.addAll(redTeamReviews(view.getRedTeam(), view.getAnswers()));
+        if (reviews.isEmpty() && view.getPeerReestimates().isEmpty()) return;
         for (Object raw : view.getPeerReplies()) {
             JSONObject reply = (JSONObject) raw;
             if (reply.getBooleanValue("failed")) continue;
@@ -204,7 +279,7 @@ final class CruxPeerDiscussion {
             if (answer.getBooleanValue("skipped")) continue;
             for (String target : targets(answer)) classes.put(target, "未审");
         }
-        for (Object raw : view.getPeerReviews()) {
+        for (Object raw : reviews) {
             JSONObject review = (JSONObject) raw;
             if (!review.getBooleanValue("failed")) for (Object item : review.getJSONArray("items")) {
                 classes.put(((JSONObject) item).getString("targetId"), "经审查成立");
@@ -215,7 +290,7 @@ final class CruxPeerDiscussion {
             long authorId = author.getLongValue("memberId");
             JSONObject response = byAuthor(view.getPeerResponses(), authorId);
             JSONObject estimate = byAuthor(view.getPeerReestimates(), authorId);
-            JSONArray opinions = response == null ? opinions(meetingId, authorId, view.getPeerReviews()) : response.getJSONArray("opinions");
+            JSONArray opinions = response == null ? opinions(meetingId, authorId, reviews) : response.getJSONArray("opinions");
             for (Object value : opinions) {
                 JSONObject opinion = (JSONObject) value;
                 JSONObject replied = response == null || response.getBooleanValue("failed") ? null : byNumber(response.getJSONArray("items"), opinion.getIntValue("number"));
@@ -223,6 +298,7 @@ final class CruxPeerDiscussion {
                 String stance = replied == null ? "未回应" : replied.getString("response");
                 JSONObject row = new JSONObject(true);
                 for (String key : List.of("reviewerMemberId", "reviewerModel", "authorId", "targetId", "problemType", "explanation")) row.put(key, opinion.get(key));
+                copySource(opinion, row);
                 row.put("response", stance);
                 row.put("kept", replied == null ? null : replied.get("kept"));
                 row.put("responseReason", replied == null ? null : replied.get("reason"));
@@ -261,9 +337,14 @@ final class CruxPeerDiscussion {
             JSONObject reply = (JSONObject) raw;
             if (Objects.equals(reply.getLong("authorId"), opinion.getLong("authorId"))
                     && Objects.equals(reply.getLong("reviewerMemberId"), opinion.getLong("reviewerMemberId"))
+                    && Objects.equals(reply.getString("source"), opinion.getString("source"))
                     && Objects.equals(reply.getString("reviewerModel"), opinion.getString("reviewerModel"))) return reply;
         }
         return null;
+    }
+
+    private static void copySource(JSONObject from, JSONObject to) {
+        for (String key : List.of("source", "blockName")) if (from.containsKey(key)) to.put(key, from.get(key));
     }
 
     static JSONObject byNumber(JSONArray items, int number) {

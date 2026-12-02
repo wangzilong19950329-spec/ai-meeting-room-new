@@ -1071,7 +1071,8 @@ public class RoundtableV2Service {
             else if (record.getKind().matches("PEER_REVIEW_[ME]\\d+")) view.getPeerReviews().add(JSON.parseObject(record.getPayload()));
             else if (CruxPeerDiscussion.RESPONSE.equals(record.getKind())) view.getPeerResponses().add(JSON.parseObject(record.getPayload()));
             else if (CruxPeerDiscussion.ESTIMATE.equals(record.getKind())) view.getPeerReestimates().add(JSON.parseObject(record.getPayload()));
-            else if (record.getKind().matches("PEER_REPLY_[ME]\\d+")) view.getPeerReplies().add(JSON.parseObject(record.getPayload()));
+            else if (record.getKind().matches("PEER_REPLY_(?:[ME]\\d+|R)")) view.getPeerReplies().add(JSON.parseObject(record.getPayload()));
+            else if (CruxPeerDiscussion.RED_TEAM.equals(record.getKind())) view.setRedTeam(JSON.parseObject(record.getPayload()));
             else if (RESULT.equals(record.getKind())) view.setResult(JSON.parseObject(record.getPayload()));
             else if (AGENDA.equals(record.getKind())) view.setAgenda(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(SECOND_CROSS_EXAM)) view.getSecondCrossExams().add(JSON.parseObject(record.getPayload()));
@@ -1109,6 +1110,7 @@ public class RoundtableV2Service {
             else if (CruxPeerDiscussion.RESPONSE.equals(stageKind)) view.getPeerResponses().add(failure);
             else if (CruxPeerDiscussion.ESTIMATE.equals(stageKind)) view.getPeerReestimates().add(failure);
             else if (stageKind.startsWith(CruxPeerDiscussion.REPLY)) view.getPeerReplies().add(failure);
+            else if (CruxPeerDiscussion.RED_TEAM.equals(stageKind)) view.setRedTeam(failure);
         }
         // Finished records win over live snapshots, then checkpoints recover any remaining members.
         Set<Long> shown = new HashSet<>();
@@ -1141,6 +1143,10 @@ public class RoundtableV2Service {
         view.setFacts(withChallengeChecks(view.getFacts(), checks, view.getInterventions()));
         if (view.getTopUp() != null && view.getTopUp().getJSONArray("added") != null) {
             view.getTopUp().put("added", withChallengeChecks(view.getTopUp().getJSONArray("added"), checks, view.getInterventions()));
+        }
+        if (view.getRedTeam() == null && isCruxMode(meetingId)) {
+            JSONObject mode = loadObject(meetingId, MEETING_MODE, MEETING_LEVEL);
+            view.setRedTeam(CruxPeerDiscussion.redTeamState(mode.getString("redTeamModelType")));
         }
         CruxPeerDiscussion.project(meetingId, view);
         return view;
@@ -1245,9 +1251,14 @@ public class RoundtableV2Service {
     }
 
     public void enableCruxMode(Long meetingId, List<String> externalReviewerModelTypes) {
+        enableCruxMode(meetingId, externalReviewerModelTypes, "");
+    }
+
+    public void enableCruxMode(Long meetingId, List<String> externalReviewerModelTypes, String redTeamModelType) {
         JSONObject mode = new JSONObject(true);
         mode.put("discussionMode", "CRUX");
         mode.put("externalReviewerModelTypes", externalReviewerModelTypes == null ? List.of() : externalReviewerModelTypes);
+        mode.put("redTeamModelType", redTeamModelType == null ? "" : redTeamModelType.strip());
         save(meetingId, MEETING_MODE, MEETING_LEVEL, 0L, mode);
     }
 
@@ -2173,11 +2184,14 @@ public class RoundtableV2Service {
                                      List<AiMeetingMember> members) {
         JSONObject mode = loadObject(meetingId, MEETING_MODE, MEETING_LEVEL);
         JSONArray external = mode == null ? null : mode.getJSONArray("externalReviewerModelTypes");
+        String redModel = mode == null ? "" : Objects.toString(mode.get("redTeamModelType"), "").strip();
         JSONArray reviews = new JSONArray();
+        JSONArray blindAnswers = new JSONArray();
         JSONObject outcome = outcomeOf(card);
         for (int a = 0; a < members.size(); a++) {
             AiMeetingMember author = members.get(a);
             JSONObject answer = loadObject(meetingId, ANSWER, author.getId());
+            blindAnswers.add(answer);
             if (answer.getBooleanValue("skipped")) continue;
             JSONArray facts = peerFacts(meetingId, author, shared, pool);
             String prompt = CruxPeerDiscussion.reviewPrompt(answer, outcome, cruxCardAndFacts(card, facts));
@@ -2194,6 +2208,12 @@ public class RoundtableV2Service {
                 reviews.add(peerReview(meetingId, epoch, CruxPeerDiscussion.REVIEW + "E" + e, author,
                         null, external.getString(e), "独立审查员", "你是独立审查员，不是议员。请独立核对事实与推理，明确不确定性。", prompt, answer));
             }
+        }
+        if (!redModel.isEmpty()) {
+            if (activeRoom(meetingId, epoch) == null) return null;
+            JSONObject redTeam = peerRedTeam(meetingId, epoch, redModel, card, shared, blindAnswers);
+            if (redTeam == null) return null;
+            reviews.addAll(CruxPeerDiscussion.redTeamReviews(redTeam, blindAnswers));
         }
         JSONArray responses = new JSONArray();
         for (AiMeetingMember author : members) {
@@ -2267,7 +2287,7 @@ public class RoundtableV2Service {
                 if (activeRoom(meetingId, epoch) == null) return null;
                 AiMeetingMember reviewer = members.get(r);
                 if (!peerReply(meetingId, epoch, CruxPeerDiscussion.REPLY + "M" + r, author, reviewer.getId(),
-                        reviewer.getModelType(), reviewer.getMemberName(), memberSystem(reviewer), response, answer, card, facts)) return null;
+                        reviewer.getModelType(), reviewer.getMemberName(), memberSystem(reviewer), response, answer, card, facts, null)) return null;
             }
             Set<String> repliedModels = new HashSet<>();
             for (int e = 0; external != null && e < external.size(); e++) {
@@ -2275,7 +2295,13 @@ public class RoundtableV2Service {
                 String model = external.getString(e);
                 if (!repliedModels.add(model)) continue;
                 if (!peerReply(meetingId, epoch, CruxPeerDiscussion.REPLY + "E" + e, author, null, model, "独立审查员",
-                        "你是独立审查员，不是议员。请独立核对事实与推理，明确不确定性。", response, answer, card, facts)) return null;
+                        "你是独立审查员，不是议员。请独立核对事实与推理，明确不确定性。", response, answer, card, facts, null)) return null;
+            }
+            if (!redModel.isEmpty()) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                if (!peerReply(meetingId, epoch, CruxPeerDiscussion.REPLY + "R", author, null, redModel, "红队审查员",
+                        CruxPeerDiscussion.RED_SYSTEM, response, answer, card, peerSharedFacts(meetingId, epoch, shared),
+                        CruxPeerDiscussion.RED_SOURCE)) return null;
             }
         }
         return estimates;
@@ -2283,13 +2309,14 @@ public class RoundtableV2Service {
 
     private boolean peerReply(Long meetingId, Long epoch, String kind, AiMeetingMember author, Long reviewerId,
                               String model, String who, String system, JSONObject response, JSONObject answer,
-                              JSONObject card, JSONArray facts) {
+                              JSONObject card, JSONArray facts, String source) {
         if (loadObject(meetingId, kind, author.getId()) != null) return true;
-        JSONArray opinions = CruxPeerDiscussion.replyOpinions(response, reviewerId, model);
+        JSONArray opinions = CruxPeerDiscussion.replyOpinions(response, reviewerId, model, source);
         if (opinions.isEmpty()) return true;
         JSONObject record = peerAuthor(author);
         record.put("reviewerMemberId", reviewerId);
         record.put("reviewerModel", model);
+        if (source != null) record.put("source", source);
         record.put("opinions", opinions);
         try {
             record = peerStage(meetingId, epoch, kind, author.getId(), reviewerId, MeetingCallContext.CRUX_PEER_REPLY,
@@ -2331,6 +2358,32 @@ public class RoundtableV2Service {
             record = loadObject(meetingId, kind + "_ERROR", author.getId());
         }
         return save(meetingId, kind, author.getId(), epoch, record);
+    }
+
+    private JSONObject peerRedTeam(Long meetingId, Long epoch, String model, JSONObject card, JSONArray shared, JSONArray answers) {
+        JSONObject stored = loadObject(meetingId, CruxPeerDiscussion.RED_TEAM, MEETING_LEVEL);
+        if (stored != null) return stored;
+        JSONArray facts = peerSharedFacts(meetingId, epoch, shared);
+        JSONObject record = CruxPeerDiscussion.redTeamState(model);
+        record.remove("reason");
+        String prompt = CruxPeerDiscussion.redTeamPrompt(answers, outcomeOf(card),
+                summarize(outcomeCard(card), answers).getJSONObject("outcome"), cruxCardAndFacts(card, facts));
+        try {
+            record = peerStage(meetingId, epoch, CruxPeerDiscussion.RED_TEAM, MEETING_LEVEL, null,
+                    MeetingCallContext.CRUX_PEER_RED_TEAM, model, "红队审查员", CruxPeerDiscussion.RED_SYSTEM, prompt, record,
+                    raw -> CruxPeerParser.redTeam(raw, answers, factIds(facts)), value -> null);
+            if (record == null) return null;
+        } catch (ModelUnavailable failure) {
+            record = loadObject(meetingId, CruxPeerDiscussion.RED_TEAM + "_ERROR", MEETING_LEVEL);
+        }
+        if (record.getBooleanValue("failed")) record.put("blocks", new JSONArray());
+        return save(meetingId, CruxPeerDiscussion.RED_TEAM, MEETING_LEVEL, epoch, record);
+    }
+
+    private JSONArray peerSharedFacts(Long meetingId, Long epoch, JSONArray shared) {
+        AiMeetingV2Record snapshot = recordMapper.selectOne(meetingId, "CRUX_FACTS", MEETING_LEVEL);
+        if (snapshot != null) return JSON.parseArray(snapshot.getPayload());
+        return save(meetingId, "CRUX_FACTS", MEETING_LEVEL, epoch, currentFacts(meetingId, shared));
     }
 
     private JSONArray peerFacts(Long meetingId, AiMeetingMember author, JSONArray shared, JSONArray pool) {
