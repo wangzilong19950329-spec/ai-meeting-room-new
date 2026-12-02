@@ -115,6 +115,15 @@ public class RoundtableV2ModelCallService {
         if (schema.hasTable()) mapper.deleteByMeetingId(meetingId);
     }
 
+    /** A checkpointed first reply can be rewritten after a cold restart. */
+    public void continueFrom(Long callId) {
+        Run run = current.get();
+        if (run == null || callId == null) return;
+        run.previous = modelCalls(run.meetingId, null, null).stream()
+                .filter(call -> callId.equals(call.getId())).findFirst()
+                .orElseThrow(() -> new IllegalStateException("重写的原始调用记录不存在"));
+    }
+
     private static final class Run {
         final Long meetingId;
         final Long epoch;

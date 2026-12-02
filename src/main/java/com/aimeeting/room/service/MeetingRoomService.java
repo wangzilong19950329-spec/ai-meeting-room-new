@@ -122,7 +122,7 @@ public class MeetingRoomService {
             if (!workflowService.isRoundtableV2Workflow(room.getId())) {
                 throw new IllegalArgumentException("CRUX 讨论模式仅支持圆桌 v2 会议");
             }
-            roundtableV2Service.enableCruxMode(room.getId());
+            roundtableV2Service.enableCruxMode(room.getId(), request.getExternalReviewerModelTypes());
         }
         if (Boolean.TRUE.equals(request.getRequireIssueCardConfirmation())
                 && workflowService.isRoundtableV2Workflow(room.getId())) {

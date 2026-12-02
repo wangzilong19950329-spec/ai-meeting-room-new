@@ -39,11 +39,14 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -271,6 +274,14 @@ abstract class CruxSlice1Fixture {
             case BLIND:
             case REWRITE: return resource("part1b/blind-M1-attempt1.txt");
             case SHADOW: return shadow(call.memberId);
+            case "crux-peer-review": {
+                LinkedHashSet<String> targets = new LinkedHashSet<>();
+                Matcher target = Pattern.compile("M\\d+-(?:O|D\\d+)").matcher(call.prompt);
+                while (target.find()) targets.add(target.group());
+                assertFalse(targets.isEmpty(), "review prompt must name its targets");
+                return targets.stream().map(id -> "【审查 " + id + "】结论：没问题")
+                        .collect(Collectors.joining("\n\n"));
+            }
             case "divergence":
             case "divergence_rewrite":
                 return chinese ? resource("part1b/blind-M1-attempt1.txt") : legacyAnswer();

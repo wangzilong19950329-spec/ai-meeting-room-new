@@ -330,7 +330,7 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
             JSONObject vote = (JSONObject) raw;
             assertEquals(record(id, CARD_ANSWER, vote.getLongValue("memberId")), vote);
         }
-        assertEquals(Set.of("research_plan", BLIND, SHADOW), calls.stream().map(c -> c.stage).collect(Collectors.toSet()));
+        assertEquals(Set.of("research_plan", BLIND, SHADOW, "crux-peer-review"), calls.stream().map(c -> c.stage).collect(Collectors.toSet()));
         assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
         assertStoredCalls(id);
     }
@@ -399,7 +399,7 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
             assertEquals(scores[i][0], score.getDoubleValue("rps"), .000001);
             assertEquals(scores[i][1], score.getDoubleValue("brier"), .000001);
         }
-        assertEquals(Set.of("research_plan", BLIND, SHADOW), calls.stream().map(c -> c.stage).collect(Collectors.toSet()));
+        assertEquals(Set.of("research_plan", BLIND, SHADOW, "crux-peer-review"), calls.stream().map(c -> c.stage).collect(Collectors.toSet()));
         assertStoredCalls(id);
     }
 

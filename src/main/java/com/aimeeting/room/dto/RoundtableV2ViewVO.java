@@ -13,6 +13,11 @@ public class RoundtableV2ViewVO {
     private JSONObject outcomeQuestion;
     private JSONArray facts = new JSONArray();
     private JSONArray answers = new JSONArray();
+    private JSONArray peerReviews = new JSONArray();
+    private JSONArray peerResponses = new JSONArray();
+    private JSONArray peerReestimates = new JSONArray();
+    private JSONArray critiqueLedger = new JSONArray();
+    private JSONArray targetClasses = new JSONArray();
     /** Program-chosen disputes, pairs and red-team target for the cross-examination. */
     private JSONObject agenda;
     private JSONArray crossExams = new JSONArray();

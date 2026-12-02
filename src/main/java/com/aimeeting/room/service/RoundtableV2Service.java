@@ -1068,6 +1068,9 @@ public class RoundtableV2Service {
             else if (CARD_GATE.equals(record.getKind())) view.setCardGate(JSON.parseObject(record.getPayload()));
             else if (FACT_BASE.equals(record.getKind())) view.setFacts(JSON.parseArray(record.getPayload()));
             else if (ANSWER.equals(record.getKind())) view.getAnswers().add(JSON.parseObject(record.getPayload()));
+            else if (record.getKind().matches("PEER_REVIEW_[ME]\\d+")) view.getPeerReviews().add(JSON.parseObject(record.getPayload()));
+            else if (CruxPeerDiscussion.RESPONSE.equals(record.getKind())) view.getPeerResponses().add(JSON.parseObject(record.getPayload()));
+            else if (CruxPeerDiscussion.ESTIMATE.equals(record.getKind())) view.getPeerReestimates().add(JSON.parseObject(record.getPayload()));
             else if (RESULT.equals(record.getKind())) view.setResult(JSON.parseObject(record.getPayload()));
             else if (AGENDA.equals(record.getKind())) view.setAgenda(JSON.parseObject(record.getPayload()));
             else if (record.getKind().startsWith(SECOND_CROSS_EXAM)) view.getSecondCrossExams().add(JSON.parseObject(record.getPayload()));
@@ -1094,6 +1097,16 @@ public class RoundtableV2Service {
         }
         if (view.getCardGate() != null) {
             view.getCardGate().put("pending", cardConfirmationPending(view.getCardGate(), view.getIssueCard()));
+        }
+        for (AiMeetingV2Record record : stored) {
+            String kind = record.getKind();
+            if (!kind.startsWith("PEER_") || !kind.endsWith("_ERROR")) continue;
+            String stageKind = kind.substring(0, kind.length() - "_ERROR".length());
+            if (recordMapper.selectOne(meetingId, stageKind, record.getMemberId()) != null) continue;
+            JSONObject failure = JSON.parseObject(record.getPayload());
+            if (stageKind.startsWith(CruxPeerDiscussion.REVIEW)) view.getPeerReviews().add(failure);
+            else if (CruxPeerDiscussion.RESPONSE.equals(stageKind)) view.getPeerResponses().add(failure);
+            else if (CruxPeerDiscussion.ESTIMATE.equals(stageKind)) view.getPeerReestimates().add(failure);
         }
         // Finished records win over live snapshots, then checkpoints recover any remaining members.
         Set<Long> shown = new HashSet<>();
@@ -1127,6 +1140,7 @@ public class RoundtableV2Service {
         if (view.getTopUp() != null && view.getTopUp().getJSONArray("added") != null) {
             view.getTopUp().put("added", withChallengeChecks(view.getTopUp().getJSONArray("added"), checks, view.getInterventions()));
         }
+        CruxPeerDiscussion.project(meetingId, view);
         return view;
     }
 
@@ -1225,8 +1239,13 @@ public class RoundtableV2Service {
     }
 
     public void enableCruxMode(Long meetingId) {
+        enableCruxMode(meetingId, List.of());
+    }
+
+    public void enableCruxMode(Long meetingId, List<String> externalReviewerModelTypes) {
         JSONObject mode = new JSONObject(true);
         mode.put("discussionMode", "CRUX");
+        mode.put("externalReviewerModelTypes", externalReviewerModelTypes == null ? List.of() : externalReviewerModelTypes);
         save(meetingId, MEETING_MODE, MEETING_LEVEL, 0L, mode);
     }
 
@@ -2108,6 +2127,7 @@ public class RoundtableV2Service {
         JSONObject stored = loadObject(meetingId, ANSWER, member.getId());
         if (stored != null) return stored;
         facts = currentFacts(meetingId, facts);
+        facts = save(meetingId, "CRUX_FACTS", member.getId(), epoch, facts);
         Set<String> visible = factIds(facts);
         JSONObject outcome = outcomeOf(card);
         String system = memberSystem(member) + "你独立预测结果题，看不到其他议员的观点。请用分节中文作答。";
@@ -2147,6 +2167,264 @@ public class RoundtableV2Service {
         return save(meetingId, ANSWER, member.getId(), epoch, record);
     }
 
+    private JSONArray peerDiscussion(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
+                                     List<AiMeetingMember> members) {
+        JSONObject mode = loadObject(meetingId, MEETING_MODE, MEETING_LEVEL);
+        JSONArray external = mode == null ? null : mode.getJSONArray("externalReviewerModelTypes");
+        JSONArray reviews = new JSONArray();
+        JSONObject outcome = outcomeOf(card);
+        for (int a = 0; a < members.size(); a++) {
+            AiMeetingMember author = members.get(a);
+            JSONObject answer = loadObject(meetingId, ANSWER, author.getId());
+            if (answer.getBooleanValue("skipped")) continue;
+            JSONArray facts = peerFacts(meetingId, author, shared, pool);
+            String prompt = CruxPeerDiscussion.reviewPrompt(answer, outcome, cruxCardAndFacts(card, facts));
+            int count = members.size() <= 3 ? members.size() - 1 : 2;
+            for (int offset = 1; offset <= count; offset++) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                int reviewerIndex = (a + offset) % members.size();
+                AiMeetingMember reviewer = members.get(reviewerIndex);
+                reviews.add(peerReview(meetingId, epoch, CruxPeerDiscussion.REVIEW + "M" + reviewerIndex, author,
+                        reviewer.getId(), reviewer.getModelType(), reviewer.getMemberName(), memberSystem(reviewer), prompt, answer));
+            }
+            for (int e = 0; external != null && e < external.size(); e++) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                reviews.add(peerReview(meetingId, epoch, CruxPeerDiscussion.REVIEW + "E" + e, author,
+                        null, external.getString(e), "独立审查员", "你是独立审查员，不是议员。请独立核对事实与推理，明确不确定性。", prompt, answer));
+            }
+        }
+        JSONArray responses = new JSONArray();
+        for (AiMeetingMember author : members) {
+            if (activeRoom(meetingId, epoch) == null) return null;
+            JSONObject answer = loadObject(meetingId, ANSWER, author.getId());
+            if (answer.getBooleanValue("skipped")) continue;
+            JSONArray opinions = CruxPeerDiscussion.opinions(meetingId, author.getId(), reviews);
+            if (opinions.isEmpty()) continue;
+            JSONObject response = loadObject(meetingId, CruxPeerDiscussion.RESPONSE, author.getId());
+            if (response == null) {
+                JSONArray facts = peerFacts(meetingId, author, shared, pool);
+                JSONObject record = peerAuthor(author);
+                record.put("opinions", opinions);
+                response = peerStage(meetingId, epoch, CruxPeerDiscussion.RESPONSE, author.getId(), author.getId(),
+                        MeetingCallContext.CRUX_PEER_RESPONSE, author.getModelType(), author.getMemberName(), memberSystem(author),
+                        CruxPeerDiscussion.responsePrompt(answer, outcome, opinions, cruxCardAndFacts(card, facts)), record,
+                        raw -> CruxPeerParser.response(raw, opinions, factIds(facts)), value -> null);
+                if (response == null) return null;
+                if (response.getBooleanValue("failed")) {
+                    JSONArray unanswered = new JSONArray();
+                    for (Object raw : opinions) {
+                        JSONObject item = new JSONObject(true);
+                        item.put("number", ((JSONObject) raw).get("number"));
+                        item.put("response", "未回应");
+                        unanswered.add(item);
+                    }
+                    response.put("items", unanswered);
+                }
+                response = save(meetingId, CruxPeerDiscussion.RESPONSE, author.getId(), epoch, response);
+            }
+            responses.add(response);
+        }
+        JSONArray estimates = new JSONArray();
+        for (AiMeetingMember author : members) {
+            if (activeRoom(meetingId, epoch) == null) return null;
+            JSONObject answer = loadObject(meetingId, ANSWER, author.getId());
+            if (answer.getBooleanValue("skipped")) continue;
+            JSONObject estimate = loadObject(meetingId, CruxPeerDiscussion.ESTIMATE, author.getId());
+            if (estimate == null) {
+                JSONObject response = CruxPeerDiscussion.byAuthor(responses, author.getId());
+                if (response == null) {
+                    estimate = peerAuthor(author);
+                    estimate.put("reason", "无意见，沿用盲答");
+                    estimate.put("answers", answer.getJSONArray("answers"));
+                    estimate.put("influences", new JSONArray());
+                } else {
+                    JSONArray facts = peerFacts(meetingId, author, shared, pool);
+                    estimate = peerStage(meetingId, epoch, CruxPeerDiscussion.ESTIMATE, author.getId(), author.getId(),
+                            MeetingCallContext.CRUX_PEER_REESTIMATE, author.getModelType(), author.getMemberName(), memberSystem(author),
+                            CruxPeerDiscussion.estimatePrompt(answer, outcome, response, cruxCardAndFacts(card, facts)), peerAuthor(author),
+                            raw -> CruxPeerParser.estimate(raw, outcome, response.getJSONArray("items"), factIds(facts)),
+                            value -> peerResidual(outcome, answer, value));
+                    if (estimate == null) return null;
+                    boolean fallback = estimate.getBooleanValue("failed");
+                    estimate.put("fallback", fallback);
+                    if (fallback) {
+                        estimate.put("answers", answer.getJSONArray("answers"));
+                        estimate.put("influences", new JSONArray());
+                    }
+                }
+                estimate = save(meetingId, CruxPeerDiscussion.ESTIMATE, author.getId(), epoch, estimate);
+            }
+            estimates.add(estimate);
+        }
+        return estimates;
+    }
+
+    private JSONObject peerReview(Long meetingId, Long epoch, String kind, AiMeetingMember author, Long reviewerId,
+                                  String model, String who, String system, String prompt, JSONObject answer) {
+        JSONObject stored = loadObject(meetingId, kind, author.getId());
+        if (stored != null) return stored;
+        JSONObject record = peerAuthor(author);
+        record.put("reviewerMemberId", reviewerId);
+        record.put("reviewerModel", model);
+        try {
+            record = peerStage(meetingId, epoch, kind, author.getId(), reviewerId, MeetingCallContext.CRUX_PEER_REVIEW,
+                    model, who, system, prompt, record, raw -> CruxPeerParser.review(raw, CruxPeerDiscussion.targets(answer)), value -> null);
+            if (record == null) return null;
+        } catch (ModelUnavailable failure) {
+            if (reviewerId != null) throw failure;
+            record = loadObject(meetingId, kind + "_ERROR", author.getId());
+        }
+        return save(meetingId, kind, author.getId(), epoch, record);
+    }
+
+    private JSONArray peerFacts(Long meetingId, AiMeetingMember author, JSONArray shared, JSONArray pool) {
+        AiMeetingV2Record snapshot = recordMapper.selectOne(meetingId, "CRUX_FACTS", author.getId());
+        if (snapshot != null) return JSON.parseArray(snapshot.getPayload());
+        JSONObject research = loadObject(meetingId, RESEARCH, author.getId());
+        return currentFacts(meetingId, research == null ? shared : visibleFacts(shared, pool, research));
+    }
+
+    private static JSONObject peerAuthor(AiMeetingMember author) {
+        JSONObject record = new JSONObject(true);
+        record.put("authorId", author.getId());
+        return record;
+    }
+
+    /** Persist input and each returned attempt before parsing, so an interrupted rewrite never repeats a reply. */
+    private JSONObject peerStage(Long meetingId, Long epoch, String kind, long ownerId, Long callerId, String stage,
+                                 String model, String who, String system, String prompt, JSONObject metadata,
+                                 java.util.function.Function<String, CruxPeerParser.Parsed> parser,
+                                 java.util.function.Function<JSONObject, String> consistency) {
+        try {
+            return peerStageAttempts(meetingId, epoch, kind, ownerId, callerId, stage, model, who, system, prompt, metadata, parser, consistency);
+        } catch (ModelUnavailable failure) {
+            JSONObject record = JSON.parseObject(metadata.toJSONString());
+            record.put("failed", true);
+            record.put("stage", stage);
+            record.put("reason", failure.getMessage());
+            record.put("items", new JSONArray());
+            JSONObject first = loadObject(meetingId, kind + "_CALL", ownerId);
+            if (first != null) record.put("rawText", first.getString("rawText"));
+            AiMeetingV2Record previous = recordMapper.selectOne(meetingId, kind + "_ERROR", ownerId);
+            if (previous == null) save(meetingId, kind + "_ERROR", ownerId, epoch, record);
+            else recordMapper.updatePayload(previous.getId(), record.toJSONString());
+            throw failure;
+        }
+    }
+
+    private JSONObject peerStageAttempts(Long meetingId, Long epoch, String kind, long ownerId, Long callerId, String stage,
+                                         String model, String who, String system, String prompt, JSONObject metadata,
+                                         java.util.function.Function<String, CruxPeerParser.Parsed> parser,
+                                         java.util.function.Function<JSONObject, String> consistency) {
+        JSONObject input = loadObject(meetingId, kind + "_INPUT", ownerId);
+        if (input == null) {
+            input = new JSONObject(true);
+            input.put("model", model);
+            input.put("system", system);
+            input.put("prompt", prompt);
+            input.put("record", metadata);
+            input = save(meetingId, kind + "_INPUT", ownerId, epoch, input);
+        }
+        JSONObject first = peerAttempt(meetingId, epoch, kind + "_CALL", ownerId, callerId, stage, who, input, null);
+        CruxPeerParser.Parsed parsed = parser.apply(first.getString("rawText"));
+        String problem = parsed.error == null ? consistency.apply(parsed.value) : parsed.error;
+        JSONObject accepted = first;
+        JSONObject rewrite = null;
+        CruxPeerParser.Parsed firstParsed = parsed;
+        String rewriteError = null;
+        if (problem != null) {
+            if (activeRoom(meetingId, epoch) == null) return null;
+            JSONObject correction = JSON.parseObject(input.toJSONString());
+            correction.put("prompt", input.getString("prompt") + "\n\n【上一版需要重写】" + problem
+                    + "。请按要求重写完整分节中文作答。\n上一版原文：\n" + first.getString("rawText"));
+            rewrite = peerAttempt(meetingId, epoch, kind + "_FIX", ownerId, callerId, stage + "-rewrite", who, correction, first.getLong("callId"));
+            parsed = parser.apply(rewrite.getString("rawText"));
+            accepted = rewrite;
+            if (parsed.error != null && firstParsed.error == null) {
+                rewriteError = parsed.error;
+                parsed = firstParsed;
+                accepted = first;
+            }
+        }
+        JSONObject record = JSON.parseObject(input.getJSONObject("record").toJSONString());
+        record.putAll(parsed.value);
+        record.put("rawText", accepted.getString("rawText"));
+        record.put("failed", parsed.error != null);
+        if (rewrite != null) {
+            record.put("firstRawReply", first.getString("rawText"));
+            record.put("rewriteRawReply", rewrite.getString("rawText"));
+            record.put("rewriteReason", problem);
+        }
+        if (parsed.error != null) record.put("reason", "重写后仍不合格：" + parsed.error);
+        else {
+            String residual = consistency.apply(parsed.value);
+            if (residual != null) {
+                record.put("unexplainedOutcome", List.of("OUTCOME"));
+                record.put("reason", "未说明理由：" + residual + (rewriteError == null ? "" : "；重写解析失败：" + rewriteError));
+            }
+        }
+        return record;
+    }
+
+    private JSONObject peerAttempt(Long meetingId, Long epoch, String kind, long ownerId, Long callerId, String stage,
+                                   String who, JSONObject input, Long parentCallId) {
+        JSONObject saved = loadObject(meetingId, kind, ownerId);
+        if (saved != null) return saved;
+        if (modelCallService != null) {
+            for (AiMeetingV2ModelCall previous : modelCallService.modelCalls(meetingId, callerId, stage)) {
+                if ("ok".equals(previous.getStatus()) && Objects.equals(callerId, previous.getMemberId())
+                        && Objects.equals(input.getString("model"), previous.getModel())
+                        && Objects.equals(input.getString("system"), previous.getSystemText())
+                        && Objects.equals(input.getString("prompt"), previous.getPromptText())) {
+                    JSONObject recovered = new JSONObject(true);
+                    recovered.put("rawText", previous.getRawReply());
+                    recovered.put("callId", previous.getId());
+                    return save(meetingId, kind, ownerId, epoch, recovered);
+                }
+            }
+        }
+        if (parentCallId != null && modelCallService != null) modelCallService.continueFrom(parentCallId);
+        String raw;
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(meetingId, 1, callerId, stage)) {
+            raw = call(input.getString("model"), who, input.getString("system"), input.getString("prompt"), parentCallId != null);
+        }
+        JSONObject attempt = new JSONObject(true);
+        attempt.put("rawText", raw);
+        if (modelCallService != null) {
+            List<AiMeetingV2ModelCall> calls = modelCallService.modelCalls(meetingId, callerId, stage);
+            if (!calls.isEmpty()) attempt.put("callId", calls.get(calls.size() - 1).getId());
+        }
+        return save(meetingId, kind, ownerId, epoch, attempt);
+    }
+
+    private static String peerResidual(JSONObject outcome, JSONObject blind, JSONObject estimate) {
+        JSONObject before = blind.getJSONArray("answers").getJSONObject(0).getJSONObject("probabilities");
+        JSONObject after = estimate.getJSONArray("answers").getJSONObject(0).getJSONObject("probabilities");
+        List<String> problems = new ArrayList<>();
+        for (Object raw : outcome.getJSONArray("options")) {
+            JSONObject bin = (JSONObject) raw;
+            String id = bin.getString("id");
+            double declared = 0;
+            for (Object item : estimate.getJSONArray("influences")) declared += ((JSONObject) item).getJSONObject("changes").getDoubleValue(id);
+            double residual = (after.getDoubleValue(id) - before.getDoubleValue(id)) * 100 - declared;
+            if (Math.abs(residual) >= OUTCOME_MOVE_NEEDS_REASON_PP - 1e-9) {
+                problems.add(bin.getString("label") + " 的变化未加总一致，残差 " + java.math.BigDecimal.valueOf(residual).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() + " 个百分点");
+            }
+        }
+        return problems.isEmpty() ? null : String.join("；", problems);
+    }
+
+    private static double maxCumulativeGap(JSONObject outcome, JSONArray answers) {
+        List<JSONObject> valid = answeredOnly(answers);
+        double largest = 0;
+        for (int a = 0; a < valid.size(); a++) for (int b = a + 1; b < valid.size(); b++) {
+            JSONObject first = valid.get(a).getJSONArray("answers").getJSONObject(0).getJSONObject("probabilities");
+            JSONObject second = valid.get(b).getJSONArray("answers").getJSONObject(0).getJSONObject("probabilities");
+            largest = Math.max(largest, cumulativeShiftPp(outcome, first, second));
+        }
+        return largest;
+    }
+
     /** Shadow votes are private checkpoints and never enter deliberation or consensus calculations. */
     private JSONObject shadowVote(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
         JSONObject stored = loadObject(meetingId, CARD_ANSWER, member.getId());
@@ -2181,7 +2459,7 @@ public class RoundtableV2Service {
         return save(meetingId, CARD_ANSWER, member.getId(), epoch, record);
     }
 
-    /** Slice 1 finishes with the blind pool even when no driver disagreements exist. */
+    /** Shadow votes precede peer reasoning review; only final outcomes enter the final pool. */
     private void finishCrux(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
                             List<AiMeetingMember> members, JSONArray answers) {
         JSONArray votes = new JSONArray();
@@ -2194,7 +2472,21 @@ public class RoundtableV2Service {
         if (activeRoom(meetingId, epoch) == null) return;
         JSONObject result = loadObject(meetingId, RESULT, MEETING_LEVEL);
         if (result == null) {
-            result = summarize(outcomeCard(card), answers);
+            JSONArray estimates = peerDiscussion(meetingId, epoch, card, shared, pool, members);
+            if (estimates == null || activeRoom(meetingId, epoch) == null) return;
+            JSONArray finalAnswers = new JSONArray();
+            for (Object raw : answers) {
+                JSONObject blind = (JSONObject) raw;
+                JSONObject estimate = CruxPeerDiscussion.byAuthor(estimates, blind.getLongValue("memberId"));
+                JSONObject finalAnswer = JSON.parseObject(blind.toJSONString());
+                if (estimate != null) finalAnswer.put("answers", estimate.getJSONArray("answers"));
+                finalAnswers.add(finalAnswer);
+            }
+            result = summarize(outcomeCard(card), finalAnswers);
+            result.put("blindOutcome", summarize(outcomeCard(card), answers).get("outcome"));
+            result.put("finalOutcome", result.get("outcome"));
+            result.put("blindMaxCumulativeGapPp", maxCumulativeGap(outcomeOf(card), answers));
+            result.put("finalMaxCumulativeGapPp", maxCumulativeGap(outcomeOf(card), finalAnswers));
             JSONArray drivers = new JSONArray();
             for (JSONObject answer : answeredOnly(answers)) {
                 for (Object raw : answer.getJSONArray("drivers")) {

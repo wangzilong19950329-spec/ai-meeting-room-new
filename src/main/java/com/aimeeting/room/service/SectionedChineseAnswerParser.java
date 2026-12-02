@@ -121,7 +121,7 @@ final class SectionedChineseAnswerParser {
         return new Parsed(answers, new JSONArray(), errors);
     }
 
-    private static JSONObject probabilities(String text, JSONObject outcome, List<String> errors) {
+    static JSONObject probabilities(String text, JSONObject outcome, List<String> errors) {
         Map<String, Double> values = new LinkedHashMap<>();
         Matcher matcher = PERCENT.matcher(text);
         while (matcher.find()) {
@@ -156,7 +156,7 @@ final class SectionedChineseAnswerParser {
                 .replace('－', '–').replace('-', '–').replace("%–", "–");
     }
 
-    private static JSONArray reasons(String text, List<String> ids) {
+    static JSONArray reasons(String text, List<String> ids) {
         JSONObject reason = new JSONObject(true);
         reason.put("text", text);
         reason.put("factIds", ids);
@@ -166,11 +166,11 @@ final class SectionedChineseAnswerParser {
         return reasons;
     }
 
-    private static void require(Map<String, String> fields, String field, String subject, List<String> errors) {
+    static void require(Map<String, String> fields, String field, String subject, List<String> errors) {
         if (!fields.containsKey(field) || fields.get(field).isBlank()) errors.add(subject + " 缺少" + field);
     }
 
-    private static List<String> factIds(String text) {
+    static List<String> factIds(String text) {
         Set<String> ids = new LinkedHashSet<>();
         Matcher matcher = FACT.matcher(text == null ? "" : text);
         while (matcher.find()) ids.add(matcher.group(1) + "-" + matcher.group(2));
@@ -178,8 +178,12 @@ final class SectionedChineseAnswerParser {
     }
 
     private static Map<String, String> fields(String body, String subject, List<String> errors) {
+        return fields(body, subject, errors, FIELD);
+    }
+
+    static Map<String, String> fields(String body, String subject, List<String> errors, Pattern pattern) {
         Map<String, String> fields = new LinkedHashMap<>();
-        Matcher matcher = FIELD.matcher(body);
+        Matcher matcher = pattern.matcher(body);
         String previous = null;
         int start = 0;
         while (matcher.find()) {
@@ -193,7 +197,7 @@ final class SectionedChineseAnswerParser {
         return fields;
     }
 
-    private static List<Section> sections(String reply) {
+    static List<Section> sections(String reply) {
         String text = reply == null ? "" : reply;
         List<Section> sections = new ArrayList<>();
         Matcher matcher = HEADING.matcher(text);
@@ -221,7 +225,7 @@ final class SectionedChineseAnswerParser {
         }
     }
 
-    private static final class Section {
+    static final class Section {
         final String heading;
         final String firstLine;
         String body;
