@@ -259,9 +259,56 @@ class SourceQuoteCheckTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"3-3/4, 3.75", "3-1/2, 3.5"})
+    @CsvSource({"3-3/4, 3.75", "3-1/2, 3.5", "3 3/4, 3.75", "2-1/4, 2.25",
+            "3\u20103/4, 3.75", "3\u20113/4, 3.75", "3\u20123/4, 3.75", "3\u20133/4, 3.75",
+            "3\u20143/4, 3.75", "3\u20153/4, 3.75", "3\u22123/4, 3.75", "3\u20111/2, 3.5", "2\u20111/4, 2.25"})
     void aMixedFractionIsOneValueRatherThanARange(String text, double expected) {
         assertEquals(List.of(expected), SourceQuoteCheck.values(text));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"-", "\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2015", "\u2212"})
+    void aQuotedMixedFractionSupportsTheDecimalClaim(String separator) {
+        String quote = "target range for the federal funds rate at 3" + separator + "1/2 to 3" + separator + "3/4 percent";
+        List<Double> numbers = SourceQuoteCheck.numbers(quote);
+        SourceQuoteCheck.Result result = SourceQuoteCheck.verify("【当日】【市场】截至2026-07-29，联邦基金利率上限是多少？", ASOF,
+                direct("3.75", "%", "2026-07-29", "P1", quote), List.of(page("P1", "2026-07-29", quote)));
+
+        assertAll(
+                () -> assertTrue(numbers.containsAll(List.of(3.5, 3.75)), numbers.toString()),
+                () -> assertEquals(SourceQuoteCheck.VERIFIED, result.status, result.problems.toString()),
+                () -> assertTrue(result.hints.isEmpty(), result.hints.toString()));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"3.5-4, 3.5, 4.0", "3\u20134, 3.0, 4.0", "3\u20114, 3.0, 4.0"})
+    void plainNumberRangesKeepBothEndpoints(String text, double first, double last) {
+        assertEquals(List.of(first, last), SourceQuoteCheck.values(text));
+    }
+
+    @Test
+    void aUnicodeMinusKeepsItsCurrentUnsignedReading() {
+        assertAll(
+                () -> assertEquals(List.of(3.5), SourceQuoteCheck.values("\u22123.5")),
+                () -> assertEquals(List.of(3.5), SourceQuoteCheck.numbers("\u22123.5")));
+    }
+
+    @Test
+    void standaloneFractionsAfterSpacesAndDecimalsKeepTheirCurrentReading() {
+        assertAll(
+                () -> assertEquals(List.of(3.0, 4.0), SourceQuoteCheck.values(" 3/4")),
+                () -> assertEquals(List.of(0.5, 3.0, 4.0), SourceQuoteCheck.values("0.5 3/4")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"3-1/2 to 3-3/4", "3 1/2 to 3 3/4", "3\u20111/2 to 3\u20113/4"})
+    void mixedFractionSlashesDoNotNameAMonthAndDay(String range) {
+        String quote = "target range for the federal funds rate at " + range + " percent";
+        assertAll(
+                () -> assertEquals(List.of(), SourceQuoteCheck.findDates(quote, "2026-07-29")),
+                () -> assertEquals(List.of("2026-07-29"),
+                        SourceQuoteCheck.findDates("July 29, 2026: " + quote, "2026-07-29")),
+                () -> assertTrue(SourceQuoteCheck.dateBacked("2026-07-29", quote, page("P1", "2026-07-29", quote))));
     }
 
     @Test

@@ -18,6 +18,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.IOException;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -66,6 +67,29 @@ class CodexSourceVerifierTest {
         String prompt = sent.getJSONArray("messages").toJSONString();
         assertTrue(prompt.contains("海外销量 本月 71,256 辆"), "the reading sees the fetched source itself: " + prompt);
         assertTrue(prompt.contains("比亚迪2026年9月新能源汽车销量为463,561辆"), prompt);
+    }
+
+    @Test
+    void aUnicodeMixedFractionInTheSourceDoesNotRaiseAMissingClaimNumberDoubt() {
+        String source = "https://example.org/fed-decision";
+        String quote = "联邦基金利率上限为3\u20113/4%。";
+        String statement = "联邦基金利率上限为3.75%";
+        FakeCodex codex = new FakeCodex(List.of(response(
+                reply("VERIFIED", statement, quote, source, "2026-07-29"), source).toJSONString()));
+        codex.readings = List.of(reading("SUPPORTED", quote, "原文利率上限与资料一致"));
+        JSONObject fact = claim(statement);
+        fact.put("question", "联邦基金利率上限是多少？");
+
+        JSONObject verdict = verifier(codex, quote).check("2026-12-01", fact);
+
+        assertAll(
+                () -> assertEquals(CodexSourceVerifier.VERIFIED, verdict.getString("status"), verdict.toJSONString()),
+                () -> assertEquals(statement, verdict.getString("statement")),
+                () -> assertEquals(quote, verdict.getString("quote")),
+                () -> assertNull(verdict.getString("reason")),
+                () -> assertTrue(verdict.getJSONArray("numberDoubts") == null || verdict.getJSONArray("numberDoubts").isEmpty(),
+                        verdict.toJSONString()),
+                () -> assertEquals(1, codex.readingBodies.size(), "a matching fraction needs no numerical recheck"));
     }
 
     // ---- acceptance 2: only the reading can contradict; number doubts get one recheck ----

@@ -88,7 +88,7 @@ final class SourceNumberCheck {
         Quantities out = new Quantities();
         if (text == null) return out;
         String plain = DATES.matcher(Normalizer.normalize(text, Normalizer.Form.NFKC)).replaceAll(" ");
-        Matcher m = QUANTITY.matcher(plain);
+        Matcher m = QUANTITY.matcher(SourceQuoteCheck.expandMixedFractions(plain));
         while (m.find()) {
             double value;
             try {

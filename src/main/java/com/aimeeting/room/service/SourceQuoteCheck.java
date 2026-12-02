@@ -33,7 +33,7 @@ final class SourceQuoteCheck {
             "(?<![\\d.,])-?\\d{1,3}(?:,\\d{3})+(?!\\d)(?:\\.\\d+)?|(?<![\\d.,])-?\\d+(?:[.,]\\d+)?");
     private static final Pattern THOUSANDS = Pattern.compile("-?\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?");
     private static final Pattern FRACTION = Pattern.compile(
-            "(?<![\\d.])(\\d+)[- ](\\d)/(\\d)(?![\\d/])|(?<![\\d.])(\\d+)\\s?(\\d)⁄(\\d)");
+            "(?<![\\d.])(\\d+)[- \u2010-\u2015\u2212](\\d)/(\\d)(?![\\d/])|(?<![\\d.])(\\d+)\\s?(\\d)⁄(\\d)");
     private static final Pattern FIELD_DATE = Pattern.compile("(\\d{4})[-/年.](\\d{1,2})[-/月.](\\d{1,2})");
     private static final Pattern TARGET = Pattern.compile("截至(\\d{4}-\\d{2}-\\d{2})");
     /** The type the question was asked as; 截至 means "on that day" only for a day's level or a change. */
@@ -406,9 +406,9 @@ final class SourceQuoteCheck {
         return false;
     }
 
-    /** Mixed fractions are one value; a hyphen between decimals separates a range. */
-    static List<Double> values(String value) {
-        Matcher fraction = FRACTION.matcher(nfkc(value));
+    /** Expands mixed fractions in normalized text before numbers and their units are read. */
+    static String expandMixedFractions(String normalized) {
+        Matcher fraction = FRACTION.matcher(normalized);
         StringBuffer expanded = new StringBuffer();
         while (fraction.find()) {
             int base = fraction.group(1) != null ? 1 : 4;
@@ -417,7 +417,12 @@ final class SourceQuoteCheck {
             fraction.appendReplacement(expanded, Double.toString(number));
         }
         fraction.appendTail(expanded);
-        String s = expanded.toString().replace(",", "").replaceAll("(?<=\\d)\\s*[-–~至到]\\s*(?=\\d)", " | ");
+        return expanded.toString();
+    }
+
+    /** Mixed fractions are one value; a hyphen between decimals separates a range. */
+    static List<Double> values(String value) {
+        String s = expandMixedFractions(nfkc(value)).replace(",", "").replaceAll("(?<=\\d)\\s*[-–~至到]\\s*(?=\\d)", " | ");
         List<Double> values = new ArrayList<>();
         Matcher m = Pattern.compile("-?\\d+(?:\\.\\d+)?").matcher(s);
         while (m.find()) values.add(Double.parseDouble(m.group()));

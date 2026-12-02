@@ -614,6 +614,67 @@ class ApiEvidenceSearchReviewTest {
         }
     }
 
+    @ParameterizedTest(name = "Fed source uses decimals: {0}")
+    @ValueSource(booleans = {false, true})
+    void aReviewersUnicodeMixedFractionProducesNoFalseFedDoubt(boolean decimalQuote) {
+        JSONObject packet = replayFedWithUnicodeReviewer("25", decimalQuote);
+        JSONObject review = side(packet, "B").getJSONObject("review");
+        List<String> hints = review.getJSONArray("hints").toJavaList(String.class);
+
+        assertAll(
+                () -> assertReviewed(packet, "CONFIRM"),
+                () -> assertFact(packet, "25"),
+                () -> assertEquals("VERIFIED", review.getString("status")),
+                () -> assertTrue(review.getJSONArray("problems").isEmpty()),
+                () -> assertTrue(hints.isEmpty(), hints.toString()),
+                () -> assertFalse(hints.toString().contains("按 difference_bp 计算得"), hints.toString()),
+                () -> assertFalse(hints.toString().contains("组件 1 的数字 3.0"), hints.toString()),
+                () -> assertEquals(Boolean.TRUE, review.getBoolean("numericAgreement")),
+                () -> assertEquals(Boolean.TRUE, packet.getJSONObject("audit").getBoolean("numericAgreement")));
+    }
+
+    @ParameterizedTest(name = "wrong Fed review, source uses decimals: {0}")
+    @ValueSource(booleans = {false, true})
+    void aWrongFedReviewStillReportsTheTwentyFiveBasisPointCalculation(boolean decimalQuote) {
+        JSONObject packet = replayFedWithUnicodeReviewer("50", decimalQuote);
+        JSONObject review = side(packet, "B").getJSONObject("review");
+        List<String> hints = review.getJSONArray("hints").toJavaList(String.class);
+
+        assertAll(
+                () -> assertReviewed(packet, "CONFIRM"),
+                () -> assertFact(packet, "25"),
+                () -> assertEquals("VERIFIED", review.getString("status")),
+                () -> assertTrue(review.getJSONArray("problems").isEmpty()),
+                () -> assertEquals(List.of("答案 50 按 difference_bp 计算得 25.0000，与声明数值不同"), hints),
+                () -> assertEquals(Boolean.FALSE, review.getBoolean("numericAgreement")),
+                () -> assertEquals("50", packet.getJSONArray("claims").getJSONObject(0).getString("reviewValue")));
+    }
+
+    private JSONObject replayFedWithUnicodeReviewer(String declaredValue, boolean decimalQuote) {
+        List<SourceQuoteCheck.Page> firstPages = fedPages("a", decimalQuote);
+        JSONObject candidate = EvidenceDoubtFixture.fed();
+        for (int i = 0; i < firstPages.size(); i++) {
+            candidate.getJSONArray("components").getJSONObject(i).put("quote", firstPages.get(i).content);
+        }
+        JSONObject reviewed = JSON.parseObject(candidate.toJSONString());
+        reviewed.getJSONArray("components").getJSONObject(0).put("value", "3\u20113/4");
+        reviewed.getJSONObject("answer").put("value", declaredValue);
+        reviewed.getJSONObject("answer").put("statement", "联邦基金利率上限变化" + declaredValue + "基点");
+        api.confirm(reviewed);
+
+        return api.search.replay("fed-unicode-review", "【区间】【市场】两次决议利率上限变化多少基点？", AS_OF,
+                candidate, firstPages, candidate, fedPages("b", decimalQuote), 10_000);
+    }
+
+    private List<SourceQuoteCheck.Page> fedPages(String side, boolean decimalQuote) {
+        if (!decimalQuote) return EvidenceDoubtFixture.fedPages(api.pageUrl(side));
+        return List.of(
+                new SourceQuoteCheck.Page("P1", api.pageUrl(side) + "/july", "2026-07-29",
+                        "federal funds rate at 3.5 to 3.75 percent"),
+                new SourceQuoteCheck.Page("P2", api.pageUrl(side) + "/october", "2026-10-28",
+                        "federal funds rate at 3.75 to 4 percent"));
+    }
+
     @Test
     void meeting105CsvShareCountReachesReview() {
         JSONObject answer = direct("169333241", "股", "2026-11-20", EvidenceDoubtFixture.CSV);

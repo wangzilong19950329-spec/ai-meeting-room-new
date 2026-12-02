@@ -1,12 +1,28 @@
 package com.aimeeting.room.service;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Amounts are compared after unit conversion; a value off by a power of ten is the error models keep missing. */
 class SourceNumberCheckTest {
+
+    @ParameterizedTest
+    @CsvSource({"3.75, 3\u20113/4", "3\u20113/4, 3.75"})
+    void aUnicodeMixedFractionAndADecimalDescribeTheSamePercentage(String claimed, String quoted) {
+        String claim = "联邦基金利率上限为" + claimed + "%";
+        String quote = "联邦基金利率上限为" + quoted + "%";
+
+        SourceNumberCheck.Result result = SourceNumberCheck.check(claim, quote, quote);
+
+        assertAll(
+                () -> assertTrue(result.absent.isEmpty(), result.absent.toString()),
+                () -> assertTrue(result.mismatches.isEmpty(), result.mismatches.toString()));
+    }
 
     @Test
     void aTotalTenTimesSmallerThanTheSourceIsAMismatch() {
