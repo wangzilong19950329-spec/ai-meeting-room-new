@@ -50,7 +50,7 @@
           <el-progress :percentage="progressPct" :stroke-width="5" striped striped-flow status="striped" />
         </div>
 
-        <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
+        <Teleport :key="`v2-other-${isLegacyV2Report}`" defer to="#v2-report-other" :disabled="!isLegacyV2Report">
         <div v-if="meeting.finalConclusion" class="final-conclusion-card">
           <div class="final-conclusion-head">
             <el-icon color="#67c23a"><CircleCheckFilled /></el-icon>
@@ -65,6 +65,8 @@
       </el-card>
 
       <template v-if="isRoundtableV2">
+        <RoundtableV2CruxPage :v2="roundtableV2" :meeting="meeting" :model-calls="roundtableV2ModelCalls" :model-names="modelNames"
+          :calls-loading="modelCallsLoading" :calls-error="modelCallsError" @retry-calls="loadRoundtableV2ModelCalls">
         <RoundtableV2Report v-if="isV2Report && roundtableV2Report" :report="roundtableV2Report" :view="roundtableV2View" :ledger="rejectedLedger"
           :intervene-loading="interveneLoading" :intervene-error="interveneError" :intervene-version="interveneVersion" @intervene="handleIntervene"
           :members="meeting.members || []" :solo-loading="soloLoading" :solo-error="soloError" @request-solo="handleRequestSolo"
@@ -88,9 +90,10 @@
           :review-loading="reviewLoading" :review-error="reviewError" @review="handleReview" />
         </details>
         </template>
+        </RoundtableV2CruxPage>
       </template>
 
-      <el-row v-if="!isV2Report" :gutter="16">
+      <el-row v-if="!isV2Report && !isCruxPage" :gutter="16">
 
         <!-- 左：聊天室主体（流程模板模式下隐藏讨论过程） -->
         <el-col v-if="!isWorkflowTemplateMode" :xs="24" :md="24" :lg="17">
@@ -613,7 +616,7 @@
           </el-card>
         </div>
 
-          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
+          <Teleport :key="`v2-other-${isLegacyV2Report}`" defer to="#v2-report-other" :disabled="!isLegacyV2Report">
           <el-card v-if="workflowSummary" shadow="never" class="workflow-card">
             <template #header><span>🧭 会议流程</span></template>
             <div class="workflow-layout">
@@ -1233,7 +1236,7 @@
           </el-card>
 
         <div v-if="contributions.length || meeting.summary" class="meeting-secondary-pair">
-          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
+          <Teleport :key="`v2-other-${isLegacyV2Report}`" defer to="#v2-report-other" :disabled="!isLegacyV2Report">
           <el-card v-if="contributions.length" shadow="never" class="contrib-card">
             <template #header><span>📊 贡献度</span></template>
             <div v-for="c in contributions" :key="c.memberId" class="contrib-item">
@@ -1250,7 +1253,7 @@
           </el-card>
         </div>
 
-          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
+          <Teleport :key="`v2-other-${isLegacyV2Report}`" defer to="#v2-report-other" :disabled="!isLegacyV2Report">
           <el-card v-if="decisionArtifact" shadow="never">
             <template #header><span>🧾 决策卡片</span></template>
             <div class="artifact-section">
@@ -1298,7 +1301,7 @@
           </el-card>
           </Teleport>
 
-          <Teleport :key="`v2-other-${isV2Report}`" defer to="#v2-report-other" :disabled="!isV2Report">
+          <Teleport :key="`v2-other-${isLegacyV2Report}`" defer to="#v2-report-other" :disabled="!isLegacyV2Report">
           <el-card v-if="meeting.conclusionHistory?.length" shadow="never">
             <template #header><span>🕰 结论版本链</span></template>
             <div class="conclusion-history-list">
@@ -1412,6 +1415,8 @@ import MarkdownView from '@/components/MarkdownView.vue'
 import RoundtableV2Result from '@/components/RoundtableV2Result.vue'
 import RoundtableV2Report from '@/components/RoundtableV2Report.vue'
 import RoundtableV2Live from '@/components/RoundtableV2Live.vue'
+import RoundtableV2CruxPage from '@/components/RoundtableV2CruxPage.vue'
+import { isCruxView } from '@/modules/roundtable-v2/runtime/cruxPageView.mjs'
 import { buildRoundtableV2Report } from '@/modules/roundtable-v2/runtime/reportView.mjs'
 import { buildRoundtableV2Live } from '@/modules/roundtable-v2/runtime/liveView.mjs'
 import { configApi } from '@/api/config'
@@ -1621,20 +1626,25 @@ const isDefaultWorkflow = computed(() => workflowSummary.value?.templateKey === 
 const isRoundtableV2 = computed(() => workflowSummary.value?.templateKey === 'roundtable-v2')
 const isRoundtableWorkflow = computed(() => isDefaultWorkflow.value || isRoundtableV2.value)
 const roundtableV2 = ref(null)
+const roundtableV2ModelCalls = ref([])
+const modelCallsLoading = ref(false)
+const modelCallsError = ref('')
+const isCruxPage = computed(() => isRoundtableV2.value && isCruxView(roundtableV2.value))
 const meetingUsage = ref(null)
-const roundtableV2View = computed(() => buildRoundtableV2View(roundtableV2.value, meetingUsage.value))
-const rejectedLedger = computed(() => buildRejectedLedger(roundtableV2.value))
+const roundtableV2View = computed(() => isCruxPage.value ? null : buildRoundtableV2View(roundtableV2.value, meetingUsage.value))
+const rejectedLedger = computed(() => isCruxPage.value ? [] : buildRejectedLedger(roundtableV2.value))
 // 使用流程模板（非默认圆桌辩论）时：隐藏“讨论过程”，其余模块全宽平铺。
 const isWorkflowTemplateMode = computed(() => !!workflowSummary.value && !isDefaultWorkflow.value)
 // A finished v2 meeting reads as a report: summary, conclusions, evolution, member tracks, process, evidence.
-const isV2Report = computed(() => isRoundtableV2.value && Boolean(roundtableV2View.value?.finished))
+const isV2Report = computed(() => isRoundtableV2.value && Boolean(isCruxPage.value ? roundtableV2.value?.result : roundtableV2View.value?.finished))
+const isLegacyV2Report = computed(() => isV2Report.value && !isCruxPage.value)
 const modelNames = ref({})
 async function loadReestimateInput({ meetingId, memberId, round }) {
   return (await meetingApi.getRoundtableV2ReestimateInput(meetingId, memberId, round)).data
 }
-const roundtableV2Live = computed(() => buildRoundtableV2Live(roundtableV2.value, meeting.value,
+const roundtableV2Live = computed(() => isCruxPage.value ? {} : buildRoundtableV2Live(roundtableV2.value, meeting.value,
   { modelNames: modelNames.value, loadReestimateInput }))
-const roundtableV2Report = computed(() => isV2Report.value
+const roundtableV2Report = computed(() => isLegacyV2Report.value
   ? buildRoundtableV2Report(roundtableV2.value, meeting.value, { modelNames: modelNames.value, loadReestimateInput })
   : null)
 async function loadModelNames() {
@@ -2156,6 +2166,27 @@ async function handleReview(payload) {
 }
 
 let roundtableV2Version = null
+let modelCallsRequest = 0
+
+async function loadRoundtableV2ModelCalls() {
+  const request = ++modelCallsRequest
+  if (!isCruxPage.value) {
+    roundtableV2ModelCalls.value = []
+    modelCallsError.value = ''
+    modelCallsLoading.value = false
+    return
+  }
+  modelCallsLoading.value = true
+  modelCallsError.value = ''
+  try {
+    const response = await meetingApi.getRoundtableV2ModelCalls(meetingId)
+    if (request === modelCallsRequest) roundtableV2ModelCalls.value = response.data || []
+  } catch {
+    if (request === modelCallsRequest) modelCallsError.value = '调用原文加载失败，仍可查看已存结构化记录。请重试。'
+  } finally {
+    if (request === modelCallsRequest) modelCallsLoading.value = false
+  }
+}
 
 // Polling asks for the version stamp first; the full view and usage are fetched only when it changed.
 async function loadRoundtableV2(force = false) {
@@ -2169,6 +2200,7 @@ async function loadRoundtableV2(force = false) {
     if (hasPendingFactChallenge()) startPolling()
   }
   if (usage.status === 'fulfilled') meetingUsage.value = usage.value.data
+  if (v2.status === 'fulfilled') await loadRoundtableV2ModelCalls()
 }
 
 function scrollToBottom() {
