@@ -10,7 +10,7 @@
     </header>
     <template v-if="mode === 'overview'">
       <p class="guide">竖着读一位参与者的全过程，横着比较同一步的判断。点击列头可独立折叠。</p>
-      <p v-for="notice in overview.notices" :key="notice" class="muted">{{ notice }}</p>
+      <p v-for="notice in overview.notices" :key="notice" class="muted prose">{{ notice }}</p>
       <nav class="mobile-lanes" aria-label="手机泳道选择">
         <ElButton v-for="lane in overview.lanes" :key="lane.key" :type="mobileLaneKey === lane.key ? 'primary' : 'default'"
           :aria-pressed="mobileLaneKey === lane.key" @click="mobileLane = lane.key">{{ lane.name }}</ElButton>
@@ -59,7 +59,7 @@
           <article v-for="(lane, index) in overview.lanes" :key="`${lane.key}:${stage.key}`" class="stage-cell" :class="laneClasses(lane)" :style="laneStyle(index)">
             <template v-if="!collapsed[lane.key]">
               <h4>{{ cell(lane, stage.key).summary }}</h4><p v-for="notice in cell(lane, stage.key).notices" :key="notice" class="notice">{{ notice }}</p>
-              <details v-if="cell(lane, stage.key).details.length" :open="stage.key === 'blind' || stage.key === 'result'">
+              <details v-if="cell(lane, stage.key).details.length" :open="stage.key === 'blind' || stage.key === 'result' || (stage.key === 'research' && !v2.answers?.length)">
                 <summary>查看{{ stage.label }}记录</summary><p v-for="(text, i) in cell(lane, stage.key).details" :key="i" class="prose">{{ text }}</p>
               </details>
             </template><span v-else class="muted">已折叠</span>

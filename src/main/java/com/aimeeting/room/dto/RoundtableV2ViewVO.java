@@ -7,6 +7,7 @@ import lombok.Data;
 /** Everything a roundtable v2 meeting produced: issue card, fact base, member answers and the summary. */
 @Data
 public class RoundtableV2ViewVO {
+    private String discussionMode = "CARD";
     private JSONObject issueCard;
     private JSONObject cardGate;
     /** Probability question over return intervals; only for domains with a judgeable outcome. */

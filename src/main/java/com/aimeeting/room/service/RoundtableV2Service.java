@@ -1061,6 +1061,7 @@ public class RoundtableV2Service {
 
     public RoundtableV2ViewVO view(Long meetingId) {
         RoundtableV2ViewVO view = new RoundtableV2ViewVO();
+        view.setDiscussionMode(isCruxMode(meetingId) ? "CRUX" : "CARD");
         List<AiMeetingV2Record> stored = recordMapper.selectByMeetingId(meetingId);
         if (stored == null) return view;
         for (AiMeetingV2Record record : stored) {
@@ -1144,7 +1145,7 @@ public class RoundtableV2Service {
         if (view.getTopUp() != null && view.getTopUp().getJSONArray("added") != null) {
             view.getTopUp().put("added", withChallengeChecks(view.getTopUp().getJSONArray("added"), checks, view.getInterventions()));
         }
-        if (view.getRedTeam() == null && isCruxMode(meetingId)) {
+        if (view.getRedTeam() == null && "CRUX".equals(view.getDiscussionMode())) {
             JSONObject mode = loadObject(meetingId, MEETING_MODE, MEETING_LEVEL);
             view.setRedTeam(CruxPeerDiscussion.redTeamState(mode.getString("redTeamModelType")));
         }

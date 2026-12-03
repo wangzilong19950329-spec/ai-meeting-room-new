@@ -44,6 +44,7 @@ const stageOf = call => CALL_STAGES[baseStage(call.stage)] || ['other', '其他�
 const stageLabel = call => stageOf(call)[1] + (/[-_]rewrite$/.test(call.stage) ? '（重写）' : '')
 
 export function isCruxView(v2) {
+  if (v2 && Object.hasOwn(v2, 'discussionMode')) return v2.discussionMode === 'CRUX'
   return Boolean(v2 && (Array.isArray(v2.result?.shadowVotes) || Array.isArray(v2.result?.drivers)
     || list(v2.answers).some(answer => Array.isArray(answer.drivers))))
 }
@@ -142,9 +143,35 @@ function noticesFor(record, stage) {
   if (!record.failed && !list(record.unexplainedOutcome).length && record.reason) notices.push(displayText(record.reason))
   return notices
 }
+function meetingNotices(v2, meeting) {
+  const notices = []
+  if (Number(meeting?.status) === 5) notices.push(`已暂停：${displayText(meeting?.workflow?.blockedReason || '手动暂停，没有记录原因')}`)
+  if (v2.cardGate?.pending) notices.push('问题卡待确认，确认后开始取证')
+  if (!v2.issueCard && !v2.result) notices.push(Number(meeting?.status) === 0 ? '会议未开始，等待生成问题卡。' : '问题卡尚未生成。')
+  if (!list(v2.answers).length && !v2.result) {
+    if (v2.issueCard) notices.push(join([`问题卡：${displayText(v2.issueCard.topic)}`,
+      ...list(v2.issueCard.subQuestions).map(q => `${q.id}：${displayText(q.title)}`)]))
+    for (const fact of list(v2.facts).filter(f => f.tier === 'G')) notices.push(`资料缺口 ${fact.id}：${displayText(fact.statement || fact.question)}`)
+  }
+  return notices
+}
+function researchView(research) {
+  const questions = list(research?.rounds).flatMap(r => list(r.questions))
+  const pending = list(research?.rounds).flatMap(r => list(r.pending))
+  return {
+    summary: `研究 ${questions.length} 题${research.inProgress ? '（进行中）' : ''}`,
+    details: [...questions.map(q => join([displayText(q.question), list(q.reused).length && `复用资料：${q.reused.join('、')}`,
+      list(q.leads).length && `低置信线索：${q.leads.join('、')}`, list(q.searched).length && `新查资料：${q.searched.join('、')}`])),
+    ...pending.map(q => `待查问题：${displayText(q)}`)]
+  }
+}
 function recordText(entry, v2) {
   const r = entry.record
   let body = ''
+  if (entry.stage === 'research') {
+    const research = researchView(r)
+    body = join([research.summary, ...research.details])
+  }
   if (entry.stage === 'blind') body = answerText(r, v2)
   if (entry.stage === 'review') body = (entry.kind === 'redTeam' ? list(r.blocks) : list(r.items)).map(reviewText).join('\n\n')
   if (entry.stage === 'response') body = list(r.items).map(i => responseText(i, list(r.opinions).find(o => same(o.number, i.number))?.targetId)).join('\n\n')
@@ -155,6 +182,7 @@ function recordText(entry, v2) {
 }
 function records(v2) {
   return [
+    ...list(v2.research).map(record => ({ record, stage: 'research', owner: memberKey(record.memberId), kind: 'member' })),
     ...list(v2.answers).map(record => ({ record, stage: 'blind', owner: memberKey(record.memberId), kind: 'member' })),
     ...list(v2.peerReviews).map(record => ({ record, stage: 'review', owner: reviewerKey(record), kind: record.reviewerMemberId != null ? 'member' : 'external' })),
     ...(v2.redTeam?.model ? [{ record: v2.redTeam, stage: 'review', owner: `redTeam:${v2.redTeam.model}`, kind: 'redTeam' }] : []),
@@ -226,10 +254,9 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
     if (stage === 'blind' && own.length) summary = `独立盲答 · ${own.reduce((n, e) => n + list(e.record.drivers).length, 0)} 个驱动判断`
     if (stage === 'research' && lane.kind === 'member') {
       const research = list(v2.research).find(r => same(r.memberId, lane.memberId))
-      const questions = list(research?.rounds).flatMap(r => list(r.questions))
-      summary = research ? `研究 ${questions.length} 题${research.inProgress ? '（进行中）' : ''}` : '未记录研究过程'
-      details = questions.map(q => join([displayText(q.question), q.reused && `复用资料：${q.reused.join('、')}`,
-        q.leads && `低置信线索：${q.leads.join('、')}`, q.searched && `新查资料：${q.searched.join('、')}`]))
+      const researchCell = research ? researchView(research) : { summary: '未记录研究过程', details: [] }
+      summary = researchCell.summary
+      details = researchCell.details
     }
     if (stage === 'response' && own.length) {
       const items = own.flatMap(e => list(e.record.items))
@@ -254,7 +281,7 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
     result: { blind: poolView(v2.result?.blindOutcome, v2.result?.blindMaxCumulativeGapPp, v2),
       final: poolView(v2.result?.finalOutcome || v2.result?.outcome, v2.result?.finalMaxCumulativeGapPp, v2),
       classes: list(v2.targetClasses).map(c => ({ targetId: c.targetId, label: c.classification })), scores: scoresView(v2.outcomeJudgement) },
-    notices: v2.redTeam?.reason === '未设红队' || !v2.redTeam?.model ? ['未设红队'] : []
+    notices: [...meetingNotices(v2, meeting), ...(v2.redTeam?.reason === '未设红队' || !v2.redTeam?.model ? ['未设红队'] : [])]
   }
 }
 
@@ -350,6 +377,8 @@ export function buildCruxDialogue(v2, meeting, modelCalls, { modelNames = {} } =
   const entries = records(v2)
   const channels = participants(v2, meeting, modelNames, entries).map(l => ({ ...l, title: l.name, messages: [] }))
   const host = { key: 'host', kind: 'host', title: '主持／程序', messages: [] }
+  const notices = meetingNotices(v2, meeting)
+  if (notices.length) host.messages.push(message('host:status', host.title, '会议进度', notices.join('\n\n')))
   const card = v2.issueCard || {}
   host.messages.push(message('host:card', host.title, '问题卡', join([displayText(meeting?.title || card.topic),
     card.asOf && `资料截至：${card.asOf}`, card.horizon && `期限：${card.horizon}`,

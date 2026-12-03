@@ -1,0 +1,114 @@
+{
+  "meeting": {
+    "meetingId": 108,
+    "title": "现货黄金未来半年走势",
+    "status": 5,
+    "statusName": "已暂停",
+    "workflow": {
+      "templateKey": "roundtable-v2",
+      "runStatus": "BLOCKED",
+      "blockedReason": "CRUX 模式需要可按价格序列判定的结果题 OUTCOME，请确认议题和价格资料后继续"
+    },
+    "members": [
+      {
+        "id": 411,
+        "memberName": "宏观策略分析师",
+        "modelType": "fixture-astra"
+      },
+      {
+        "id": 417,
+        "memberName": "黄金需求研究员",
+        "modelType": "fixture-astra"
+      },
+      {
+        "id": 493,
+        "memberName": "贵金属交易员",
+        "modelType": "fixture-astra"
+      }
+    ]
+  },
+  "records": [
+    {
+      "kind": "MEETING_MODE",
+      "memberId": 0,
+      "payload": {
+        "discussionMode": "CRUX",
+        "externalReviewerModelTypes": [],
+        "redTeamModelType": "fixture-sonnet"
+      }
+    },
+    {
+      "kind": "CARD_GATE",
+      "memberId": 0,
+      "payload": {
+        "enabled": true,
+        "pending": false,
+        "confirmedAt": 1796256000000,
+        "changeCount": 0
+      }
+    },
+    {
+      "kind": "ISSUE_CARD",
+      "memberId": 0,
+      "payload": {
+        "topic": "现货黄金未来半年走势",
+        "priceSeries": "XAU",
+        "horizon": "未来130个交易日",
+        "horizonTradingDays": 130,
+        "asOf": "2026-12-03",
+        "subQuestions": [
+          {
+            "id": "Q1",
+            "title": "影子专用：央行购金持续性",
+            "options": [
+              {
+                "id": "A",
+                "label": "影子增持"
+              },
+              {
+                "id": "B",
+                "label": "影子减持"
+              }
+            ]
+          },
+          {
+            "id": "Q2",
+            "title": "影子专用：ETF流入持续性",
+            "options": [
+              {
+                "id": "A",
+                "label": "影子流入"
+              },
+              {
+                "id": "B",
+                "label": "影子流出"
+              }
+            ]
+          }
+        ],
+        "evidenceQuestions": [
+          "截至2026-12-03，现货黄金最近交易日收盘价及日期是什么？"
+        ]
+      }
+    },
+    {
+      "kind": "FACT_BASE",
+      "memberId": 0,
+      "payload": [
+        {
+          "id": "G-1",
+          "tier": "G",
+          "question": "截至2026-12-03，现货黄金最近交易日收盘价及日期是什么？",
+          "statement": "缺少可核实的现货黄金起点价格，暂不能生成价格结果题。",
+          "reason": "没有可用的价格序列"
+        }
+      ]
+    }
+  ],
+  "pendingRedTeam": {
+    "model": "fixture-sonnet",
+    "failed": false,
+    "reason": "待审查",
+    "blocks": []
+  }
+}
