@@ -15,6 +15,9 @@ import java.util.regex.Pattern;
 /** Parses member prose without an extraction model; reports all defects for a single rewrite. */
 final class SectionedChineseAnswerParser {
     private static final Pattern HEADING = Pattern.compile("(?m)^[ \\t]*【([^】]+)】([^\\r\\n]*)");
+    private static final Pattern MD_HEADING = Pattern.compile("^[ \\t]*#{1,6}[ \\t]+");
+    private static final Pattern BULLET_FIELD = Pattern.compile(
+            "^[ \\t]*[-*+][ \\t]+(?=(?:理由|依据|我的预测|什么情况说明我错了|对结果题的影响|重要性)[：:])");
     private static final Pattern DRIVER = Pattern.compile("驱动\\s*(\\d+)");
     private static final Pattern FIELD = Pattern.compile(
             "(?m)^[ \\t]*(理由|依据|我的预测|什么情况说明我错了|对结果题的影响|重要性)[：:][ \\t]*");
@@ -27,7 +30,7 @@ final class SectionedChineseAnswerParser {
 
     static Parsed blind(String reply, JSONObject outcome, Set<String> visibleFacts, Long memberId) {
         List<String> errors = new ArrayList<>();
-        List<Section> sections = sections(reply);
+        List<Section> sections = sections(normalizeMarkdown(reply));
         List<Section> outcomes = new ArrayList<>();
         List<Section> driverSections = new ArrayList<>();
         for (Section section : sections) {
@@ -211,6 +214,40 @@ final class SectionedChineseAnswerParser {
         }
         if (previous != null) previous.body = text.substring(start);
         return sections;
+    }
+
+    private static String normalizeMarkdown(String reply) {
+        if (reply == null || reply.isEmpty()) return "";
+        StringBuilder out = new StringBuilder(reply.length());
+        boolean outsideSection = false;
+        int pos = 0;
+        while (pos < reply.length()) {
+            int nl = reply.indexOf('\n', pos);
+            boolean hasCr = nl > pos && reply.charAt(nl - 1) == '\r';
+            int lineEnd = nl == -1 ? reply.length() : (hasCr ? nl - 1 : nl);
+            String line = reply.substring(pos, lineEnd);
+            String ending = nl == -1 ? "" : (hasCr ? "\r\n" : "\n");
+            pos = nl == -1 ? reply.length() : nl + 1;
+
+            String clean = line.replace("**", "").replace("__", "");
+            Matcher heading = MD_HEADING.matcher(clean);
+            if (heading.find()) {
+                String rest = clean.substring(heading.end());
+                if (HEADING.matcher(rest).matches()) {
+                    outsideSection = false;
+                    clean = rest;
+                } else {
+                    outsideSection = true;
+                    continue;
+                }
+            } else if (HEADING.matcher(clean).matches()) {
+                outsideSection = false;
+            } else if (outsideSection) {
+                continue;
+            }
+            out.append(BULLET_FIELD.matcher(clean).replaceFirst("")).append(ending);
+        }
+        return out.toString();
     }
 
     static final class Parsed {
