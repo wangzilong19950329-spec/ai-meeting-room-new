@@ -12,9 +12,11 @@ import okhttp3.Response;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.net.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -30,6 +32,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -38,6 +42,11 @@ public class EastmoneyMarketDataService {
     private static final ZoneId CHINA_ZONE = ZoneId.of("Asia/Shanghai");
     private static final String KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get";
     private static final String SPOT_GOLD_SECID = "122.XAU";
+    private static final String SINA_GOLD_URL = "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20x=/"
+            + "GlobalFuturesService.getGlobalFuturesDailyKLine";
+    private static final String SINA_JSONP_GUARD = "/*<script>location.href='//sina.com';</script>*/";
+    private static final Pattern SINA_GOLD_JSONP = Pattern.compile(
+            "var\\s+x\\s*=\\s*\\(\\s*(\\[.*\\])\\s*\\)\\s*;", Pattern.DOTALL);
     private static final String TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get";
     private static final String STOCK_DETAIL_URL = "https://push2.eastmoney.com/api/qt/stock/get";
     private static final String TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get";
@@ -267,6 +276,69 @@ public class EastmoneyMarketDataService {
     /** Spot gold in US dollars per ounce, daily bars, oldest first. The series has no adjustment and no volume. */
     public List<Map<String, Object>> fetchSpotGoldDailyHistory(int bars) {
         return fetchKlines(SPOT_GOLD_SECID, 101, bars);
+    }
+
+    /** Sina is attempted once; the domain applies the session cut before taking its history window. */
+    public List<Map<String, Object>> fetchSinaSpotGoldDailyHistory() {
+        Map<String, String> params = new LinkedHashMap<>();
+        params.put("symbol", "XAU");
+        params.put("_", String.valueOf(System.currentTimeMillis()));
+        HttpUrl.Builder builder = Objects.requireNonNull(HttpUrl.parse(SINA_GOLD_URL)).newBuilder();
+        params.forEach(builder::addQueryParameter);
+        HttpUrl url = builder.build();
+        long requestStart = System.currentTimeMillis();
+        Map<String, Object> trace = buildRequestTrace("sina", SINA_GOLD_URL, SINA_GOLD_URL, url, params, 1);
+        trace.put("sourceType", "HTTP_JSONP");
+        try (Response response = http.newCall(marketDataRequest(url)).execute()) {
+            String body = response.body() == null ? "" : response.body().string();
+            trace.put("httpStatus", response.code());
+            trace.put("responseBytes", body.length());
+            trace.put("responseHash", sha256Hex(body));
+            if (!response.isSuccessful()) throw new IllegalStateException("http_" + response.code());
+            List<Map<String, Object>> bars = parseSinaGoldHistory(body);
+            trace.put("ok", true);
+            return bars;
+        } catch (Exception failure) {
+            trace.put("ok", false);
+            trace.put("reason", failure.getMessage());
+            throw new IllegalStateException(failure.getMessage(), failure);
+        } finally {
+            trace.put("durationMs", System.currentTimeMillis() - requestStart);
+            recordRequestTrace(trace);
+        }
+    }
+
+    /** Reject corrupt rows instead of silently changing the provider's trading calendar. */
+    private List<Map<String, Object>> parseSinaGoldHistory(String body) {
+        String jsonp = body.startsWith("\uFEFF") ? body.substring(1).trim() : body.trim();
+        if (jsonp.startsWith(SINA_JSONP_GUARD)) jsonp = jsonp.substring(SINA_JSONP_GUARD.length()).trim();
+        Matcher wrapper = SINA_GOLD_JSONP.matcher(jsonp);
+        if (!wrapper.matches()) throw new IllegalStateException("invalid_jsonp");
+        JSONArray rows = JSON.parseArray(wrapper.group(1));
+        if (rows == null || rows.isEmpty()) throw new IllegalStateException("empty_kline");
+        List<Map<String, Object>> bars = new ArrayList<>();
+        LocalDate previous = null;
+        for (Object value : rows) {
+            if (!(value instanceof JSONObject)) throw new IllegalStateException("invalid_kline_row");
+            JSONObject row = (JSONObject) value;
+            String dateText = row.getString("date");
+            if (dateText == null) throw new IllegalStateException("missing_kline_date");
+            LocalDate date = LocalDate.parse(dateText);
+            if (!date.toString().equals(dateText) || (previous != null && !date.isAfter(previous))
+                    || date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY) {
+                throw new IllegalStateException("invalid_kline_date:" + dateText);
+            }
+            BigDecimal close = new BigDecimal(String.valueOf(row.get("close")));
+            if (close.signum() <= 0 || !Double.isFinite(close.doubleValue())) {
+                throw new IllegalStateException("invalid_kline_close:" + dateText);
+            }
+            Map<String, Object> bar = new LinkedHashMap<>();
+            bar.put("date", dateText);
+            bar.put("close", close);
+            bars.add(bar);
+            previous = date;
+        }
+        return bars;
     }
 
     /** Forward-adjusted daily bars from Tencent, the fallback when Eastmoney's history endpoint fails (sh/sz/hk). */
@@ -715,13 +787,7 @@ public class EastmoneyMarketDataService {
             HttpUrl.Builder builder = Objects.requireNonNull(HttpUrl.parse(effectiveUrl)).newBuilder();
             params.forEach(builder::addQueryParameter);
             HttpUrl url = builder.build();
-            Request request = new Request.Builder()
-                    .url(url)
-                    .header("Accept", "application/json,text/plain,*/*")
-                    .header("User-Agent", "Mozilla/5.0")
-                    .header("Referer", "https://quote.eastmoney.com/")
-                    .get()
-                    .build();
+            Request request = marketDataRequest(url);
             long requestStart = System.currentTimeMillis();
             Map<String, Object> trace = buildRequestTrace(provider, baseUrl, effectiveUrl, url, params, attempt + 1);
             boolean recorded = false;
@@ -758,6 +824,16 @@ public class EastmoneyMarketDataService {
             }
         }
         throw new IllegalStateException(lastError == null ? "request_failed" : lastError.getMessage(), lastError);
+    }
+
+    private Request marketDataRequest(HttpUrl url) {
+        return new Request.Builder()
+                .url(url)
+                .header("Accept", "application/json,text/plain,*/*")
+                .header("User-Agent", "Mozilla/5.0")
+                .header("Referer", "https://quote.eastmoney.com/")
+                .get()
+                .build();
     }
 
     private Map<String, Object> buildRequestTrace(String provider,

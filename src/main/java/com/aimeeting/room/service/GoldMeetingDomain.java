@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Spot gold in US dollars (Eastmoney 122.XAU): a gold-price topic gets the latest close, a reference class and
+ * Spot gold in US dollars: a gold-price topic gets the latest close, a reference class and
  * the same program-built outcome question as a stock, judged and scored at expiry on the same series.
  */
 @Component
@@ -23,8 +23,6 @@ public class GoldMeetingDomain implements MeetingDomain {
     private static final String SERIES = "XAU";
     /** About five years of daily bars for the reference class. */
     private static final int HISTORY_BARS = 1300;
-    private static final String SOURCE = "东方财富";
-    private static final String PRICE_CALIBER = "东方财富现货黄金 XAU/USD";
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
     /**
      * The bar dated D closes around 06:15 on D+1 Beijing time in winter and an hour earlier in summer, so the
@@ -76,13 +74,14 @@ public class GoldMeetingDomain implements MeetingDomain {
         List<JSONObject> facts = new ArrayList<>();
         int horizon = issueCard.getIntValue("horizonTradingDays");
         String label = "历史参照数据（现货黄金 XAU/USD，展望" + horizon + "个交易日）";
-        List<Map<String, Object>> bars;
+        History history;
         try {
-            bars = settledHistory();
+            history = questionHistory();
         } catch (RuntimeException unavailable) {
-            facts.add(gap(label, "EASTMONEY_XAU_UNAVAILABLE: " + unavailable.getMessage()));
+            facts.add(gap(label, unavailable.getMessage()));
             return new DomainEvidence(facts, null);
         }
+        List<Map<String, Object>> bars = history.bars;
         List<BigDecimal> closes = new ArrayList<>();
         String firstDate = null;
         String lastDate = null;
@@ -93,7 +92,7 @@ public class GoldMeetingDomain implements MeetingDomain {
             if (firstDate == null) firstDate = PriceSeriesOutcome.text(bar.get("date"));
             lastDate = PriceSeriesOutcome.text(bar.get("date"));
         }
-        if (!closes.isEmpty()) facts.add(closeFact(closes.get(closes.size() - 1), lastDate));
+        if (!closes.isEmpty()) facts.add(closeFact(closes.get(closes.size() - 1), lastDate, history));
         // A review keeps the original expiry: it forecasts from the latest close over the trading days left.
         JSONObject reviewOf = issueCard.getJSONObject("reviewOf");
         if (reviewOf != null && reviewOf.getString("baseDate") != null) {
@@ -112,9 +111,12 @@ public class GoldMeetingDomain implements MeetingDomain {
             facts.add(gap(label, "HISTORY_TOO_SHORT: " + closes.size() + " bars"));
             return new DomainEvidence(facts, null);
         }
-        facts.add(referenceFact(closes, horizon, firstDate, lastDate));
+        facts.add(referenceFact(closes, horizon, firstDate, lastDate, history));
         String title = "未来" + horizon + "个交易日现货黄金收益率（以" + lastDate + "收盘价为起点，美元计价）";
-        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, firstDate, lastDate, title));
+        JSONObject question = PriceSeriesOutcome.question(closes, horizon, firstDate, lastDate, title);
+        question.put("priceSource", history.source.name());
+        question.put("priceCaliber", history.source.priceCaliber);
+        return new DomainEvidence(facts, question);
     }
 
     @Override
@@ -123,26 +125,49 @@ public class GoldMeetingDomain implements MeetingDomain {
         String baseDate = outcomeQuestion.getString("baseDate");
         int horizon = outcomeQuestion.getIntValue("horizonTradingDays");
         if (baseDate == null || horizon <= 0) return OutcomeObservation.unavailable("结果题缺少起点日期或展望期");
+        String storedSource = outcomeQuestion.getString("priceSource");
+        Source source;
+        try {
+            source = storedSource == null ? Source.EASTMONEY : Source.valueOf(storedSource);
+        } catch (IllegalArgumentException unknownSource) {
+            return OutcomeObservation.unavailable("结果题价格来源未知：" + storedSource);
+        }
         List<Map<String, Object>> bars;
         try {
-            bars = settledHistory();
+            bars = settledHistory(source);
         } catch (RuntimeException unavailable) {
-            return OutcomeObservation.unavailable("EASTMONEY_XAU_UNAVAILABLE: " + unavailable.getMessage());
+            return OutcomeObservation.unavailable(source.unavailable(unavailable));
         }
-        return PriceSeriesOutcome.observe(bars, baseDate, horizon, SOURCE, PRICE_CALIBER);
+        return PriceSeriesOutcome.observe(bars, baseDate, horizon, source.label, source.priceCaliber);
+    }
+
+    /** Fallback is allowed only when building the question, never when judging it. */
+    private History questionHistory() {
+        try {
+            return new History(settledHistory(Source.EASTMONEY), Source.EASTMONEY, null);
+        } catch (RuntimeException eastmoneyFailure) {
+            try {
+                return new History(settledHistory(Source.SINA), Source.SINA, eastmoneyFailure.getMessage());
+            } catch (RuntimeException sinaFailure) {
+                throw new IllegalStateException(Source.EASTMONEY.unavailable(eastmoneyFailure) + "; "
+                        + Source.SINA.unavailable(sinaFailure), sinaFailure);
+            }
+        }
     }
 
     /**
      * The last five years up to the last final close: bars of the running session count neither as a day nor as
-     * a close. The cut is made here because Eastmoney returns the whole series since 1992 however few are asked for.
+     * a close. Both providers can return more bars than the history window needs.
      */
-    private List<Map<String, Object>> settledHistory() {
-        List<Map<String, Object>> bars = fetchHistory();
-        if (bars == null) return List.of();
+    private List<Map<String, Object>> settledHistory(Source source) {
+        List<Map<String, Object>> bars = source == Source.SINA
+                ? eastmoney.fetchSinaSpotGoldDailyHistory() : fetchHistory();
+        if (bars == null) bars = List.of();
         String session = ZonedDateTime.now(clock).withZoneSameInstant(MARKET_ZONE).minusHours(SESSION_ROLLOVER_HOURS)
                 .toLocalDate().toString();
         int end = bars.size();
         while (end > 0 && String.valueOf(bars.get(end - 1).get("date")).compareTo(session) >= 0) end--;
+        if (source == Source.SINA && end == 0) throw new IllegalStateException("empty_settled_kline");
         return new ArrayList<>(bars.subList(Math.max(0, end - HISTORY_BARS), end));
     }
 
@@ -155,35 +180,71 @@ public class GoldMeetingDomain implements MeetingDomain {
         }
     }
 
-    private static JSONObject closeFact(BigDecimal close, String date) {
+    private static JSONObject closeFact(BigDecimal close, String date, History history) {
         String shown = close.setScale(2, RoundingMode.HALF_UP).toPlainString();
         String label = "现货黄金收盘价（" + date + "，XAU/USD 日K）";
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
-        fact.put("statement", label + "：" + shown + "美元/盎司");
+        fact.put("statement", label + "：" + shown + "美元/盎司" + history.fallbackNote());
         fact.put("value", shown);
         fact.put("unit", "美元/盎司");
         fact.put("period", date);
-        fact.put("source", SOURCE);
+        fact.put("source", history.source.label);
         fact.put("singleSource", true);
         return fact;
     }
 
     /** The percentiles depend on the sample's trend, so the fact states the span and the total move next to them. */
-    private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, String firstDate, String lastDate) {
+    private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, String firstDate, String lastDate,
+                                           History history) {
         double cumulative = (closes.get(closes.size() - 1).doubleValue() / closes.get(0).doubleValue() - 1) * 100;
         String label = "历史参照（" + firstDate + " 至 " + lastDate + "，共" + closes.size() + "个交易日，样本期累计涨跌 "
                 + (cumulative > 0 ? "+" : "") + BigDecimal.valueOf(cumulative).setScale(2, RoundingMode.HALF_UP).toPlainString()
-                + "%；滚动" + horizon + "个交易日涨跌幅，程序按东财现货黄金日K计算）";
+                + "%；滚动" + horizon + "个交易日涨跌幅，程序按" + history.source.referenceName + "现货黄金日K计算）";
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
-        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon));
-        fact.put("source", SOURCE);
+        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon) + history.fallbackNote());
+        fact.put("source", history.source.label);
         fact.put("singleSource", true);
         fact.put("referenceClass", true);
         return fact;
+    }
+
+    private enum Source {
+        EASTMONEY("东方财富", "东财"),
+        SINA("新浪财经", "新浪财经");
+
+        final String label;
+        final String referenceName;
+        final String priceCaliber;
+
+        Source(String label, String referenceName) {
+            this.label = label;
+            this.referenceName = referenceName;
+            this.priceCaliber = label + "现货黄金 XAU/USD";
+        }
+
+        String unavailable(RuntimeException failure) {
+            return name() + "_XAU_UNAVAILABLE: " + failure.getMessage();
+        }
+    }
+
+    private static final class History {
+        final List<Map<String, Object>> bars;
+        final Source source;
+        final String fallbackReason;
+
+        History(List<Map<String, Object>> bars, Source source, String fallbackReason) {
+            this.bars = bars;
+            this.source = source;
+            this.fallbackReason = fallbackReason;
+        }
+
+        String fallbackNote() {
+            return source == Source.SINA ? "；东方财富取数失败（" + fallbackReason + "），改用新浪财经" : "";
+        }
     }
 
     private static JSONObject gap(String question, String reason) {
