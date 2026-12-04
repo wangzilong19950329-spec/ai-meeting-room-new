@@ -1,0 +1,257 @@
+{
+ "K074": {
+  "verdict": "支持",
+  "evidence": "10月份，全国城镇调查失业率为5.1%，比上月下降0.1个百分点。",
+  "reason": "页面于2026-11-16发布，明确给出国家统计局10月全国城镇调查失业率当月值5.1%，是截至11-30的最新月份。"
+ },
+ "K004": {
+  "verdict": "支持",
+  "evidence": "From the preceding month, the PCE price index for October increased 0.3 percent . Excluding food and energy, the PCE price index also increased 0.3 percent.",
+  "reason": "BEA于2026-11-25发布的新闻稿明确给出10月核心PCE价格指数环比增长0.3%。"
+ },
+ "K080": {
+  "verdict": "支持",
+  "evidence": "Federal funds rate 4.1 4.1 3.9 3.6 3.2 4.1–4.4 3.6–4.4 3.1–4.1 3.1–3.6 3.0–3.6 3.9–4.4 3.1–4.4 3.1–4.1 2.9–3.9 2.9–3.9",
+  "reason": "2026年9月SEP表中，中位数列按2026、2027年排列，第二个值即2027年末联邦基金利率中位数4.1%。"
+ },
+ "K038": {
+  "verdict": "支持",
+  "evidence": "Long-run inflation expectations ticked down from 3.5% in October to 3.3%, higher than their 2024 range of 2.8% to 3.2%.",
+  "reason": "页面为2026年11月终值发布，明确给出长期通胀预期为3.3%。"
+ },
+ "K064": {
+  "verdict": "支持",
+  "evidence": "上个交易日有效的联邦基金利率报3.88%，之前一天报3.88%。",
+  "reason": "2026-11-06的快讯转述纽约联储数据，给出当日公布的有效联邦基金利率3.88%，对应11月5日交易数据。"
+ },
+ "K014": {
+  "verdict": "支持",
+  "evidence": "China, P.R. Mainland 84.1 65.7 -22",
+  "reason": "金饰消费数据表明确给出中国大陆2026年第三季度较2025年第三季度同比变化-22%。"
+ },
+ "K011": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "片段中的金条与金币需求表显示中国大陆2026年第三季度同比为7%（73.7吨至78.9吨），片段中没有给出中国大陆同比8%的原文。"
+ },
+ "K056": {
+  "verdict": "支持",
+  "evidence": "September 2026 +3.1%",
+  "reason": "BEA核心PCE同比页面明确给出2026年9月为+3.1%，10月数据到11月25日才发布；但该页面是11月25日版本，片段无法证明9月值在此版本中未经修订。"
+ },
+ "K082": {
+  "verdict": "支持",
+  "evidence": "Core PCE inflation4 3.4 2.5 2.2 2.0 3.3–3.4 2.3–2.6 2.0–2.2 2.0 2.8–3.5 2.1–2.7 2.0–2.3 2.0–2.1",
+  "reason": "2026年9月SEP表中核心PCE中位数按2026、2027、2028、2029排列，2027年为2.5%，且注明为第四季度同比口径。"
+ },
+ "K039": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面给出的最新长期通胀预期为3.3%（10月为3.5%），片段中的3.4%是2月的一年期通胀预期，指标和时期都不符。"
+ },
+ "K075": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面显示2026年10月全国城镇调查失业率为5.1%，5.2%是1至10月的平均值，不是当月值。"
+ },
+ "K006": {
+  "verdict": "支持",
+  "evidence": "Date (with effect from) Deposit facility Main refinancing operations Marginal lending facility Fixed rate tenders Fixed rate Variable rate tenders Minimum bid rate 2026 16 Sep. 2.50 2.65 - 2.90",
+  "reason": "利率表中最新一条显示存款便利利率自2026年9月16日起为2.50%，但片段未显示答案所称10月29日维持利率不变的决议。"
+ },
+ "K092": {
+  "verdict": "支持",
+  "evidence": "The headline unemployment rate (U-3) decreased by 0.1 percentage points to 4.1 percent.",
+  "reason": "页面为2026年11月6日发布的10月就业形势，明确给出U-3失业率为4.1%。"
+ },
+ "K026": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "US$66/oz是9月的月均折价，而该月报已涵盖10月，片段未给出最新统计月10月的月均值，US$5/oz也只是截至11月12日的数值。"
+ },
+ "K028": {
+  "verdict": "支持",
+  "evidence": "Tonnes Q3'25 Q3'26 y/y % change Total supply 1,383.2 1,368.6 -1 Mine production 1,040.7 1,070.9 3 Net producer hedging -0.2 -16.8 - Recycled gold 342.7 314.5 -8",
+  "reason": "表格明确给出2026年第三季度生产商净套期保值为-16.8吨。"
+ },
+ "K020": {
+  "verdict": "支持",
+  "evidence": "Q3 mine production increased by 3% y/y to 1,071t – a record level for a third quarter",
+  "reason": "页面明确给出2026年第三季度金矿产量同比增长3%。"
+ },
+ "K093": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表1中2026年10月的U-3失业率为4.1%，4.2%是9月数值，答案引文与页面原文不一致。"
+ },
+ "K012": {
+  "verdict": "支持",
+  "evidence": "Indian bar and coin demand was 55t in Q3, down 40% from a robust Q3'25, but 9% higher q/q.",
+  "reason": "页面明确给出2026年第三季度印度金条与金币需求同比下降40%，即-40%。"
+ },
+ "K021": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面正文和表格均显示2026年第三季度金矿产量同比增长3%，不是4%。"
+ },
+ "K054": {
+  "verdict": "支持",
+  "evidence": "Memo: Projected appropriate policy path Federal funds rate 4.1 4.1 3.9 3.6 3.2 4.1–4.4 3.6–4.4 3.1–4.1 3.1–3.6 3.0–3.6 3.9–4.4 3.1–4.4 3.1–4.1 2.9–3.9 2.9–3.9",
+  "reason": "2026年9月预测摘要表中，联邦基金利率中位数的第二列即2027年为4.1%。"
+ },
+ "K048": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面没有直接给出净增持机构总数，7家需自行点数，且所列国家以“among the net buyers”表述，图表也只含一吨及以上的变动，不能视为完整名单。"
+ },
+ "K083": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表中2027年核心PCE通胀预测中位数为2.5%，2.6是2027年集中趋势区间的上限。"
+ },
+ "K058": {
+  "verdict": "支持",
+  "evidence": "三季度，全球央行购金量跃升至321吨，高于近期常规季度购金规模；年初至今购金量达到675吨（同比增长6%）。",
+  "reason": "2026年11月3日发布的三季度报告明确给出全球央行第三季度购金321吨，同页表格列为央行及其他机构需求321.2吨。"
+ },
+ "K022": {
+  "verdict": "支持",
+  "evidence": "Tonnes Q3'25 Q3'26 y/y % change Central banks and other institutions 226.3 321.2 42",
+  "reason": "页面表格明确给出央行及其他机构2026年第三季度购金量同比变化为42%。"
+ },
+ "K013": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "给出的片段从印度尼西亚附近的行开始，没有印度金条与金币投资的数据行，也没有出现题目所需的 -41。"
+ },
+ "K018": {
+  "verdict": "支持",
+  "evidence": "Gold recycling volumes fell 8% y/y, mostly due to the q/q fall in the gold price",
+  "reason": "Q3 2026 供应页面明确给出全球回收金同比下降 8%，同页数据表 Q3'25 为 342.7 吨、Q3'26 为 314.5 吨、同比 -8。"
+ },
+ "K090": {
+  "verdict": "支持",
+  "evidence": "\"Core\" PCE Prices (Ex Food and Energy) 0.3% 0.3% 0.3% 3.6% 3.0% 3.3%",
+  "reason": "表头显示数据为季调值，月份为 2026 年 8 至 10 月，核心 PCE 价格的三个月折年变化为 3.6%。"
+ },
+ "K024": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "片段中 ETF 行虽有 211.2，但表头被截掉，看不到各列对应的季度和单位，仅凭本片段无法确认它是 2026 年第三季度的吨数，建议补取表头后复核。"
+ },
+ "K016": {
+  "verdict": "支持",
+  "evidence": "Indian gold jewellery consumption fell 20% y/y to 100t, the weakest third quarter since 2020.",
+  "reason": "Q3 2026 报告明确给出印度金饰消费量同比下降 20%，数据表 Q3'25 为 125.0 吨、Q3'26 为 99.9 吨。"
+ },
+ "K088": {
+  "verdict": "支持",
+  "evidence": "From the same month one year ago, the PCE price index for October increased 3.8 percent. Excluding food and energy, the PCE price index increased 3.3 percent from one year ago.",
+  "reason": "页面明确给出 10 月核心 PCE 价格指数同比上涨 3.3%。"
+ },
+ "K055": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "2026 年 9 月预测表中联邦基金利率中位数的 2027 年值为 4.1，而不是 4.2。"
+ },
+ "K076": {
+  "verdict": "支持",
+  "evidence": "初步统计，2026年10月末社会融资规模存量为469.16万亿元，同比增长7.2%。",
+  "reason": "页面于 2026-11-13 发布，明确给出 10 月末社会融资规模存量同比增长 7.2%。"
+ },
+ "K070": {
+  "verdict": "支持",
+  "evidence": "2026-11 +166.73亿 208.89亿 -42.16亿",
+  "reason": "页面“南向资金每月历史”表（单位亿港元）给出2026年11月南向合计净买入+166.73亿，该月度值对应题目的11月2日至30日区间及沪深港股通合计口径。"
+ },
+ "K008": {
+  "verdict": "支持",
+  "evidence": "Total supply edged down 1% to 1,369t; recycling volumes fell 8% y/y to a three-year low of 314t.",
+  "reason": "页面明确给出2026年第三季度黄金回收量同比下降8%，即-8%，同页数据表的Recycled Gold同比列也一致。"
+ },
+ "K078": {
+  "verdict": "支持",
+  "evidence": "Real final sales to private domestic purchasers, the sum of consumer spending and gross private fixed investment, increased 5.8 percent in the third quarter, revised up 0.9 percentage point from the previous estimate.",
+  "reason": "页面给出2026年第三季度第二次估计的实际私人国内最终销售环比折年增速为5.8%，同页表格标明为SAAR口径。"
+ },
+ "K002": {
+  "verdict": "支持",
+  "evidence": "Central Bank and Other Institutions 226.3 209.9 57.7 296.3 321.2 8 42",
+  "reason": "季度供需表（单位吨）中Q3'26列的央行及其他机构数值为321.2吨。"
+ },
+ "K034": {
+  "verdict": "支持",
+  "evidence": "Federal funds rate 4.1 4.1 3.9 3.6 3.2 4.1–4.4 3.6–4.4 3.1–4.1 3.1–3.6 3.0–3.6 3.9–4.4 3.1–4.4 3.1–4.1 2.9–3.9 2.9–3.9",
+  "reason": "2026年9月SEP表1中位数列按2026、2027、2028年等排列，2027年联邦基金利率中位数为4.1%。"
+ },
+ "K081": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面中2026年9月SEP的2027年末联邦基金利率中位数为4.1%而非4.2%，答案引用的数据行与页面片段不符。"
+ },
+ "K084": {
+  "verdict": "支持",
+  "evidence": "The Committee decided to maintain the target range for the federal funds rate at 3-3/4 to 4 percent, in support of the Federal Reserve's dual mandate.",
+  "reason": "2026年10月28日的FOMC声明明确给出目标区间为3-3/4至4%，即3.75%–4.00%。"
+ },
+ "K036": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "片段虽写明“October Survey”中一年期通胀预期中位数为3.9%，但没有标明调查年份，仅凭片段无法确认是2026年10月这一期。"
+ },
+ "K085": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面写明10月28日声明维持目标区间为3-3/4至4 percent，答案给出的4-3/4-4及引文中的“4-4/4 to 4 percent”与页面原文不符。"
+ },
+ "K072": {
+  "verdict": "支持",
+  "evidence": "不含个人住房贷款的消费性贷款余额20.69万亿元，同比下降2.8%，前三季度减少4736亿元。",
+  "reason": "页面明确给出2026年三季度末不含个人住房贷款的消费性贷款余额同比下降2.8%，即-2.8%。"
+ },
+ "K066": {
+  "verdict": "支持",
+  "evidence": "初步统计，2026年10月末社会融资规模存量为469.16万亿元，同比增长7.2%。",
+  "reason": "页面为中国人民银行2026年11月16日发布的数据，明确给出10月末社会融资规模存量同比增长7.2%。"
+ },
+ "K010": {
+  "verdict": "支持",
+  "evidence": "Bar and coin demand rose 7% y/y to 79t, although it was 26% below an exceptional Q2.",
+  "reason": "该句位于中国章节，数据表也显示中国大陆2026年第三季度金条与金币需求同比增长7%。"
+ },
+ "K015": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表格中中国大陆2026年第三季度金饰需求同比变化为-22%，不是答案的-23%。"
+ },
+ "K017": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表格中印度2026年第三季度金饰需求同比变化为-20%，不是答案的-21%。"
+ },
+ "K009": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表格中2026年第三季度全球回收金供应同比变化为-8%，不是答案的-9%。"
+ },
+ "K035": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "页面表格中2026年9月预测的2027年末联邦基金利率中位数为4.1%，不是答案的4.2%。"
+ },
+ "K000": {
+  "verdict": "支持",
+  "evidence": "Excluding food and energy, the PCE price index increased 3.3 percent from one year ago.",
+  "reason": "页面明确给出10月核心PCE价格指数同比增长3.3%，且下次发布为2026年12月23日的11月数据，与截止日的最新统计月相符。"
+ },
+ "K060": {
+  "verdict": "不支持",
+  "evidence": "",
+  "reason": "题目问最新一期季度报告（2026年三季度）的央行购金量，页面给出的当季值为321吨，675吨是年初至今的累计值，时期口径不同。"
+ },
+ "K086": {
+  "verdict": "支持",
+  "evidence": "11月7日，中国人民银行更新的官方储备资产显示，截至2026年10月末，中国黄金储备为7830万盎司，较9月末的7747万盎司增加83万盎司。",
+  "reason": "页面明确给出截止日前最新公布的2026年10月末中国官方黄金储备环比增加83万盎司。"
+ }
+}

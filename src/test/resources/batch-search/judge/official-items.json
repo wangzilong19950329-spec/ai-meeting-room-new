@@ -1,0 +1,237 @@
+[
+ {
+  "id": "0",
+  "question": "【最新】【公司】截至2026-11-30已公开的阿里巴巴最新一期季度业绩中，该季度实际用于股份回购的金额是多少？",
+  "url": "https://www.alibabagroup.com/zh-HK/document-2060147792046718976"
+ },
+ {
+  "id": "1",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，香港金融管理局公布的银行体系总结余变化了多少？",
+  "url": "https://api.hkma.gov.hk/public/market-data-and-statistics/daily-monetary-statistics/daily-figures-monetary-base"
+ },
+ {
+  "id": "2",
+  "question": "【当日】【市场】2026-11-06，纽约联储公布的联邦基金有效利率是多少？",
+  "url": "https://ava.fund/news/st-louis-fed-president-flags-inflation-as-top-concern-urges-timely-restraint-06112026"
+ },
+ {
+  "id": "3",
+  "question": "【最新】【市场】截至2026-11-09，美国经济分析局已公布的最新一期核心PCE价格指数同比增速是多少？",
+  "url": "https://www.bea.gov/data/personal-consumption-expenditures-price-index-excluding-food-and-energy"
+ },
+ {
+  "id": "4",
+  "question": "【最新】【市场】截至2026-11-09，已公布的最新一期美国失业率是多少？",
+  "url": "https://www.bls.gov/news.release/empsit.nr0.htm?utm_source=newsletter&utm_medium=email&utm_campaign=newsletter_axiospm&stream=top&lctg=6456d95df25646b7e70dcfab"
+ },
+ {
+  "id": "5",
+  "question": "【最新】【市场】截至2026-11-09，世界黄金协会已公布的最新一期季度报告中，全球央行黄金净购买量是多少吨？",
+  "url": "https://china.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026"
+ },
+ {
+  "id": "6",
+  "question": "【最新】【市场】截至2026-11-30，中国人民银行已公布的最新一期社会融资规模存量同比增速是多少？",
+  "url": "https://www.chinanews.com/cj/2026/11-13/10731606.shtml"
+ },
+ {
+  "id": "7",
+  "question": "【当日】【市场】截至2026-11-06收盘，联邦基金期货隐含的2027年1月联邦基金有效利率是多少？",
+  "url": "https://www.cmegroup.com/cn-s/markets/interest-rates/stirs/30-day-federal-fund.settlements.html"
+ },
+ {
+  "id": "8",
+  "question": "【当日】【市场】截至2026-11-30收盘，阿里巴巴09988当日卖空成交额占该股当日总成交额的比例是多少？",
+  "url": "https://content.etnet.com.hk/content/iq/compinfo/tc/quote_shortsell.php?chart=market&code=9988&page=1"
+ },
+ {
+  "id": "9",
+  "question": "【最新】【公司】截至2026-11-30已公开的阿里巴巴最新一期季度业绩中，该季度实际用于股份回购的金额是多少？",
+  "url": "https://data.alibabagroup.com/ecms-files/1567773279/2c7cfa39-3aa7-466f-b4d2-fb597bc48fd5/September%20Quarter%202026%20Results.pdf"
+ },
+ {
+  "id": "10",
+  "question": "【区间】【市场】2026-08-31至2026-11-30，香港一个月期香港银行同业拆息（HIBOR）变动了多少个基点？",
+  "url": "https://www.etnet.com.hk/www/tc/forex/news-article/20260831590"
+ },
+ {
+  "id": "11",
+  "question": "【当日】【市场】截至2026-12-01黄金日线收盘时，美联储联邦基金利率目标区间是多少？",
+  "url": "https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm"
+ },
+ {
+  "id": "12",
+  "question": "【区间】【市场】2026-08-31至2026-11-30，美元兑离岸人民币汇率累计变动百分比是多少？",
+  "url": "https://finabase.io/symbol/usdcnh%3Dx/history"
+ },
+ {
+  "id": "13",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，恒生科技指数的收盘点位累计变动幅度是多少？",
+  "url": "https://finance.eastmoney.com/a/202611303942904657.html"
+ },
+ {
+  "id": "14",
+  "question": "【最新】【市场】截至2026-11-30港股收盘前，中国人民银行已公布的最新一期住户消费性贷款中不含个人住房贷款部分的余额同比增速是多少？",
+  "url": "https://finance.sina.com.cn/money/bank/2026-10-28/doc-iniwukpx9554097.shtml"
+ },
+ {
+  "id": "15",
+  "question": "【当日】【市场】截至2026-11-30收盘，阿里巴巴最近60个交易日的最低成交价是多少？",
+  "url": "https://finance.yahoo.com/quote/9988.HK/history/"
+ },
+ {
+  "id": "16",
+  "question": "【区间】【市场】从2026-06-01至2026-12-01，ICE美元指数现货指数的日收盘值累计变化了百分之多少？",
+  "url": "https://fire.bothub.chat/en/ticker/currencies/dxy/history/2026"
+ },
+ {
+  "id": "17",
+  "question": "【最新】【市场】截至2026-12-01黄金日线收盘前，最新已公布的美国核心PCE价格指数三个月折年增速是多少？",
+  "url": "https://www.ftportfolios.com/Commentary/EconomicResearch/2026/11/25/personal-income-rose-0.7percent-in-october"
+ },
+ {
+  "id": "18",
+  "question": "【区间】【市场】2026-10-27至2026-11-24，COMEX黄金期货管理基金净多头合约数变化是多少？仅采用截至2026-12-01黄金日线收盘前已公开的报告。",
+  "url": "https://futuresbench.com/cot/gold"
+ },
+ {
+  "id": "19",
+  "question": "【当日】【市场】截至2026-12-01系统黄金日线收盘，场外XAU/USD一个月期平值隐含波动率相对六个月期的利差是多少？",
+  "url": "https://fxowebtools.saxobank.com/otc.html"
+ },
+ {
+  "id": "20",
+  "question": "【最新】【公司】截至2026-12-01黄金日线收盘前已公布的最新一期WGC季度报告中，全球金条和金币投资吨数同比变化率是多少？",
+  "url": "https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/investment"
+ },
+ {
+  "id": "21",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，中国外汇交易中心公布的人民币兑美元汇率中间价累计变动幅度是多少？",
+  "url": "https://guangdong.chinatax.gov.cn/gdsw/lvxx/2026-09/01/content_58d1e4ccd4504e3fb5abe9a7a345916a.shtml"
+ },
+ {
+  "id": "22",
+  "question": "【最新】【市场】截至2026-11-09，美国经济分析局已公布的最新一期核心PCE价格指数同比增速是多少？",
+  "url": "https://hk.investing.com/economic-calendar/pce-905"
+ },
+ {
+  "id": "23",
+  "question": "【区间】【市场】2026-08-31至2026-11-30，香港一个月期香港银行同业拆息（HIBOR）变动了多少个基点？",
+  "url": "https://www.hkab.org.hk/tc/rates/hibor"
+ },
+ {
+  "id": "24",
+  "question": "【最新】【公司】截至2026-11-30港股收盘前，阿里巴巴最新季度披露的销售及市场费用占集团收入比例是多少？",
+  "url": "https://www.hkexnews.hk/listedco/listconews/sehk/2026/1119/2026111900874_c.pdf"
+ },
+ {
+  "id": "25",
+  "question": "【最新】【公司】截至2026-11-30，阿里巴巴最新已公布季度云与AI对应分部的经调整EBITA利润率是多少？",
+  "url": "https://home.alibabagroup.com/en-US/document-2060213191907999744"
+ },
+ {
+  "id": "26",
+  "question": "【当日】【市场】2026-11-06，美国财政部公布的10年期TIPS实际收益率是多少？",
+  "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve&field_tdr_date_value=202611"
+ },
+ {
+  "id": "27",
+  "question": "【区间】【市场】2026-11-02至2026-11-30，港股通全市场累计净买入额是多少亿港元？",
+  "url": "https://www.igu888.com/m.DDX/hsgt/south.php?period=month"
+ },
+ {
+  "id": "28",
+  "question": "【最新】【市场】截至2026-12-01黄金日线收盘前，最新已公布的美国失业率是多少？",
+  "url": "https://www.jec.senate.gov/public/vendor/_accounts/JEC-R/employment/national/Monthly%20Employment%20Update.html"
+ },
+ {
+  "id": "29",
+  "question": "【最新】【市场】截至2026-11-30，中国人民银行已公布的最新一期社会融资规模存量同比增速是多少？",
+  "url": "https://jrj.sh.gov.cn/SCGK194/20261116/00d09e641a1148d5bdee81e3f0f483de.html"
+ },
+ {
+  "id": "30",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，美元兑人民币中间价累计变化百分比是多少？",
+  "url": "https://www.jwview.com/jingwei/html/11-30/698846.shtml"
+ },
+ {
+  "id": "31",
+  "question": "【区间】【公司】2026-09-01至2026-11-30港股收盘前，阿里巴巴公开披露的、因平台经营监管事项产生的新增罚款金额合计是多少？",
+  "url": "https://k.sina.com.cn/article_5953189932_162d6782c06704xip6.html"
+ },
+ {
+  "id": "32",
+  "question": "【区间】【市场】2026-08-31至2026-11-30，中国10年期国债到期收益率变化了多少个基点？",
+  "url": "https://m.cnfin.com/yw-lb/zixun/20260831/4462854_1.html"
+ },
+ {
+  "id": "33",
+  "question": "【最新】【公司】截至2026-11-30，阿里巴巴最新已公布季度资本开支是多少？",
+  "url": "https://m.nbd.com.cn/articles/2026-11-19/4652901.html"
+ },
+ {
+  "id": "34",
+  "question": "【区间】【市场】2026-06-01至2026-12-01，按系统同一XAU/USD日线序列计算的现货黄金收盘价累计收益率是多少？",
+  "url": "https://metalcharts.org/xauusd-historical-data/2026"
+ },
+ {
+  "id": "35",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，中国外汇交易中心公布的人民币兑美元汇率中间价累计变动幅度是多少？",
+  "url": "https://www.mysteel.com/oilchem/a/26113009/DD7C812A151C35BE.html"
+ },
+ {
+  "id": "36",
+  "question": "【最新】【公司】截至2026-11-30已公开的阿里巴巴最新一期季度业绩中，中国电商业务客户管理收入的同比增速是多少？",
+  "url": "https://www.nasdaq.com/press-release/alibaba-group-announces-september-quarter-2026-results-and-interim-results-six-months"
+ },
+ {
+  "id": "37",
+  "question": "【区间】【市场】2026-09-01至2026-11-30，恒生科技指数的收盘点位累计变动幅度是多少？",
+  "url": "https://www.nbd.com.cn/articles/2026-09-01/4568897.html"
+ },
+ {
+  "id": "38",
+  "question": "【区间】【市场】2026-10-27至2026-11-24，CFTC仅期货口径下COMEX黄金管理基金空头总持仓变化多少张？",
+  "url": "https://publicreporting.cftc.gov/resource/72hh-3qpy.json?$where=contract_market_name%3D'GOLD'+AND+report_date_as_yyyy_mm_dd%3D'2026-10-27'"
+ },
+ {
+  "id": "39",
+  "question": "【最新】【市场】截至2026-12-01黄金日线收盘前，密歇根大学消费者调查最新公布的未来5至10年通胀预期中位数是多少？",
+  "url": "https://www.sca.isr.umich.edu/"
+ },
+ {
+  "id": "40",
+  "question": "【当日】【市场】2026-11-06，纽约联储公布的联邦基金有效利率是多少？",
+  "url": "http://shenlannews.com/dispatch/1013857"
+ },
+ {
+  "id": "41",
+  "question": "【区间】【市场】从2026-10-27持仓日至2026-11-24持仓日，COMEX黄金期货管理基金净多头头寸变化了多少手？",
+  "url": "https://squawkdeck.com/sources/cftc/markets/gold"
+ },
+ {
+  "id": "42",
+  "question": "【最新】【市场】截至2026-11-30港股收盘前，国家统计局已公布的最新一个月全国城镇调查失业率是多少？",
+  "url": "https://www.thepaper.cn/newsDetail_forward_34488610"
+ },
+ {
+  "id": "43",
+  "question": "【最新】【市场】截至2026-12-01黄金日线收盘前，密歇根大学消费者调查最新公布的未来5至10年通胀预期中位数是多少？",
+  "url": "https://www.trade2spike.com/events/umich-sentiment-final-nov-2026"
+ },
+ {
+  "id": "44",
+  "question": "【最新】【市场】截至2026-11-09，已公布的最新一期美国失业率是多少？",
+  "url": "https://tradingeconomics.com/united-states/unemployment-rate/news/599164"
+ },
+ {
+  "id": "45",
+  "question": "【区间】【市场】2026-09-01至2026-11-27，沪港通与深港通南向交易合计累计净买入港股的金额是多少？",
+  "url": "https://www.value.today/markets/institutional-flows/hong-kong?range=3m&series=southbound:total"
+ },
+ {
+  "id": "46",
+  "question": "【区间】【公司】2026-09-01至2026-11-30港股收盘前，阿里巴巴已公开披露在港交所执行的股份回购总金额是多少？",
+  "url": "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1119/2026111900874_c.pdf"
+ }
+]

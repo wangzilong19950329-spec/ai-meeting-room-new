@@ -64,7 +64,7 @@ class PlanReplayTest {
                 return "";
             };
             PlanPath path = new PlanPath(router, reviewer(disagree, reviewPrompts), PlanFixtures.goldSource());
-            facts = BatchResearchService.resolve(questions, search, BatchSearchFixtures.stubOfficialSource(), cutoff, url -> null, path);
+            facts = BatchResearchService.resolve(questions, search, BatchSearchFixtures.stubOfficialSource(), cutoff, SearchCheck.none(), path);
         }
 
         Map<String, BatchFact> byId() {
