@@ -242,3 +242,24 @@ test('a ceiling-skipped review stays unreviewed instead of being promoted by an 
   assert.ok(view.result.classes.every(c => c.label === '未审'))
   assert.deepEqual(view.arrows, [])
 })
+
+test('a reviewer whose critiques the authors all conceded shows that no reply was needed instead of a missing stage', async () => {
+  const f = reviewedFixture()
+  for (const r of f.v2.peerResponses) for (const item of r.items) if (item.response === '坚持') item.response = '承认'
+  f.v2.peerReplies = []
+  const view = await overview(f)
+  const reviewers = view.lanes.filter(lane => f.v2.peerResponses.some(r => r.opinions.some(o =>
+    (o.reviewerMemberId != null ? `member:${o.reviewerMemberId}` : `${o.source === '红队' ? 'redTeam' : 'external'}:${o.reviewerModel}`) === lane.key)))
+  assert.ok(reviewers.some(lane => lane.kind === 'member') && reviewers.some(lane => lane.kind !== 'member'))
+  for (const lane of reviewers) {
+    assert.equal(cell(lane, 'reply').summary, '无需答复：作者没有坚持其意见', lane.key)
+  }
+})
+
+test('a reviewer whose insisted critique has no reply record still shows the stage as missing', async () => {
+  const f = reviewedFixture()
+  const gone = f.v2.peerReplies.find(r => r.reviewerMemberId != null).reviewerMemberId
+  f.v2.peerReplies = f.v2.peerReplies.filter(r => String(r.reviewerMemberId) !== String(gone))
+  const view = await overview(f)
+  assert.equal(cell(member(view, gone), 'reply').summary, '未记录此阶段')
+})

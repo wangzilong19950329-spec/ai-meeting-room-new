@@ -241,6 +241,15 @@ function scoresView(j) {
   }
 }
 
+// A reviewer is asked to reply only to critiques the author insisted on; with answered critiques and none insisted,
+// an empty reply row means nothing needed answering, not a lost record.
+function noReplyNeeded(v2, laneKey) {
+  const answered = list(v2.peerResponses).filter(r => !r.failed)
+  const mine = answered.flatMap(r => list(r.opinions).filter(o => reviewerKey(o) === laneKey)
+    .map(o => list(r.items).find(item => same(item.number, o.number))?.response))
+  return mine.length > 0 && !mine.includes('坚持')
+}
+
 export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
   if (!isCruxView(v2)) return null
   const entries = records(v2)
@@ -252,6 +261,7 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
     const notices = own.flatMap(e => noticesFor(e.record, stage))
     if (own.length) summary = `${{ blind: '已作答', review: '审查', response: '回应', reply: '答复', reestimate: '再估' }[stage]} ${own.length} 份记录`
     if (stage === 'blind' && own.length) summary = `独立盲答 · ${own.reduce((n, e) => n + list(e.record.drivers).length, 0)} 个驱动判断`
+    if (stage === 'reply' && !own.length && noReplyNeeded(v2, lane.key)) summary = '无需答复：作者没有坚持其意见'
     if (stage === 'research' && lane.kind === 'member') {
       const research = list(v2.research).find(r => same(r.memberId, lane.memberId))
       const researchCell = research ? researchView(research) : { summary: '未记录研究过程', details: [] }
