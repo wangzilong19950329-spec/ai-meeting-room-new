@@ -1,0 +1,1769 @@
+[
+ {
+  "id": "275",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-08-07"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "276",
+  "route": "search",
+  "reason": "目录中没有美国经济分析局的核心PCE价格指数数据。"
+ },
+ {
+  "id": "277",
+  "route": "search",
+  "reason": "目录中没有美元指数DXY日线，quote仅覆盖sh、sz、bj、hk市场。"
+ },
+ {
+  "id": "278",
+  "route": "search",
+  "reason": "目录中没有联邦基金期货价格数据。"
+ },
+ {
+  "id": "279",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的黄金ETF持仓数据。"
+ },
+ {
+  "id": "280",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的全球央行购金季度数据。"
+ },
+ {
+  "id": "281",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的金条与金币需求数据。"
+ },
+ {
+  "id": "282",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest"
+   },
+   "b": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest-1"
+   }
+  },
+  "formula": "(a-b)*1000",
+  "unit": "人"
+ },
+ {
+  "id": "283",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "284",
+  "route": "search",
+  "reason": "目录中没有美元指数DXY收盘数据。"
+ },
+ {
+  "id": "285",
+  "route": "search",
+  "reason": "目录中没有美联储议息会议公布的联邦基金利率目标区间。"
+ },
+ {
+  "id": "286",
+  "route": "search",
+  "reason": "目录中没有美联储经济预测摘要数据。"
+ },
+ {
+  "id": "287",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-08-07"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-08-07"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-06"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "288",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的全球黄金ETF持仓数据。"
+ },
+ {
+  "id": "289",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "290",
+  "route": "search",
+  "reason": "目录中没有纽约联储的联邦基金有效利率数据。"
+ },
+ {
+  "id": "291",
+  "route": "search",
+  "reason": "目录中没有核心PCE价格指数数据。"
+ },
+ {
+  "id": "292",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "LNS14000000",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "293",
+  "route": "search",
+  "reason": "目录中没有全球实物支持型黄金ETF持仓数据。"
+ },
+ {
+  "id": "294",
+  "route": "search",
+  "reason": "目录中没有美元指数DXY收盘数据。"
+ },
+ {
+  "id": "295",
+  "route": "search",
+  "reason": "目录中没有联邦基金利率目标区间数据。"
+ },
+ {
+  "id": "296",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-08-07"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-08-07"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-06"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "297",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的全球黄金ETF持仓数据。"
+ },
+ {
+  "id": "298",
+  "route": "search",
+  "reason": "目录中没有美元指数DXY收盘数据。"
+ },
+ {
+  "id": "299",
+  "route": "search",
+  "reason": "目录中没有纽约联储的联邦基金有效利率数据。"
+ },
+ {
+  "id": "300",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-06"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-11-06"
+   }
+  },
+  "formula": "a-b",
+  "unit": "%"
+ },
+ {
+  "id": "301",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的全球黄金ETF持仓数据。"
+ },
+ {
+  "id": "302",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的北美地区黄金ETF持仓数据。"
+ },
+ {
+  "id": "303",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会的欧洲地区黄金ETF持仓数据。"
+ },
+ {
+  "id": "519",
+  "route": "search",
+  "reason": "目录中没有国家统计局社会消费品零售总额数据。"
+ },
+ {
+  "id": "520",
+  "route": "search",
+  "reason": "目录中没有香港银行公会1个月HIBOR定盘利率。"
+ },
+ {
+  "id": "521",
+  "route": "search",
+  "reason": "需要检索中央监管部门的正式政策文件，目录中没有此类数据。"
+ },
+ {
+  "id": "522",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴财报的客户管理收入数据。"
+ },
+ {
+  "id": "523",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴云智能集团分部收入数据。"
+ },
+ {
+  "id": "524",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度自由现金流数据。"
+ },
+ {
+  "id": "525",
+  "route": "search",
+  "reason": "目录中没有09988的沪深港通南向每日买卖成交额。"
+ },
+ {
+  "id": "526",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "mean",
+    "field": "volume",
+    "n": 20,
+    "end": "2026-11-30",
+    "include_end": true
+   },
+   "b": {
+    "src": "series",
+    "op": "mean",
+    "field": "volume",
+    "n": 60,
+    "end": "2026-11-30",
+    "include_end": true
+   }
+  },
+  "formula": "a/b",
+  "unit": "倍"
+ },
+ {
+  "id": "527",
+  "route": "search",
+  "reason": "目录中没有国家统计局实物商品网上零售额数据。"
+ },
+ {
+  "id": "528",
+  "route": "search",
+  "reason": "目录中没有国家统计局消费者信心指数。"
+ },
+ {
+  "id": "529",
+  "route": "search",
+  "reason": "目录中没有国家统计局全国居民人均可支配收入数据。"
+ },
+ {
+  "id": "530",
+  "route": "search",
+  "reason": "需要检索中央部门以旧换新补贴政策文件，目录中没有此类数据。"
+ },
+ {
+  "id": "531",
+  "route": "search",
+  "reason": "目录中没有香港金融管理局银行体系总结余数据。"
+ },
+ {
+  "id": "532",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-09-01"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-27"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "533",
+  "route": "search",
+  "reason": "目录中没有中国外汇交易中心美元兑人民币中间价。"
+ },
+ {
+  "id": "534",
+  "route": "search",
+  "reason": "需要检索生成式人工智能服务监管的正式规定，目录中没有此类数据。"
+ },
+ {
+  "id": "535",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴分部经调整EBITA数据。"
+ },
+ {
+  "id": "536",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴销售及市场费用和集团收入数据。"
+ },
+ {
+  "id": "537",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴云与AI所属分部经调整EBITA数据。"
+ },
+ {
+  "id": "538",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴现金资本开支数据。"
+ },
+ {
+  "id": "539",
+  "route": "search",
+  "reason": "需要检索业绩公告或业绩会中的资本开支指引，目录中没有此类内容。"
+ },
+ {
+  "id": "540",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴股份回购执行记录。"
+ },
+ {
+  "id": "541",
+  "route": "search",
+  "reason": "目录中没有东财口径的日度市盈率TTM序列，也没有计算历史百分位所需的相应运算。"
+ },
+ {
+  "id": "542",
+  "route": "search",
+  "reason": "目录中没有港交所南向交易全市场买入及卖出成交金额。"
+ },
+ {
+  "id": "543",
+  "route": "search",
+  "reason": "目录中没有国家统计局核心CPI数据。"
+ },
+ {
+  "id": "544",
+  "route": "search",
+  "reason": "目录中没有中国人民银行社会融资规模存量数据。"
+ },
+ {
+  "id": "545",
+  "route": "search",
+  "reason": "目录中没有中国人民银行7天期逆回购操作利率。"
+ },
+ {
+  "id": "546",
+  "route": "search",
+  "reason": "目录中没有美联储联邦基金利率目标区间数据。"
+ },
+ {
+  "id": "547",
+  "route": "search",
+  "reason": "需要检索电商平台收费监管的正式规定，目录中没有此类数据。"
+ },
+ {
+  "id": "548",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴中国电商GMV披露数据。"
+ },
+ {
+  "id": "549",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴财报分部数据，缺即时零售业务季度经调整EBITA。"
+ },
+ {
+  "id": "550",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺云与AI分部本期及上年同期的对外客户收入。"
+ },
+ {
+  "id": "551",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺季度股权激励费用。"
+ },
+ {
+  "id": "552",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺季度计入损益的投资净收益或净损失。"
+ },
+ {
+  "id": "553",
+  "route": "search",
+  "reason": "目录中没有港交所卖空成交金额，日线只有成交股数，也没有当日总成交金额。"
+ },
+ {
+  "id": "554",
+  "route": "search",
+  "reason": "目录中没有国家统计局服务零售额累计同比数据。"
+ },
+ {
+  "id": "555",
+  "route": "search",
+  "reason": "目录中没有国家统计局全国城镇调查失业率数据。"
+ },
+ {
+  "id": "556",
+  "route": "search",
+  "reason": "目录中没有中国人民银行住户消费性贷款数据。"
+ },
+ {
+  "id": "557",
+  "route": "search",
+  "reason": "目录中没有香港金融管理局基本利率数据。"
+ },
+ {
+  "id": "558",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺客户管理收入和中国电商分部收入。"
+ },
+ {
+  "id": "559",
+  "route": "search",
+  "reason": "需核查最新财报的披露内容，目录中没有公司财报文本。"
+ },
+ {
+  "id": "560",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺集团季度折旧及无形资产摊销。"
+ },
+ {
+  "id": "561",
+  "route": "search",
+  "reason": "目录中没有公司资产负债表数据，缺现金及现金等价物余额。"
+ },
+ {
+  "id": "562",
+  "route": "search",
+  "reason": "目录中没有国家统计局实物商品网上零售额数据。"
+ },
+ {
+  "id": "563",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-09-01"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "latest"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "564",
+  "route": "search",
+  "reason": "目录中没有监管处罚公告或公司披露信息。"
+ },
+ {
+  "id": "565",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺中国电商分部经调整EBITA及可比同期值。"
+ },
+ {
+  "id": "566",
+  "route": "search",
+  "reason": "目录中没有公司披露的淘宝天猫线上实物商品GMV数据。"
+ },
+ {
+  "id": "567",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺即时零售业务经营亏损。"
+ },
+ {
+  "id": "568",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺云与AI分部经调整EBITA和分部收入。"
+ },
+ {
+  "id": "569",
+  "route": "search",
+  "reason": "目录中没有公司披露的外部客户AI相关产品收入。"
+ },
+ {
+  "id": "570",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺云与AI基础设施现金资本开支。"
+ },
+ {
+  "id": "571",
+  "route": "search",
+  "reason": "目录中没有业绩公告或业绩会内容，缺2027财年资本开支指引。"
+ },
+ {
+  "id": "572",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺本期及上年同期经调整净利润。"
+ },
+ {
+  "id": "573",
+  "route": "search",
+  "reason": "目录中没有公司股份回购披露数据。"
+ },
+ {
+  "id": "574",
+  "route": "search",
+  "reason": "目录中没有港交所卖空成交金额，也没有当日总成交金额。"
+ },
+ {
+  "id": "575",
+  "route": "search",
+  "reason": "目录中没有东财口径的日度TTM市盈率序列，且没有历史百分位所需的相应运算。"
+ },
+ {
+  "id": "576",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺中国电商分部本期及可比同期收入。"
+ },
+ {
+  "id": "577",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺云与AI分部外部客户收入。"
+ },
+ {
+  "id": "578",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺集团季度现金资本开支总额。"
+ },
+ {
+  "id": "579",
+  "route": "search",
+  "reason": "需要阿里巴巴财报现金流量表中的营运资本变动数据，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "580",
+  "route": "search",
+  "reason": "需要阿里巴巴财报披露的投资收益或损失净额，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "581",
+  "route": "search",
+  "reason": "需要阿里巴巴财报披露的净现金余额及其构成，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "582",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-09-01",
+    "field": "close"
+   },
+   "b": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   }
+  },
+  "formula": "(b/a-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "583",
+  "route": "search",
+  "reason": "目录中没有中国外汇交易中心人民币兑美元汇率中间价。"
+ },
+ {
+  "id": "584",
+  "route": "search",
+  "reason": "目录中没有国家统计局全国居民人均可支配收入数据。"
+ },
+ {
+  "id": "585",
+  "route": "search",
+  "reason": "需要查阿里巴巴业绩发布日期公告，目录中没有公司公告数据。"
+ },
+ {
+  "id": "586",
+  "route": "search",
+  "reason": "需要阿里巴巴季度业绩中的技术服务费收入披露，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "587",
+  "route": "search",
+  "reason": "需要阿里巴巴披露的即时零售订单量增速，目录中没有公司经营数据。"
+ },
+ {
+  "id": "588",
+  "route": "search",
+  "reason": "需要阿里巴巴云与AI分部的折旧及摊销费用，目录中没有公司分部财务数据。"
+ },
+ {
+  "id": "589",
+  "route": "search",
+  "reason": "需要阿里巴巴财报附注中的资本承诺余额，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "590",
+  "route": "search",
+  "reason": "需要阿里巴巴季度经营现金流净额，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "591",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴实际流通在外普通股数量数据。"
+ },
+ {
+  "id": "592",
+  "route": "search",
+  "reason": "目录中没有香港金融管理局银行体系总结余数据。"
+ },
+ {
+  "id": "593",
+  "route": "search",
+  "reason": "目录中没有国家统计局消费者信心指数。"
+ },
+ {
+  "id": "594",
+  "route": "search",
+  "reason": "目录中没有港股通南向资金对个股的每日买入和卖出成交金额。"
+ },
+ {
+  "id": "595",
+  "route": "search",
+  "reason": "目录中没有港股通全市场南向资金每日买入和卖出成交金额。"
+ },
+ {
+  "id": "596",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "mean",
+    "n": 5,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "volume"
+   },
+   "b": {
+    "src": "series",
+    "op": "mean",
+    "n": 20,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "volume"
+   }
+  },
+  "formula": "a/b",
+  "unit": "倍"
+ },
+ {
+  "id": "597",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "min",
+    "n": 60,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "low"
+   }
+  },
+  "formula": "a",
+  "unit": "港元/股"
+ },
+ {
+  "id": "598",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "close",
+    "date": "2026-09-01",
+    "field": "close"
+   },
+   "b": {
+    "src": "series",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   },
+   "c": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-09-01",
+    "field": "close"
+   },
+   "d": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   }
+  },
+  "formula": "((b/a-1)-(d/c-1))*100",
+  "unit": "百分点"
+ },
+ {
+  "id": "599",
+  "route": "search",
+  "reason": "目录中没有东财日度市盈率TTM序列，也没有计算该序列百分位所需的历史盈利数据。"
+ },
+ {
+  "id": "600",
+  "route": "search",
+  "reason": "目录中没有东财口径的京东市盈率TTM、市值或归母净利润数据。"
+ },
+ {
+  "id": "601",
+  "route": "search",
+  "reason": "目录中没有国家统计局实物商品网上零售额数据。"
+ },
+ {
+  "id": "602",
+  "route": "search",
+  "reason": "需要阿里巴巴中国核心电商分部的经调整EBITA，目录中没有公司分部财务数据。"
+ },
+ {
+  "id": "603",
+  "route": "search",
+  "reason": "需要阿里巴巴云与AI分部的经调整EBITA，目录中没有公司分部财务数据。"
+ },
+ {
+  "id": "604",
+  "route": "search",
+  "reason": "需要阿里巴巴自由现金流调节表中的资本性支出，目录中没有公司财务报告数据。"
+ },
+ {
+  "id": "605",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴港交所股份回购成交金额数据。"
+ },
+ {
+  "id": "606",
+  "route": "search",
+  "reason": "目录中没有港交所卖空成交金额，行情序列也不提供股份总成交金额。"
+ },
+ {
+  "id": "607",
+  "route": "search",
+  "reason": "目录中没有香港证监会汇总须申报淡仓数据。"
+ },
+ {
+  "id": "608",
+  "route": "search",
+  "reason": "目录中没有香港金融管理局银行体系总结余日度序列。"
+ },
+ {
+  "id": "609",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，无法取得阿里巴巴最新资产负债表的现金及现金等价物余额。"
+ },
+ {
+  "id": "610",
+  "route": "search",
+  "reason": "目录中没有公司回购公告数据，无法取得阿里巴巴最新季度美国市场ADS实际回购成交金额。"
+ },
+ {
+  "id": "611",
+  "route": "search",
+  "reason": "series虽有收盘价和成交量，但缺少按涨跌日条件筛选并累计成交股数的运算，公式也不支持条件判断。"
+ },
+ {
+  "id": "612",
+  "route": "search",
+  "reason": "目录中没有港股通持股股数及同日已发行普通股总数数据。"
+ },
+ {
+  "id": "613",
+  "route": "search",
+  "reason": "quote只提供价格字段，缺少腾讯的市值、归母净利润TTM或东财口径市盈率。"
+ },
+ {
+  "id": "614",
+  "route": "search",
+  "reason": "目录中没有香港财资市场公会美元兑港元即期汇率定盘价序列。"
+ },
+ {
+  "id": "615",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-09-01"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-27"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "616",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，无法取得阿里巴巴半年度集团经调整EBITA及上年同期值。"
+ },
+ {
+  "id": "356",
+  "route": "search",
+  "reason": "目录中没有国家统计局非制造业商务活动指数。"
+ },
+ {
+  "id": "357",
+  "route": "search",
+  "reason": "目录中没有香港银行同业拆息（HIBOR）数据。"
+ },
+ {
+  "id": "358",
+  "route": "search",
+  "reason": "需要市场监管总局的整改评估披露文本，目录中没有。"
+ },
+ {
+  "id": "359",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度业绩中的客户管理收入数据。"
+ },
+ {
+  "id": "360",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度业绩中的云智能集团收入数据。"
+ },
+ {
+  "id": "361",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度股份回购金额。"
+ },
+ {
+  "id": "362",
+  "route": "search",
+  "reason": "目录中没有港股通持股数量和已发行股本数据。"
+ },
+ {
+  "id": "363",
+  "route": "search",
+  "reason": "目录中没有港股卖空成交额，日线也只有成交股数而没有成交额。"
+ },
+ {
+  "id": "364",
+  "route": "search",
+  "reason": "目录中没有国家统计局社会消费品零售总额数据。"
+ },
+ {
+  "id": "365",
+  "route": "search",
+  "reason": "目录中没有国家统计局实物商品网上零售额数据。"
+ },
+ {
+  "id": "366",
+  "route": "search",
+  "reason": "目录中没有国家统计局消费者信心指数。"
+ },
+ {
+  "id": "367",
+  "route": "search",
+  "reason": "目录中没有中国人民银行社会融资规模存量数据。"
+ },
+ {
+  "id": "368",
+  "route": "search",
+  "reason": "目录中没有中国国债到期收益率数据。"
+ },
+ {
+  "id": "369",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-08-31"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-11-30"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点",
+  "note": "终点日期照题目填写，但信息截止时点为纽约时间2026-11-30 04:00，当日收益率届时尚未发布；程序须按截止时点校验，若要改用截止前最新一期，需由出题方确认。"
+ },
+ {
+  "id": "370",
+  "route": "search",
+  "reason": "目录中没有美元兑离岸人民币汇率数据。"
+ },
+ {
+  "id": "371",
+  "route": "search",
+  "reason": "目录中没有香港银行体系总结余数据。"
+ },
+ {
+  "id": "372",
+  "route": "search",
+  "reason": "目录中没有港股通全市场净买入额数据。"
+ },
+ {
+  "id": "373",
+  "route": "search",
+  "reason": "需要检索监管文件文本，目录中没有。"
+ },
+ {
+  "id": "374",
+  "route": "search",
+  "reason": "需要检索生成式人工智能监管文件文本，目录中没有。"
+ },
+ {
+  "id": "375",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴中国电商业务经调整EBITA数据。"
+ },
+ {
+  "id": "376",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴即时零售业务经调整经营亏损数据。"
+ },
+ {
+  "id": "377",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴销售和市场费用数据。"
+ },
+ {
+  "id": "378",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴履约费用数据。"
+ },
+ {
+  "id": "379",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴云与AI分部的收入和经调整EBITA数据。"
+ },
+ {
+  "id": "380",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度资本开支数据。"
+ },
+ {
+  "id": "381",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴季度自由现金流数据。"
+ },
+ {
+  "id": "382",
+  "route": "search",
+  "reason": "需要业绩发布材料或电话会中的资本开支指引，目录中没有。"
+ },
+ {
+  "id": "383",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴一年内到期有息债务数据。"
+ },
+ {
+  "id": "384",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴现金及现金等价物数据。"
+ },
+ {
+  "id": "385",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴股份回购授权的未使用额度公告数据。"
+ },
+ {
+  "id": "386",
+  "route": "search",
+  "reason": "目录中没有公司股份回购披露及实际支付金额数据"
+ },
+ {
+  "id": "387",
+  "route": "search",
+  "reason": "目录中没有市盈率TTM的历史日度序列，也没有百分位运算所需的估值数据"
+ },
+ {
+  "id": "388",
+  "route": "search",
+  "reason": "目录中没有国家统计局居民人均可支配收入数据"
+ },
+ {
+  "id": "389",
+  "route": "search",
+  "reason": "目录中没有国家统计局核心CPI数据"
+ },
+ {
+  "id": "390",
+  "route": "search",
+  "reason": "目录中没有中国人民银行住户短期贷款数据"
+ },
+ {
+  "id": "391",
+  "route": "search",
+  "reason": "目录中没有中国人民银行M1数据"
+ },
+ {
+  "id": "392",
+  "route": "search",
+  "reason": "目录中没有财政部一般公共预算支出数据"
+ },
+ {
+  "id": "393",
+  "route": "search",
+  "reason": "需要查阅以旧换新政策文件文本，目录中没有"
+ },
+ {
+  "id": "394",
+  "route": "search",
+  "reason": "目录中没有香港HIBOR利率数据"
+ },
+ {
+  "id": "395",
+  "route": "search",
+  "reason": "目录中没有联邦基金利率目标区间数据，国债收益率不能替代"
+ },
+ {
+  "id": "396",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "field": "close",
+    "date": "2026-08-31"
+   },
+   "b": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "field": "close",
+    "date": "2026-11-30"
+   }
+  },
+  "formula": "(b/a-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "397",
+  "route": "search",
+  "reason": "目录中没有港股主板成交额数据，行情接口只提供价格字段"
+ },
+ {
+  "id": "398",
+  "route": "search",
+  "reason": "目录中没有港股通个股成交及净买入数据"
+ },
+ {
+  "id": "399",
+  "route": "search",
+  "reason": "虽有阿里巴巴成交量日线，但缺少按涨跌日条件分组求和成交量的运算"
+ },
+ {
+  "id": "400",
+  "route": "search",
+  "reason": "目录中没有香港证监会须申报淡仓数据"
+ },
+ {
+  "id": "401",
+  "route": "search",
+  "reason": "目录中没有公司中国电商业务订单量数据"
+ },
+ {
+  "id": "402",
+  "route": "search",
+  "reason": "目录中没有公司中国电商业务商品交易总额数据"
+ },
+ {
+  "id": "403",
+  "route": "search",
+  "reason": "目录中没有公司客户管理收入冲减金额数据"
+ },
+ {
+  "id": "404",
+  "route": "search",
+  "reason": "目录中没有公司即时零售单均履约成本数据"
+ },
+ {
+  "id": "405",
+  "route": "search",
+  "reason": "目录中没有公司即时零售单均补贴数据"
+ },
+ {
+  "id": "406",
+  "route": "search",
+  "reason": "目录中没有公司云与AI分部外部客户收入数据"
+ },
+ {
+  "id": "407",
+  "route": "search",
+  "reason": "目录中没有公司AI相关产品收入数据"
+ },
+ {
+  "id": "408",
+  "route": "search",
+  "reason": "目录中没有公司分部经营现金流数据"
+ },
+ {
+  "id": "409",
+  "route": "search",
+  "reason": "目录中没有公司云与AI基础设施资本开支数据"
+ },
+ {
+  "id": "410",
+  "route": "search",
+  "reason": "目录中没有公司营运资金变动及现金流量表数据"
+ },
+ {
+  "id": "411",
+  "route": "search",
+  "reason": "目录中没有公司归母净利润非经常性损益数据"
+ },
+ {
+  "id": "412",
+  "route": "search",
+  "reason": "目录中没有公司财务报告的银行授信额度数据"
+ },
+ {
+  "id": "413",
+  "route": "search",
+  "reason": "需要查阅美国出口管制规定文本，目录中没有"
+ },
+ {
+  "id": "414",
+  "route": "search",
+  "reason": "需要查阅监管部门涉税信息报送规定文本，目录中没有"
+ },
+ {
+  "id": "415",
+  "route": "search",
+  "reason": "目录中没有公司现金分红公告及每股股息数据"
+ },
+ {
+  "id": "416",
+  "route": "search",
+  "reason": "可取数据目录中没有国家统计局制造业PMI新订单指数。"
+ },
+ {
+  "id": "417",
+  "route": "search",
+  "reason": "可取数据目录中没有国家统计局全国城镇调查失业率。"
+ },
+ {
+  "id": "418",
+  "route": "search",
+  "reason": "可取数据目录中没有国家统计局限额以上单位家用电器和音像器材类零售额增速。"
+ },
+ {
+  "id": "419",
+  "route": "search",
+  "reason": "可取数据目录中没有中国人民银行住户存款余额数据。"
+ },
+ {
+  "id": "420",
+  "route": "search",
+  "reason": "可取数据目录中没有中国人民银行社会融资规模存量中的政府债券余额数据。"
+ },
+ {
+  "id": "421",
+  "route": "search",
+  "reason": "可取数据目录中没有中国人民银行七天期逆回购操作利率。"
+ },
+ {
+  "id": "422",
+  "route": "search",
+  "reason": "可取数据目录中没有贷款市场报价利率（LPR）数据。"
+ },
+ {
+  "id": "423",
+  "route": "search",
+  "reason": "可取数据目录中没有美元兑港元即期汇率数据。"
+ },
+ {
+  "id": "424",
+  "route": "search",
+  "reason": "可取数据目录中没有香港金融管理局弱方兑换保证操作数据。"
+ },
+ {
+  "id": "425",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-08-31"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-11-30"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "426",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中期财务报告的利息费用。"
+ },
+ {
+  "id": "427",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中期财务报告的股份支付费用。"
+ },
+ {
+  "id": "428",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中期财务报告的购置物业及设备现金支出。"
+ },
+ {
+  "id": "429",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中期财务报告的已承诺未支付资本开支。"
+ },
+ {
+  "id": "430",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴已发行普通股及库存股股数数据。"
+ },
+ {
+  "id": "431",
+  "route": "search",
+  "reason": "可取数据目录中没有国家互联网信息办公室生成式人工智能服务备案名单。"
+ },
+ {
+  "id": "432",
+  "route": "search",
+  "reason": "可取数据目录中没有港股通南向资金净买入额数据。"
+ },
+ {
+  "id": "433",
+  "route": "search",
+  "reason": "该题需要查阅平台收费监管规定文本，可取数据目录无法提供。"
+ },
+ {
+  "id": "434",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中国电商业务经调整EBITA数据。"
+ },
+ {
+  "id": "435",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴中国电商业务收入数据。"
+ },
+ {
+  "id": "436",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴即时零售业务经营亏损数据。"
+ },
+ {
+  "id": "437",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴即时零售业务单均履约成本数据。"
+ },
+ {
+  "id": "438",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴新业务发展计划冲减客户管理收入的金额。"
+ },
+ {
+  "id": "439",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴AI相关产品收入占云业务外部客户收入比例的数据。"
+ },
+ {
+  "id": "440",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴季度折旧及摊销费用数据。"
+ },
+ {
+  "id": "441",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴财务报表的资本性支出承诺余额。"
+ },
+ {
+  "id": "442",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴一年内到期有息债务余额数据。"
+ },
+ {
+  "id": "443",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴季度经调整净利润数据。"
+ },
+ {
+  "id": "444",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴在港交所披露的股份回购金额数据。"
+ },
+ {
+  "id": "445",
+  "route": "search",
+  "reason": "可取数据目录中没有阿里巴巴股份回购授权剩余额度数据。"
+ },
+ {
+  "id": "446",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴已发行普通股及库存股数量数据。"
+ },
+ {
+  "id": "447",
+  "route": "search",
+  "reason": "日线只有价格和成交量（股），没有成交额字段，用价格乘成交量属于近似替代。"
+ },
+ {
+  "id": "448",
+  "route": "search",
+  "reason": "目录中没有香港证监会须申报淡仓数据及对应的已发行股数。"
+ },
+ {
+  "id": "449",
+  "route": "search",
+  "reason": "目录中没有中国人民银行居民短期贷款余额数据。"
+ },
+ {
+  "id": "450",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴中国电商业务客户管理收入及分部收入的财报数据。"
+ },
+ {
+  "id": "451",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴即时零售业务收入数据。"
+ },
+ {
+  "id": "452",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴即时零售业务订单量数据。"
+ },
+ {
+  "id": "453",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴88VIP付费会员数量数据。"
+ },
+ {
+  "id": "454",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴云业务外部客户收入数据。"
+ },
+ {
+  "id": "455",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴AI相关产品收入数据。"
+ },
+ {
+  "id": "456",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴经营活动现金流量净额的财报数据。"
+ },
+ {
+  "id": "457",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴营运资本变动对经营现金流影响的财报数据。"
+ },
+ {
+  "id": "458",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴股权投资公允价值变动损益数据。"
+ },
+ {
+  "id": "459",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴业绩发布中的资本开支指引信息。"
+ },
+ {
+  "id": "460",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴港股市盈率TTM数据。"
+ },
+ {
+  "id": "461",
+  "route": "search",
+  "reason": "目录中没有市盈率TTM的五年日度序列，也没有百分位运算。"
+ },
+ {
+  "id": "462",
+  "route": "search",
+  "reason": "目录中没有中国人民银行企业短期贷款及票据融资余额数据。"
+ },
+ {
+  "id": "463",
+  "route": "search",
+  "reason": "目录中没有香港金融管理局银行体系总结余数据。"
+ },
+ {
+  "id": "464",
+  "route": "search",
+  "reason": "目录中没有香港HIBOR利率数据。"
+ },
+ {
+  "id": "465",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴半年度经营现金流净额的财报数据。"
+ },
+ {
+  "id": "466",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴股权激励费用数据。"
+ },
+ {
+  "id": "467",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴有息债务的财报数据。"
+ },
+ {
+  "id": "468",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴支付利息现金金额数据。"
+ },
+ {
+  "id": "469",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴云与AI分部内部交易收入数据。"
+ },
+ {
+  "id": "470",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴合同负债余额数据。"
+ },
+ {
+  "id": "471",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴中国电商分部的股权激励费用调整数据。"
+ },
+ {
+  "id": "472",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴现金股息公告及支付日数据。"
+ },
+ {
+  "id": "473",
+  "route": "search",
+  "reason": "目录中没有国家统计局实物商品网上零售额数据。"
+ },
+ {
+  "id": "474",
+  "route": "search",
+  "reason": "目录中没有平台收费监管文件及其生效日期信息。"
+ },
+ {
+  "id": "475",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴中国电商业务经调整EBITA数据。"
+ },
+ {
+  "id": "476",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺阿里巴巴季度即时零售业务收入。"
+ },
+ {
+  "id": "477",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺季度销售和市场费用及收入。"
+ },
+ {
+  "id": "478",
+  "route": "search",
+  "reason": "目录中没有管理层业绩披露内容，缺即时零售单均亏损。"
+ },
+ {
+  "id": "479",
+  "route": "search",
+  "reason": "目录中没有公司分部财务数据，缺AI云与计算服务分部经调整EBITA。"
+ },
+ {
+  "id": "480",
+  "route": "search",
+  "reason": "目录中没有业绩发布或管理层资本开支指引。"
+ },
+ {
+  "id": "481",
+  "route": "search",
+  "reason": "目录中没有资产负债表数据，缺公司披露口径的净现金余额。"
+ },
+ {
+  "id": "482",
+  "route": "search",
+  "reason": "日线只有成交量（股），没有成交额字段。"
+ },
+ {
+  "id": "483",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "close",
+    "date": "2026-08-31",
+    "field": "close"
+   },
+   "b": {
+    "src": "series",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   },
+   "c": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-08-31",
+    "field": "close"
+   },
+   "d": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   }
+  },
+  "formula": "((b/a-1)-(d/c-1))*100",
+  "unit": "百分点"
+ },
+ {
+  "id": "484",
+  "route": "search",
+  "reason": "目录中没有港股通南向资金个股买卖成交额数据。"
+ },
+ {
+  "id": "485",
+  "route": "search",
+  "reason": "目录中没有香港证监会须申报淡仓数据。"
+ },
+ {
+  "id": "486",
+  "route": "search",
+  "reason": "目录中没有逐日股份回购披露数据。"
+ },
+ {
+  "id": "487",
+  "route": "search",
+  "reason": "目录中没有股份回购授权剩余额度数据。"
+ },
+ {
+  "id": "488",
+  "route": "search",
+  "reason": "目录中没有已发行普通股及库存股数量数据。"
+ },
+ {
+  "id": "489",
+  "route": "search",
+  "reason": "目录中没有历史日度TTM市盈率数据。"
+ },
+ {
+  "id": "490",
+  "route": "search",
+  "reason": "目录中没有东财口径的TTM市盈率数据。"
+ },
+ {
+  "id": "491",
+  "route": "search",
+  "reason": "目录中没有美股ADS收盘价和汇率数据。"
+ },
+ {
+  "id": "492",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "min",
+    "n": 60,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "low"
+   }
+  },
+  "formula": "a",
+  "unit": "港元"
+ },
+ {
+  "id": "493",
+  "route": "search",
+  "reason": "日线没有成交额字段，也没有按涨跌日分组求和的运算。"
+ },
+ {
+  "id": "494",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "close",
+    "date": "2026-11-30",
+    "field": "close"
+   },
+   "b": {
+    "src": "quote",
+    "market": "hk",
+    "code": "HSTECH",
+    "op": "mean",
+    "n": 60,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "close"
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "495",
+  "route": "search",
+  "reason": "目录中没有期权行情或隐含波动率数据。"
+ },
+ {
+  "id": "496",
+  "route": "search",
+  "reason": "目录中没有东财口径的TTM市盈率数据。"
+ },
+ {
+  "id": "497",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺中国电商业务收入同比增速。"
+ },
+ {
+  "id": "498",
+  "route": "search",
+  "reason": "目录中没有公司现金流量表数据。"
+ },
+ {
+  "id": "499",
+  "route": "search",
+  "reason": "目录中没有公司损益表中股权投资公允价值变动数据。"
+ },
+ {
+  "id": "500",
+  "route": "search",
+  "reason": "目录中没有公司分部折旧及摊销费用数据。"
+ },
+ {
+  "id": "501",
+  "route": "search",
+  "reason": "目录中没有港股通南向资金个股买卖成交额数据。"
+ },
+ {
+  "id": "502",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "series",
+    "op": "mean",
+    "n": 120,
+    "end": "2026-11-30",
+    "include_end": true,
+    "field": "close"
+   }
+  },
+  "formula": "a",
+  "unit": "港元"
+ },
+ {
+  "id": "503",
+  "route": "search",
+  "reason": "目录中没有HIBOR利率数据。"
+ },
+ {
+  "id": "504",
+  "route": "search",
+  "reason": "目录中没有公司分部财务数据，缺中国电商业务经调整EBITA。"
+ },
+ {
+  "id": "505",
+  "route": "search",
+  "reason": "目录中没有公司财报数据，缺季度经调整净利润。"
+ },
+ {
+  "id": "506",
+  "route": "search",
+  "reason": "可取数据目录只有行情、美债收益率、CFTC 持仓和 BLS 序列，没有阿里巴巴财报中的季度股权激励费用。"
+ },
+ {
+  "id": "507",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴财报的资本性支出数据，无法取得 2026-04-01 至 2026-09-30 两个季度的金额及其披露口径。"
+ },
+ {
+  "id": "508",
+  "route": "search",
+  "reason": "目录中没有阿里巴巴资产负债表及债务附注数据，无法取得一年内到期的有息债务总额。"
+ }
+]

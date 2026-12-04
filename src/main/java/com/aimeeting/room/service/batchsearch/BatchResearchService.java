@@ -76,14 +76,30 @@ public final class BatchResearchService {
             return Collections.emptyList();
         }
 
+        // The meeting's own series is loaded once: its description goes into the router prompt, its bars to the executor.
+        DailySeries own = null;
+        String ownText;
+        if (plans.series() == null) {
+            ownText = PlanPrompts.NO_SERIES;
+        } else {
+            try {
+                own = plans.series().load();
+                ownText = own == null ? PlanPrompts.SERIES_FAILED : own.describe();
+            } catch (RuntimeException seriesFailed) {
+                ownText = PlanPrompts.SERIES_FAILED;
+            }
+        }
+        DailySeries loaded = own;
+        SeriesSource ownSource = loaded == null ? null : () -> loaded;
+
         Map<String, FetchPlan> routed;
         try {
-            routed = FetchPlanParser.parse(plans.router().run(PlanPrompts.router(questions, cutoff)));
+            routed = FetchPlanParser.parse(plans.router().run(PlanPrompts.router(questions, cutoff, ownText)));
         } catch (RuntimeException routerFailed) {
             routed = Collections.emptyMap();
         }
 
-        PlanExecutor executor = new PlanExecutor(source, plans.gold(), cutoff, plans.clock());
+        PlanExecutor executor = new PlanExecutor(source, ownSource, plans.quotes(), cutoff, plans.clock());
         Map<String, PlanResult> executed = new LinkedHashMap<>();
         Map<String, String> notAdopted = new HashMap<>();
         for (BatchQuestion q : questions) {

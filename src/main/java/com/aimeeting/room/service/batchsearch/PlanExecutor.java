@@ -19,7 +19,8 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * Executes a "data" fetch plan: fetches every input from the meeting's gold series or the Treasury curves, applies
+ * Executes a "data" fetch plan: fetches every input (the meeting's own daily series, another quote, the Treasury
+ * curves, CFTC reports or BLS series), applies
  * the time rules, evaluates the formula and writes the recipe in plain language. Any problem is a PlanException and
  * the question goes back to search; nothing is ever substituted (another date, another column).
  *
@@ -44,22 +45,32 @@ public final class PlanExecutor {
             "legacy", "传统报告（仅期货）");
 
     private final OfficialSeriesSource official;
-    private final GoldSeriesSource gold;
+    private final SeriesSource series;
+    private final QuoteSource quotes;
     private final ZonedDateTime cutoff;
     private final java.time.Clock clock;
-    private GoldSeries settledGold;
+    private DailySeries settledSeries;
+    private final Map<String, DailySeries> settledQuotes = new HashMap<>();
     private final Map<String, com.alibaba.fastjson.JSONArray> cftcRows = new HashMap<>();
     private final Map<String, LinkedHashMap<String, Double>> blsSeries = new HashMap<>();
     private final Map<String, Map<LocalDate, Map<String, Double>>> treasury = new HashMap<>();
 
-    public PlanExecutor(OfficialSeriesSource official, GoldSeriesSource gold, ZonedDateTime cutoff) {
-        this(official, gold, cutoff, java.time.Clock.systemUTC());
+    public PlanExecutor(OfficialSeriesSource official, SeriesSource series, ZonedDateTime cutoff) {
+        this(official, series, null, cutoff, java.time.Clock.systemUTC());
     }
 
-    /** The clock says when the program fetches; only the BLS rule needs it. */
-    public PlanExecutor(OfficialSeriesSource official, GoldSeriesSource gold, ZonedDateTime cutoff, java.time.Clock clock) {
+    public PlanExecutor(OfficialSeriesSource official, SeriesSource series, ZonedDateTime cutoff, java.time.Clock clock) {
+        this(official, series, null, cutoff, clock);
+    }
+
+    /**
+     * The meeting's own series (gold or the meeting's stock), other quotes (null when none) and the clock that says
+     * when the program fetches, which only the BLS rule needs.
+     */
+    public PlanExecutor(OfficialSeriesSource official, SeriesSource series, QuoteSource quotes, ZonedDateTime cutoff, java.time.Clock clock) {
         this.official = Objects.requireNonNull(official, "official");
-        this.gold = gold;
+        this.series = series;
+        this.quotes = quotes;
         this.cutoff = Objects.requireNonNull(cutoff, "cutoff");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -106,7 +117,9 @@ public final class PlanExecutor {
 
     private Fetched fetch(String name, JSONObject spec, Map<String, String> blsPeriods) {
         String src = spec.getString("src");
-        if ("gold".equals(src)) return gold(spec);
+        // "gold" is the old name of "series", kept so router replies written before 2026-12-05 still run
+        if ("series".equals(src) || "gold".equals(src)) return bars(spec, settledSeries());
+        if ("quote".equals(src)) return bars(spec, settledQuote(spec));
         if ("treasury_nominal".equals(src) || "treasury_real".equals(src)) return treasury(spec, "treasury_real".equals(src));
         if ("cftc".equals(src)) return cftc(spec);
         if ("bls".equals(src)) return bls(name, spec, blsPeriods);
@@ -263,35 +276,43 @@ public final class PlanExecutor {
         return data;
     }
 
-    private Fetched gold(JSONObject spec) {
-        GoldSeries s = settledGold();
+    private static final Map<String, String> FIELD_NAMES = Map.of(
+            "close", "收盘价", "open", "开盘价", "high", "最高价", "low", "最低价",
+            "volume", "成交量", "amount", "成交额", "turnover", "换手率");
+
+    /** An operation on one field of a daily series: the meeting's own series or another quote. */
+    private Fetched bars(JSONObject spec, DailySeries s) {
         String op = spec.getString("op");
+        String field = spec.getString("field") == null || spec.getString("field").isBlank() ? "close" : spec.getString("field").trim();
+        String what = FIELD_NAMES.getOrDefault(field, field);
+        String name = s.label();
         if ("close".equals(op)) {
             String date = date(spec, "date");
-            return new Fetched(s.close(date), "系统金价 " + date + " 收盘价", s.label(), date);
+            return new Fetched(s.value(field, date), name + " " + date + " " + what, name, date);
         }
         if ("lag".equals(op)) {
             int n = days(spec, "n");
             String end = date(spec, "end");
             String at = s.lagDate(n, end);
-            return new Fetched(s.lag(n, end), "系统金价 " + end + " 之前第 " + n + " 个交易日（" + at + "）的收盘价", s.label(), at);
+            return new Fetched(s.lag(field, n, end), name + " " + end + " 之前第 " + n + " 个交易日（" + at + "）的" + what, name, at);
         }
         if ("mean".equals(op) || "max".equals(op) || "min".equals(op)) {
             int n = days(spec, "n");
             String end = date(spec, "end");
             boolean includeEnd = includeEnd(spec);
             String[] span = s.windowDates(n, end, includeEnd);
-            double v = "mean".equals(op) ? s.mean(n, end, includeEnd) : "max".equals(op) ? s.max(n, end, includeEnd) : s.min(n, end, includeEnd);
-            String what = "mean".equals(op) ? "平均值" : "max".equals(op) ? "最高值" : "最低值";
+            double v = "mean".equals(op) ? s.mean(field, n, end, includeEnd)
+                    : "max".equals(op) ? s.max(field, n, end, includeEnd) : s.min(field, n, end, includeEnd);
+            String agg = "mean".equals(op) ? "平均值" : "max".equals(op) ? "最高值" : "最低值";
             String where = includeEnd ? "截至 " + end + "（含当日）最近 " + n + " 个交易日" : end + " 之前（不含当日）" + n + " 个交易日";
-            return new Fetched(v, "系统金价" + (includeEnd ? "" : " ") + where + "（" + span[0] + " 至 " + span[1] + "）收盘价的" + what, s.label(), span[1]);
+            return new Fetched(v, name + " " + where + "（" + span[0] + " 至 " + span[1] + "）" + what + "的" + agg, name, span[1]);
         }
         if ("vol".equals(op)) {
             int n = days(spec, "n");
             String end = date(spec, "end");
-            double v = s.vol(n, end);
-            return new Fetched(v, "系统金价截至 " + end + " 最近 " + n + " 个日对数收益率的样本标准差×√252（" + s.dateBefore(n, end)
-                    + " 至 " + end + "，小数）", s.label(), end);
+            double v = s.vol(field, n, end);
+            return new Fetched(v, name + " 截至 " + end + " 最近 " + n + " 个日对数收益率（" + what + "）的样本标准差×√252（"
+                    + s.dateBefore(n, end) + " 至 " + end + "，小数）", name, end);
         }
         if ("window_share".equals(op)) {
             int h = days(spec, "h");
@@ -300,26 +321,46 @@ public final class PlanExecutor {
             String cmp = spec.getString("cmp");
             Double x = spec.getDouble("x");
             if (x == null) throw new PlanException("窗口占比缺少阈值 x");
-            double v = s.windowShare(h, from, to, cmp, x);
+            double v = s.windowShare(field, h, from, to, cmp, x);
             String[] span = s.sampleSpan(h, from, to);
-            return new Fetched(v, "按 F-2 口径，" + span[0] + " 至 " + span[1] + " 内滚动 " + h + " 个交易日收益率 " + cmp + " "
-                    + number(x * 100) + "% 的窗口占比（共 " + span[2] + " 个窗口，小数）", s.label(), span[1]);
+            return new Fetched(v, name + " 按 F-2 口径，" + span[0] + " 至 " + span[1] + " 内滚动 " + h + " 个交易日" + what + "变化 " + cmp + " "
+                    + number(x * 100) + "% 的窗口占比（共 " + span[2] + " 个窗口，小数）", name, span[1]);
         }
-        throw new PlanException("系统金价序列没有运算 " + op);
+        throw new PlanException("日线没有运算 " + op);
     }
 
-    private GoldSeries settledGold() {
-        if (settledGold != null) return settledGold;
-        if (gold == null) throw new PlanException("本次会议没有系统金价序列");
-        GoldSeries loaded;
+    private DailySeries settledSeries() {
+        if (settledSeries != null) return settledSeries;
+        if (series == null) throw new PlanException("本场会议没有系统日线");
+        DailySeries loaded;
         try {
-            loaded = gold.load();
+            loaded = series.load();
         } catch (RuntimeException e) {
-            throw new PlanException("系统金价序列取数失败：" + e.getMessage());
+            throw new PlanException("系统日线取数失败：" + e.getMessage());
         }
-        if (loaded == null) throw new PlanException("系统金价序列为空");
-        settledGold = loaded.settledAt(cutoff);
-        return settledGold;
+        if (loaded == null) throw new PlanException("系统日线为空");
+        settledSeries = loaded.settledAt(cutoff);
+        return settledSeries;
+    }
+
+    private DailySeries settledQuote(JSONObject spec) {
+        String market = spec.getString("market");
+        String code = spec.getString("code");
+        if (market == null || code == null) throw new PlanException("行情取数缺少 market 或 code");
+        String key = market.trim().toLowerCase(java.util.Locale.ROOT) + ":" + code.trim();
+        DailySeries cached = settledQuotes.get(key);
+        if (cached != null) return cached;
+        if (quotes == null) throw new PlanException("本次没有接其他行情数据源");
+        DailySeries loaded;
+        try {
+            loaded = quotes.daily(market, code);
+        } catch (RuntimeException e) {
+            throw new PlanException("行情 " + market + ":" + code + " 取数失败：" + e.getMessage());
+        }
+        if (loaded == null) throw new PlanException("行情 " + market + ":" + code + " 为空");
+        DailySeries settled = loaded.settledAt(cutoff);
+        settledQuotes.put(key, settled);
+        return settled;
     }
 
     private Fetched treasury(JSONObject spec, boolean real) {

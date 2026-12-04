@@ -16,8 +16,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The router and reviewer prompts. The router prompt is the one validated on 2026-12-04 (305 routes right on meetings
- * 101, 105, 106 and 108); both texts live in resources/batch-search so they can change without code.
+ * The router and reviewer prompts. The router prompt (v4) was validated on 2026-12-05: all 458 routes right on meetings
+ * 101, 103, 105, 106 and 108, one wrong plan; both texts live in resources/batch-search so they can change without code.
  */
 final class PlanPrompts {
 
@@ -33,7 +33,15 @@ final class PlanPrompts {
                 + "（北京时间 " + cutoff.withZoneSameInstant(BEIJING).format(MINUTE) + "）";
     }
 
+    static final String NO_SERIES = "（本场会议没有系统日线，不要使用 series）";
+    static final String SERIES_FAILED = "（本场会议的系统日线这次取数失败，不要使用 series）";
+
     static String router(List<BatchQuestion> questions, ZonedDateTime cutoff) {
+        return router(questions, cutoff, NO_SERIES);
+    }
+
+    /** The router prompt with this meeting's own series described in the catalog. */
+    static String router(List<BatchQuestion> questions, ZonedDateTime cutoff, String seriesText) {
         StringBuilder items = new StringBuilder();
         for (BatchQuestion q : questions) {
             if (items.length() > 0) items.append("\n\n");
@@ -41,6 +49,7 @@ final class PlanPrompts {
         }
         return resource("plan-router-prompt.md")
                 .replace("{CUTOFF}", "信息截止时点为" + cutoffText(cutoff) + "。")
+                .replace("{SERIES}", seriesText)
                 .replace("{QUESTIONS}", items.toString());
     }
 
