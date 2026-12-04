@@ -4,7 +4,9 @@ import com.aimeeting.room.service.batchsearch.Verification.Status;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.time.ZonedDateTime;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -34,6 +36,100 @@ public final class BatchResearchService {
             PageSource pages) {
         Objects.requireNonNull(pages, "pages");
         return resolveInternal(questions, finder, source, cutoff, pages);
+    }
+
+    /**
+     * Plan path first, search for the rest. A router writes a fetch plan per question; the program executes the "data"
+     * plans it can (gold series, Treasury curves), a reviewer checks each executed recipe against its question, and an
+     * agreed result becomes F with method 程序取数计算. Every other question goes to the one search call, exactly as in
+     * the 5-argument method; a plan that was tried but not adopted leaves its reason in the note.
+     */
+    public static List<BatchFact> resolve(
+            List<BatchQuestion> questions,
+            BatchFinder finder,
+            OfficialSeriesSource source,
+            ZonedDateTime cutoff,
+            PageSource pages,
+            PlanPath plans) {
+        Objects.requireNonNull(questions, "questions");
+        Objects.requireNonNull(finder, "finder");
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(cutoff, "cutoff");
+        Objects.requireNonNull(plans, "plans");
+        if (questions.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Map<String, FetchPlan> routed;
+        try {
+            routed = FetchPlanParser.parse(plans.router().run(PlanPrompts.router(questions, cutoff)));
+        } catch (RuntimeException routerFailed) {
+            routed = Collections.emptyMap();
+        }
+
+        PlanExecutor executor = new PlanExecutor(source, plans.gold(), cutoff);
+        Map<String, PlanResult> executed = new LinkedHashMap<>();
+        Map<String, String> notAdopted = new HashMap<>();
+        for (BatchQuestion q : questions) {
+            FetchPlan plan = routed.get(q.id());
+            if (plan == null || !"data".equals(plan.route())) {
+                continue;
+            }
+            try {
+                executed.put(q.id(), executor.execute(plan));
+            } catch (PlanException e) {
+                notAdopted.put(q.id(), e.getMessage());
+            }
+        }
+
+        Map<String, PlanPrompts.Verdict> verdicts = Collections.emptyMap();
+        String reviewFailure = null;
+        if (!executed.isEmpty()) {
+            try {
+                verdicts = PlanPrompts.verdicts(plans.reviewer().run(PlanPrompts.review(questions, executed, cutoff)));
+            } catch (RuntimeException reviewerFailed) {
+                reviewFailure = "复核调用失败：" + reviewerFailed.getMessage();
+            }
+        }
+
+        Map<String, BatchFact> computed = new HashMap<>();
+        for (Map.Entry<String, PlanResult> e : executed.entrySet()) {
+            PlanPrompts.Verdict v = verdicts.get(e.getKey());
+            if (v != null && v.agree) {
+                PlanResult r = e.getValue();
+                String unit = routed.get(e.getKey()).unit();
+                computed.put(e.getKey(), new BatchFact(e.getKey(), "F", withUnit(r.value(), unit), r.value(), "程序取数计算",
+                        r.recipe() + "\n复核：" + v.reason, r.source(), r.lastDate()));
+            } else {
+                notAdopted.put(e.getKey(), reviewFailure != null ? reviewFailure
+                        : v == null ? "复核没有给出结论" : "复核不同意：" + v.reason);
+            }
+        }
+
+        List<BatchQuestion> rest = new ArrayList<>();
+        for (BatchQuestion q : questions) {
+            if (!computed.containsKey(q.id())) {
+                rest.add(q);
+            }
+        }
+        Map<String, BatchFact> searched = new HashMap<>();
+        for (BatchFact f : resolveInternal(rest, finder, source, PlanPrompts.cutoffText(cutoff), pages)) {
+            String why = notAdopted.get(f.questionId());
+            searched.put(f.questionId(), why == null ? f : new BatchFact(f.questionId(), f.tier(), f.value(), f.officialValue(),
+                    f.method(), "程序取数未采用：" + why + "；" + (f.note() == null ? "" : f.note()), f.source(), f.publishedDate()));
+        }
+
+        List<BatchFact> facts = new ArrayList<>(questions.size());
+        for (BatchQuestion q : questions) {
+            facts.add(computed.containsKey(q.id()) ? computed.get(q.id()) : searched.get(q.id()));
+        }
+        return facts;
+    }
+
+    private static String withUnit(double value, String unit) {
+        String number = PlanExecutor.number(value);
+        if (unit == null || unit.isBlank()) return number;
+        return "%".equals(unit) ? number + "%" : number + " " + unit;
     }
 
     private static List<BatchFact> resolveInternal(
