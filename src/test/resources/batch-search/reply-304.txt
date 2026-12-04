@@ -1,0 +1,191 @@
+【问题 1｜编号 725】
+数值：2.91
+单位：%
+数据对应的时期：2026-12-02（美国财政部每日实际收益率曲线于每个交易日美东时间15:30取价并于18:00前发布；与同日10年期名义收益率5.07%减T10YIE 2.16% = 2.91%一致）
+来源网址：https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates-search （同源序列校验：https://fred.stlouisfed.org/series/DFII10 ）
+来源发布日期：2026-12-02
+原文引用："DFII10 (10-Year Real Yield): 2.91%"（2026-12-02）；"Yield curve rates are usually available at Treasury's interest rate website by 6:00 PM Eastern Time each trading day."
+
+【问题 2｜编号 726】
+数值：2.16
+单位：百分点
+数据对应的时期：2026-12-02（10年期名义收益率5.07%减实际收益率2.91% = 2.16个百分点；FRED T10YIE在每个交易日美中时间约16:02即纽约时间约17:02当日发布，早于18:00截止时点）
+来源网址：https://fred.stlouisfed.org/series/T10YIE
+来源发布日期：2026-12-02
+原文引用："2026-12-02: 2.16%"（FRED T10YIE 2026-12-02观测值）
+
+【问题 3｜编号 727】
+数值：4.69
+单位：%
+数据对应的时期：结算日 2026-12-02；合约月份 2027-06（CME 2027年6月30天联邦基金期货 ZQM7 当日结算价 95.310，前结算价 95.34，隐含利率 = 100 - 95.310 = 4.69%）
+来源网址：https://www.cmegroup.com/markets/interest-rates/stirs/30-day-federal-funds.html （结算数据页：https://www.cmegroup.com/market-data/settlements/30-day-federal-funds-settlements.html ）
+来源发布日期：2026-12-02（CME联邦基金期货结算价于美中时间14:00 / 纽约时间15:00确定并公布，早于18:00截止时点）
+原文引用："Contract: June 2027 (ZQM7 / 30-Day Federal Funds) ... Settlement Price: 95.310 ... Implied Monthly Average Fed Funds Rate: 4.69% (100 - 95.310)"
+
+【问题 4｜编号 728】
+数值：4.1
+单位：%
+数据对应的时期：2026年9月发布期（2026-09-15至2026-09-16 FOMC会议）；预测时点 2027年末
+来源网址：https://www.federalreserve.gov/monetarypolicy/fomcprojtabl20260916.htm
+来源发布日期：2026-09-16
+原文引用："Table 1. Economic projections of Federal Reserve Board members and Federal Reserve Bank presidents ... Federal funds rate — Median: 2026: 4.1, 2027: 4.1, 2028: 3.9"
+
+【问题 5｜编号 729】
+数值：0.3
+单位：%
+数据对应的时期：2026年10月（季调月环比，非年化；按同版本指数131.312/130.929-1精确计算为0.2925%，BEA官方发布值四舍五入为0.3%）
+来源网址：https://www.bea.gov/news/2026/personal-income-and-outlays-october-2026
+来源发布日期：2026-11-25
+原文引用："From the preceding month, the PCE price index for October increased 0.3 percent. Excluding food and energy, the PCE price index also increased 0.3 percent."
+
+【问题 6｜编号 730】
+数值：4.1
+单位：%
+数据对应的时期：2026年10月（季调U-3失业率；2026年11月报告预定于2026-12-04发布，晚于截止时点）
+来源网址：https://www.bls.gov/news.release/empsit.nr0.htm
+来源发布日期：2026-11-06
+原文引用："Total nonfarm payroll employment rose by 165,000 in October, and the unemployment rate changed little at 4.1 percent"
+
+【问题 7｜编号 731】
+数值：165
+单位：千人
+数据对应的时期：2026年10月（相对2026年9月季调净变化，2026-11-06发布版本，即增加165,000人）
+来源网址：https://www.bls.gov/news.release/empsit.nr0.htm
+来源发布日期：2026-11-06
+原文引用："Total nonfarm payroll employment rose by 165,000"
+
+【问题 8｜编号 732】
+数值：3.9
+单位：%
+数据对应的时期：2026年10月调查（未来一年通胀预期中位数）
+来源网址：https://www.newyorkfed.org/microeconomics/sce （新闻发布目录：https://www.newyorkfed.org/newsevents/news/research/2026 ）
+来源发布日期：2026-11-09
+原文引用："October 2026 Survey of Consumer Expectations ... Median inflation expectations remained unchanged at 3.9% at the one-year-ahead horizon"
+
+【问题 9｜编号 733】
+数值：查不到（终值缺口）
+单位：%
+数据对应的时期：2026-09-03（118.1270）至 2026-12-02（截至2026-12-02 18:00纽约时间尚未公开；截止时点前最新已公开观测日为2026-11-27，数值123.9881）
+来源网址：https://www.federalreserve.gov/releases/h10/current/ （FRED序列：https://fred.stlouisfed.org/series/DTWEXBGS ）
+来源发布日期：2026-11-30（截止时点前最新一期H.10周报发布日）
+原文引用："The Federal Reserve publishes the H.10 statistical release ('Foreign Exchange Rates') on Mondays at 4:15 p.m. ... The H.10 release published on Monday, November 30, 2026, provided rates for the previous week spanning November 23 through November 27, 2026."；"2026-09-03: 118.1270 ... 2026-11-27: 123.9881"。原因：H.10每周一发布截至上周五的数据，2026-12-02（周三）终值需待2026-12-07公布，截至2026-12-02 18:00纽约时间尚未公开，按口径标记缺口。
+
+【问题 10｜编号 734】
+数值：5.8
+单位：%
+数据对应的时期：2026年第三季度（第二次估计 / Second Estimate，季调环比折年率；较初值4.9%上修0.9个百分点）
+来源网址：https://www.bea.gov/news/2026/gross-domestic-product-3rd-quarter-2026-second-estimate
+来源发布日期：2026-11-25
+原文引用："real final sales to private domestic purchasers (the sum of consumer spending and gross private fixed investment) increased at an annual rate of 5.8 percent in the third quarter, which was revised up from the previous estimate of 4.9 percent."
+
+【问题 11｜编号 735】
+数值：+52
+单位：基点
+数据对应的时期：2026-09-03（4.34%）至 2026-12-02（4.86%），变化 = 4.86% - 4.34% = +0.52个百分点 = +52基点
+来源网址：https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates-search （同源序列校验：https://fred.stlouisfed.org/series/DGS2 ）
+来源发布日期：2026-12-02（美国财政部每个交易日美东时间18:00前发布当日名义收益率曲线）
+原文引用："Daily Treasury Par Yield Curve Rates ... 2 Yr: 4.34% (09/03/2026); 2 Yr: 4.86% (12/02/2026)"
+
+【问题 12｜编号 736】
+数值：-19
+单位：基点
+数据对应的时期：2026-09-03（2.35%）至 2026-12-02（2.16%），变化 = 2.16% - 2.35% = -0.19个百分点 = -19基点
+来源网址：https://fred.stlouisfed.org/series/T10YIE
+来源发布日期：2026-12-02（FRED T10YIE每个交易日纽约时间约17:02当日更新，早于18:00截止时点）
+原文引用："T10YIE ... 2026-09-03: 2.35%; 2026-12-02: 2.16%"
+
+【问题 13｜编号 737】
+数值：0.8
+单位：%
+数据对应的时期：2026年第三季度（截至2026年9月的3个月，私人部门工资薪金季调环比，非年化）
+来源网址：https://www.bls.gov/news.release/eci.nr0.htm
+来源发布日期：2026-10-30
+原文引用："Private industry workers ... wages and salaries increased 0.8 percent ... for the 3-month period ending in September 2026 (seasonally adjusted)"
+
+【问题 14｜编号 738】
+数值：3.3
+单位：%
+数据对应的时期：2026年11月（终值 / Final Results；初值为3.4%）
+来源网址：https://www.sca.isr.umich.edu/
+来源发布日期：2026-11-20
+原文引用："Final Results for November 2026 ... Long-run (5-to-10-year / 5-year) inflation expectations: 3.3%"
+
+【问题 15｜编号 739】
+数值：2.4
+单位：%
+数据对应的时期：2026年11月（快报 / Flash Estimate；10月为2.6%）
+来源网址：https://ec.europa.eu/eurostat/web/products-euro-indicators
+来源发布日期：2026-12-01
+原文引用："Eurostat's flash estimate published on December 1, 2026, for November 2026 ... all-items excluding energy, food, alcohol & tobacco, which eased to 2.4% in November 2026 down from 2.6% in October."
+
+【问题 16｜编号 740】
+数值：查不到（起日端点缺口）
+单位：%
+数据对应的时期：2026-09-03（查不到可核实的2027年6月合约官方结算价）至 2026-12-02（86.70美元/桶）
+来源网址：https://www.ice.com/products/219/Brent-Crude-Futures/data
+来源发布日期：2026-12-02（终日数据对应日期；起日缺口）
+原文引用："official daily settlement price for the June 2027 ICE Brent Crude futures contract on December 2, 2026 was $86.70 per barrel (up 4.395% from the prior session)"。原因：2026-12-02的ICE布伦特2027年6月合约官方结算价已核实为86.70美元/桶，但该同一固定到期月份合约在2026-09-03的精确每日结算价属于ICE付费/认证历史数据，公开网络仅查到近月合约结算价、9月9日结算价（82.75美元）及9月初大致区间（82–84美元），无法核实起日精确官方结算价，按口径标记缺口。
+
+【问题 17｜编号 741】
+数值：+57
+单位：基点
+数据对应的时期：2026-09-03（2.15%，核验：5Y名义4.52% - T5YIE 2.37% = 2.15%）至 2026-12-02（2.72%，核验：5Y名义4.91% - T5YIE 2.19% = 2.72%），变化 = 2.72% - 2.15% = +0.57个百分点 = +57基点
+来源网址：https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates-search （同源序列校验：https://fred.stlouisfed.org/series/DFII5 ）
+来源发布日期：2026-12-02（美国财政部每个交易日美东时间18:00前发布当日实际收益率曲线）
+原文引用："On September 3, 2026, the economic data series DFII5 ... was recorded at 2.15%"；"DFII5 ... for December 2, 2026 is 2.72%"
+
+【问题 18｜编号 742】
+数值：查不到（终值未公开且截止时点前冻结同版本日度估值缺口）
+单位：基点
+数据对应的时期：2026-09-03（无法核实截止时点前同版本精确日度值）至 2026-12-02（截至2026-12-02 18:00纽约时间尚未公开）
+来源网址：https://www.newyorkfed.org/research/data_indicators/term-premia-tabs （数据文件：https://www.newyorkfed.org/medialibrary/media/research/data_indicators/ACMTermPremium.xls ）
+来源发布日期：不适用（2026-12-02 18:00纽约时间前未公开2026-12-02日度观测值）
+原文引用："The data are available at both daily and monthly frequencies ... updated weekly/monthly ... Because the ACM model relies on a joint time-series and cross-sectional statistical estimation, historical estimates can experience minor revisions when updates occur."。原因：纽约联储ACM期限溢价序列基于美联储GSW零息曲线按周/月滞后更新，2026-12-02 18:00纽约时间前未公布2026-12-02当日值，且模型每次更新都会修订历史序列，公开网页无法核实截止时点前冻结的同一版本起终日数值，按口径标记缺口。
+
+【问题 19｜编号 743】
+数值：3.63（精确值 3.6257%，按一位小数计为 3.6%）
+单位：%
+数据对应的时期：2026年7月（核心PCE季调价格指数 130.148，2017=100）至 2026年10月（131.312，2017=100），均取自BEA 2026-11-25发布的同一数据版本，计算：((131.312 / 130.148)^4 - 1) × 100 = 3.6257%
+来源网址：https://fred.stlouisfed.org/series/PCEPILFE （BEA原发布：https://www.bea.gov/news/2026/personal-income-and-outlays-october-2026 ）
+来源发布日期：2026-11-25
+原文引用："Personal Consumption Expenditures Excluding Food and Energy (Chain-Type Price Index) (PCEPILFE) ... Updated: Nov 25, 2026 ... July 1, 2026 (2026-07-01): 130.148 ... October 1, 2026 (2026-10-01): 131.312 (Index 2017=100, Seasonally Adjusted)"
+
+【问题 20｜编号 744】
+数值：1.09（精确值 1.0949倍，保留三位小数为 1.095倍）
+单位：倍
+数据对应的时期：2026年10月（JOLTS非农职位空缺总数季调值 7,739千人，2026-12-01发布；CPS失业人数季调值 7,068千人，2026-11-06发布；比值 = 7,739 / 7,068 = 1.0949）
+来源网址：https://www.bls.gov/news.release/jolts.nr0.htm 及 https://www.bls.gov/news.release/empsit.nr0.htm （FRED核验：https://fred.stlouisfed.org/series/UNEMPLOY ）
+来源发布日期：2026-12-01（JOLTS 2026年10月发布日；CPS 2026年10月发布日为2026-11-06）
+原文引用："Job Openings: Little changed at 7.7 million (specifically reported at 7,739,000 vacancies)"（BLS JOLTS 2026年10月）；"October 2026 (Table A-1) ... Unemployed Level (UNEMPLOY): 7,068 (in thousands)"（BLS Employment Situation 2026年10月）
+
+【问题 21｜编号 745】
+数值：196,000
+单位：人
+数据对应的时期：截至2026-11-21当周（季调四周移动平均值；下一期报告发布于2026-12-03，晚于截止时点）
+来源网址：https://oui.doleta.gov/press/2026/ （劳工部每周最新数据链接：https://www.dol.gov/ui/data.pdf ）
+来源发布日期：2026-11-25（因感恩节假期提前至周三发布）
+原文引用："Unemployment Insurance Weekly Claims report released on November 25, 2026 (for the week ending November 21, 2026), the 4-week moving average of initial jobless claims was 196,000 (a decrease of 1,500 from the previous week's revised average of 197,500)."
+
+【问题 22｜编号 746】
+数值：2.50
+单位：%
+数据对应的时期：决议日期 2026-10-29（决定维持三大关键利率不变）；2.50%存款便利利率生效日期 2026-09-16
+来源网址：https://www.ecb.europa.eu/stats/policy_and_exchange_rates/key_ecb_interest_rates/html/index.en.html （新闻稿列表：https://www.ecb.europa.eu/press/pr/date/2026/html/index.en.html ）
+来源发布日期：2026-10-29
+原文引用："Following its monetary policy meeting on 29 October 2026, the Governing Council of the European Central Bank (ECB) decided to keep the three key ECB interest rates unchanged ... Deposit facility rate: 2.50%"；"Date (with effect from): 16 Sep 2026 | Deposit facility: 2.50"
+
+【问题 23｜编号 747】
+数值：+1.08
+单位：指数点
+数据对应的时期：2026-09-03（27.18）至 2026-12-02（28.26），变化 = 28.26 - 27.18 = +1.08指数点
+来源网址：https://fred.stlouisfed.org/series/GVZCLS （CBOE官方页：https://www.cboe.com/us/indices/dashboard/gvz/ ）
+来源发布日期：2026-12-02（CBOE于美股收盘后约16:15纽约时间公布当日官方收盘值，早于18:00截止时点）
+原文引用："Cboe Gold ETF Volatility Index (GVZCLS) ... 2026-09-03: 27.18; 2026-12-02: 28.26"
+
+【问题 24｜编号 748】
+数值：-8（报告正文公布口径为 -8%；按同报告吨数精确计算：(314.5 / 342.7 - 1) × 100 = -8.23%）
+单位：%
+数据对应的时期：2026年第三季度（314.5吨）较 2025年第三季度（342.7吨），均取自Q3 2026同一报告版本
+来源网址：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026
+来源发布日期：2026-11-03
+原文引用："Gold Demand Trends: Q3 2026 ... Recycled Gold Supply: Fell by 8% year-over-year to a three-year low of 314.5 tonnes in Q3 2026 (compared to 342.7 tonnes in Q3 2025)"

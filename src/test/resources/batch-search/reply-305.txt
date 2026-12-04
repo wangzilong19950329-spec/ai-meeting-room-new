@@ -1,0 +1,191 @@
+【问题 1｜编号 749】
+数值：675.2（报告正文四舍五入口径为 675）
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第一季度至第三季度（Table 1 分季明细：2026年Q1为 57.7 吨、2026年Q2为 296.3 吨、2026年Q3为 321.2 吨，三季合计 675.2 吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/central-banks ；https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026
+来源发布日期：2026-11-03
+原文引用（含该数字）："Y-t-d purchases total 675t, 6% above the same period last year."（同报告 Table 1 "Central Bank and Other Institutions"：Q1'26 `57.7`，Q2'26 `296.3`，Q3'26 `321.2`）
+
+【问题 2｜编号 750】
+数值：查不到
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/central-banks
+来源发布日期：2026-11-03
+原文引用（含该数字）：查不到。原因：WGC 2026年11月3日发布的《Gold Demand Trends: Q3 2026》Central banks 章节原文仅披露已报告净购买量 120 吨、估算总需求 321 吨（Table 1 为 321.2 吨）及未报告占比约 63%（原文："Reported net buying amounted to 120t in Q3, compared with total estimated demand of 321t, and was heavily concentrated among a small number of buyers. Unreported activity accounted for around 63% of the quarter's demand, continuing the pattern evident since 2022."），未在公开文本或图表标签中直接披露未报告净购买量的独立吨数数值（按 321−120 推算约 201 吨、按 321.2−120 约 201.2 吨、按 63% 推算约 202 吨，不符合“仅接受来源明确披露的数值”口径）。
+
+【问题 3｜编号 751】
+数值：83
+单位：万金衡盎司
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年9月末（7,747万金衡盎司）至2026年10月末（7,830万金衡盎司）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.safe.gov.cn/safe/2026/0206/27116.html
+来源发布日期：2026-11-07
+原文引用（含该数字）：《官方储备资产（2026）》“黄金”项：2026.09 为“7747万盎司”，2026.10 为“7830万盎司”（环比增加 83 万盎司）。
+
+【问题 4｜编号 752】
+数值：7
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（78.9吨）对比2025年第三季度（73.7吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/investment
+来源发布日期：2026-11-03
+原文引用（含该数字）："China was one of the few markets to grow. Bar and coin demand rose 7% y/y to 79t..."（同页数据表：China, P.R. Mainland Q3'25 `73.7`，Q3'26 `78.9`，y/y % change `7`）
+
+【问题 5｜编号 753】
+数值：-40
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（55.0吨）对比2025年第三季度（91.6吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/investment
+来源发布日期：2026-11-03
+原文引用（含该数字）："Indian bar and coin demand was 55t in Q3, down 40% from a robust Q3'25..."（同页数据表：India Q3'25 `91.6`，Q3'26 `55.0`，y/y % change `-40`）
+
+【问题 6｜编号 754】
+数值：-22
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（65.7吨）对比2025年第三季度（84.1吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/jewellery
+来源发布日期：2026-11-03
+原文引用（含该数字）：Jewellery consumption 数据表：China, P.R. Mainland Q3'25 `84.1`，Q3'26 `65.7`，y/y % change `-22`
+
+【问题 7｜编号 755】
+数值：-20
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（99.9吨）对比2025年第三季度（125.0吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/jewellery
+来源发布日期：2026-11-03
+原文引用（含该数字）：Jewellery consumption 数据表：India Q3'25 `125.0`，Q3'26 `99.9`，y/y % change `-20`
+
+【问题 8｜编号 756】
+数值：207
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年7月末（4,068吨）至2026年10月末（4,275吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/data/gold-etf-flows-july-2026 ；https://www.gold.org/goldhub/research/gold-etf-flows/gold-etf-flows-october-2026
+来源发布日期：2026-08-06（7月报）；2026-11-05（10月报）
+原文引用（含该数字）：7月报："Global gold ETFs' AUM rose 1% to US$530bn, and their collective holdings rebounded by 23t to 4,068t."；10月报："Global gold ETF holdings rose 19t to 4,275t, but their AUM fell 6% to US$542bn due to the lower gold price in the month."（同口径连续月度净变化：8月 +121t 至 4,189t、9月 +67t 至 4,256t、10月 +19t 至 4,275t，累计净变化 4,275 − 4,068 = +207t）
+
+【问题 9｜编号 757】
+数值：-4.5
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年9月末至2026年10月末（2026年10月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-etf-flows/gold-etf-flows-october-2026 （公开转引 WGC 10月报地区吨数明细：https://www.fxstreet.com/news/etf-gold-flows-slow-in-october-but-remain-positive-202611080315 ）
+来源发布日期：2026-11-05（WGC原报告）；2026-11-08（转引报道）
+原文引用（含该数字）："Meanwhile, North American funds reported gold outflows totaling -4.5 tonnes valued at $512 million."（WGC 10月报正文对应金额表述："North American funds saw modest outflows of US$512mn, the only region with outflows in October."）
+
+【问题 10｜编号 758】
+数值：13.1
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年9月末至2026年10月末（2026年10月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-etf-flows/gold-etf-flows-october-2026 （公开转引 WGC 10月报地区吨数明细：https://www.fxstreet.com/news/etf-gold-flows-slow-in-october-but-remain-positive-202611080315 ）
+来源发布日期：2026-11-05（WGC原报告）；2026-11-08（转引报道）
+原文引用（含该数字）："European funds powered global gold ETF inflows higher last month, adding 13.1 tonnes of metal, valued at $1.8 billion."（WGC 10月报正文对应金额表述："added US$1.8bn in October"）
+
+【问题 11｜编号 759】
+数值：-8
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（314.5吨）对比2025年第三季度（342.7吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/supply
+来源发布日期：2026-11-03
+原文引用（含该数字）："recycling volumes fell 8% y/y to a three-year low of 314t"（Table 1：Recycled gold Q3 2025 `342.7`，Q3 2026 `314.5`，y/y % change `-8`）
+
+【问题 12｜编号 760】
+数值：3
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（1,070.9吨）对比2025年第三季度（1,040.7吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/supply
+来源发布日期：2026-11-03
+原文引用（含该数字）："Gold mine production was up 3% y/y to 1,071t – a third quarter record."（Table 1：Mine production Q3 2025 `1,040.7`，Q3 2026 `1,070.9`，y/y % change `3`）
+
+【问题 13｜编号 761】
+数值：42
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度（321.2吨）对比2025年第三季度（226.3吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/central-banks
+来源发布日期：2026-11-03
+原文引用（含该数字）：Table 1：Central Bank and Other Institutions Q3 2025 `226.3`，Q3 2026 `321.2`，y/y % change `42`
+
+【问题 14｜编号 762】
+数值：211.2（报告正文取整表述为 211）
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026
+来源发布日期：2026-11-03
+原文引用（含该数字）：Table 1："ETFs and Similar Products" Q3 2026 `211.2`；正文："Gold ETFs reversed course following the Q2 outflows, adding 211t in Q3"
+
+【问题 15｜编号 763】
+数值：查不到
+单位：美元/盎司
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年10月（截至2026-12-03最新一期月报统计月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/china-gold-market-update-robust-demand-october
+来源发布日期：2026-11-17
+原文引用（含该数字）：查不到。原因：WGC 2026年11月17日发布的最新一期中国黄金市场月报《China gold market update: Robust demand in October》（以及10月15日发布的9月报《China gold market update: Q3 ends with strong official gold buying》）公开正文中仅提及 LBMA 午盘金价与上海午盘基准金价（SHAUPM）的月度涨跌幅及定性描述，未在公开文本中直接披露2026年10月（或9月）上海—伦敦金月均溢价/折价的美元/盎司具体数值（相关时间序列数据需登录 Goldhub 数据库下载查看）。
+
+【问题 16｜编号 764】
+数值：-24
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年10月（94吨）对比2025年10月
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/china-gold-market-update-robust-demand-in-october
+来源发布日期：2026-11-17
+原文引用（含该数字）："But gold withdrawals from the SGE rose by a mild 2% m/m to 94t in October (Chart 4). ... Even so, wholesale gold demand in October remained subdued, at 24% lower y/y, due mainly to the notable y/y weakness in the jewellery sector."
+
+【问题 17｜编号 765】
+数值：-66
+单位：美元/盎司
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年9月（注：截至2026-12-03最新一期2026-11-17发布的印度黄金市场月报未披露2026年10月月均价差，仅给出11月12日时点折价 US$5/oz，故报告中明确披露月均折价的最新统计月为2026年9月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/gold-focus/2026/11/india-gold-market-update-gold-demand-gets-festive-boost
+来源发布日期：2026-11-17
+原文引用（含该数字）："Domestic gold price discounts narrowed from an average of US$66/oz in September to US$5/oz by 12 November as seasonal demand improved."
+
+【问题 18｜编号 766】
+数值：-16.8
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年第三季度
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026/supply
+来源发布日期：2026-11-03
+原文引用（含该数字）：Table 1："Net producer hedging" Q3 2025 `-0.2`，Q3 2026 `-16.8`
+
+【问题 19｜编号 767】
+数值：-8.3
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年11月23日至2026年11月27日（截至2026-11-27完整统计周）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/weekly-markets-monitor-dollar-donefor-now （WGC周度数据公开转引明细：https://www.scrapmonster.com/news/gold-rebounds-18-as-etf-outflows-ease/1/96434 ；https://theeconomicreader.com/gold-market-monthly-review-november-2026-why-gold-fell/ ）
+来源发布日期：2026-11-30（WGC Weekly Markets Monitor 发布日；转引报道发布于2026-11-30至2026-12-01）
+原文引用（含该数字）："According to the World Gold Council's weekly data for the week ending November 27, physically backed gold ETFs recorded net outflows of approximately $1.08 billion, equivalent to a reduction of 8.3 tonnes in reported holdings."（分地区明细：北美 -10.9t、亚洲 -3.2t、欧洲 +5.3t、其他 +0.5t，合计 -8.3t）
+
+【问题 20｜编号 768】
+数值：7
+单位：家
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年9月（发布日：2026-11-04；注：2026年10月报告发布于2026-12-03，晚于2026-12-02 18:00纽约时间截止点，故不采用）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/gold-focus/2026/11/central-bank-gold-statistics-september-2026
+来源发布日期：2026-11-04
+原文引用（含该数字）："Central banks continued to accumulate gold in September, reporting 61t of net purchases, the highest monthly total of 2026 so far. Poland and China led the buying, and Uzbekistan, Kazakhstan, Jordan, the Czech Republic and Bolivia were also among the net buyers."（共 7 家报告净增持：波兰 +25t、中国 +23t、乌兹别克斯坦 +7t、哈萨克斯坦 +5t、约旦 +4t、捷克 +2t、玻利维亚 +1t）
+
+【问题 21｜编号 769】
+数值：690.0（官方金衡盎司为 22.184 百万金衡盎司，按 1 百万金衡盎司 = 31.1034768 吨换算为 690.00 吨）
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年10月末（发布日：2026-11-06；注：2026年11月末数据及行长12月3日发布会均晚于截止时点，故不采用）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.nbp.pl/en/statystyka/aktywa_rezerwowe/ ；https://www.nbp.pl/en/aktualnosci/wiadomosci_biezace/komunikaty_nis/polands-reserve-assets-in-october-2026/
+来源发布日期：2026-11-06
+原文引用（含该数字）："NBP data put monetary gold holdings at 22.184 million troy ounces at the end of October, up from 21.634 million at the end of September."（对应波兰官方统计数据折合 690.0 吨）
+
+【问题 22｜编号 770】
+数值：查不到
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年10月（最新海关月度统计月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：无公开全部贸易伙伴 HS 7108 净进口实物量直链
+来源发布日期：不适用
+原文引用（含该数字）：查不到。原因：截至2026-12-03 07:00北京时间，公开渠道仅可检索到中国海关2026年10月 HS 7108 非货币黄金总进口量（155.9吨、207.3亿美元）与出口金额（约22亿美元），以及香港政府统计处发布的仅经香港渠道净进口量（76.194吨），未能查得中国海关总署公开发布的2026年10月（或9月）面向全部贸易伙伴的 HS 7108 非货币黄金出口实物净重或净进口实物吨数；口径要求“同一统计月非货币黄金进口净重减出口净重……覆盖全部贸易伙伴，不以贸易金额倒推吨数”，故无法给出可靠数值。
+
+【问题 23｜编号 771】
+数值：查不到
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年10月（最新月度贸易统计月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：无公开 DGCI&S / 商工部 HS 7108 月度实物净重直链
+来源发布日期：不适用
+原文引用（含该数字）：查不到。原因：截至2026-12-03 07:00北京时间，印度商工部及 DGCI&S 公开月度新闻稿仅披露黄金进口金额（2026年10月为 55.116 亿美元、9月为 18.0039 亿美元、8月为 22.98 亿美元）；公开媒体中提及的2026年10月约 70 吨、9月约 23 吨均为世界黄金协会（WGC）的估算量，并非印度官方贸易统计（DGCI&S / TradeStat）公开披露的 HS 7108（含拆分后的 71081210/71081290 等非货币黄金子目）月度进口实物净重，且口径禁止以进口金额替代或倒推实物量。
+
+【问题 24｜编号 772】
+数值：45
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026年度调查发布期（2026年6月16日）所指的未来12个月
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/data/central-bank-gold-reserves-survey-2026
+来源发布日期：2026-06-16
+原文引用（含该数字）："This year, a record 45% of respondents expect their own gold reserves will also increase over the same period. The majority of the remaining respondents indicated they expect no change while 1% expect their institution's gold reserves to decrease."

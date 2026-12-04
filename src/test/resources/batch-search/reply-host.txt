@@ -1,0 +1,63 @@
+【问题 1｜编号 717】
+数值：3.875
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026-10-28 FOMC 决议（联邦基金利率目标区间 3.75%–4.00%，中点 3.875%）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.federalreserve.gov/newsevents/pressreleases/monetary20261028a.htm
+来源发布日期：2026-10-28
+原文引用（含该数字）："The Committee decided to maintain the target range for the federal funds rate at 3-3/4 to 4 percent, in support of the Federal Reserve's dual mandate."
+
+【问题 2｜编号 718】
+数值：+49
+单位：基点
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026-09-03（2.42%）至 2026-12-02（2.91%）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_real_yield_curve&field_tdr_date_value=2026（同步验证镜像：https://fred.stlouisfed.org/series/DFII10）
+来源发布日期：2026-12-02（美国财政部每日约 15:30–16:30 纽约时间公布当日收益率曲线数据）
+原文引用（含该数字）："DFII10 — Market Yield on U.S. Treasury Securities at 10-Year Constant Maturity, Quoted on an Investment Basis, Inflation-Indexed: 2026-09-03: 2.42%; 2026-12-02: 2.91%."
+
+【问题 3｜编号 719】
+数值：+5.89
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026-09-03 收盘（99.00）至 2026-12-02 收盘（104.83）；计算：(104.83 / 99.00 - 1) × 100 = +5.8889%
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://portfolio-terminal.com/markets/us-dollar-index
+来源发布日期：2026-12-02
+原文引用（含该数字）："Source: ICE US Dollar Index (DX-Y.NYB), daily closes"；"US Dollar Index (DXY) Today: 104.83 (Dec 2, 2026 Close)"；"September 3, 2026: 99.00 (−0.56%)"
+
+【问题 4｜编号 720】
+数值：3.3
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026 年 10 月（同比 2025 年 10 月）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.bea.gov/news/2026/personal-income-and-outlays-october-2026
+来源发布日期：2026-11-25
+原文引用（含该数字）："Excluding food and energy, the PCE price index increased 3.3 percent from one year ago."
+
+【问题 5｜编号 721】
+数值：321.2
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026 年第三季度（Q3 2026）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026
+来源发布日期：2026-11-03
+原文引用（含该数字）："Central bank demand remained strong in Q3, with net purchases of 321t – above both the solid Q2 total and the five-year quarterly average (227t)."（同报告数据表 Central bank and other institutions，Q3'26：321.2 tonnes）
+
+【问题 6｜编号 722】
+数值：+19
+单位：吨
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026 年 9 月末（4,256 吨）至 2026 年 10 月末（4,275 吨）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-etf-flows-october-2026
+来源发布日期：2026-11-05
+原文引用（含该数字）："Global gold ETF holdings rose 19t to 4,275t, but their AUM fell 6% to US$542bn due to the lower gold price in the month."
+
+【问题 7｜编号 723】
+数值：-17.63
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2025 年第三季度合计 705.0 吨（金饰消费 376.4 吨 + 金条金币投资 328.6 吨）对比 2026 年第三季度合计 580.7 吨（金饰消费 312.9 吨 + 金条金币投资 267.8 吨）；计算：(580.7 / 705.0 - 1) × 100 = -17.6312%
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://www.gold.org/goldhub/research/gold-demand-trends/gold-demand-trends-q3-2026
+来源发布日期：2026-11-03
+原文引用（含该数字）：同报告数据表 Jewellery consumption（Q3'25 至 Q3'26 序列含 "376.4 ... 312.9" tonnes，同比 -17%）；Total bar and coin（Q3'25：328.6 tonnes，Q3'26：267.8 tonnes，同比 -19%）。
+
+【问题 8｜编号 724】
+数值：27.15
+单位：%
+数据对应的时期（区间题写出两个端点的日期和各自的数值）：2026-11-24 持仓统计日（管理基金多头 122,882 手、空头 21,471 手、净多头 101,411 手；总未平仓合约 373,563 手；计算：101,411 / 373,563 × 100 = 27.1470%）
+来源网址（原站直链，不要用搜索引擎跳转链接）：https://meltvalue.com/cot-report/gold（对应 CFTC 官方 Disaggregated Futures Only 报告：https://www.cftc.gov/MarketReports/CommitmentsofTraders/index.htm）
+来源发布日期：2026-11-30（因感恩节假期顺延至周一发布）
+原文引用（含该数字）："CFTC Disaggregated COT (Futures Only), COMEX Gold (088691), As of November 24, 2026: Managed Money Long 122,882; Managed Money Short 21,471; Managed Money Net +101,411; Total Open Interest 373,563."
