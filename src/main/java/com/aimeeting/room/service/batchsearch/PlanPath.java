@@ -11,11 +11,21 @@ public final class PlanPath {
     private final BatchFinder router;
     private final BatchFinder reviewer;
     private final GoldSeriesSource gold;
+    private final java.time.Clock clock;
 
     public PlanPath(BatchFinder router, BatchFinder reviewer, GoldSeriesSource gold) {
+        this(router, reviewer, gold, java.time.Clock.systemUTC());
+    }
+
+    public PlanPath(BatchFinder router, BatchFinder reviewer, GoldSeriesSource gold, java.time.Clock clock) {
         this.router = Objects.requireNonNull(router, "router");
         this.reviewer = Objects.requireNonNull(reviewer, "reviewer");
         this.gold = gold;
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    java.time.Clock clock() {
+        return clock;
     }
 
     BatchFinder router() {

@@ -77,6 +77,23 @@ final class BatchSearchFixtures {
         return result;
     }
 
+    /** Rows of the saved CFTC file for this dataset and contract whose report date lies in [from, to]; [] when none is saved. */
+    static String cftcRows(String dataset, String contract, LocalDate from, LocalDate to) {
+        String name = "cftc/" + dataset + "-" + contract + ".json";
+        if (BatchSearchFixtures.class.getResource("/batch-search/" + name) == null) {
+            return "[]";
+        }
+        JSONArray all = JSON.parseArray(read(name));
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < all.size(); i++) {
+            LocalDate d = LocalDate.parse(all.getJSONObject(i).getString("report_date_as_yyyy_mm_dd").substring(0, 10));
+            if (!d.isBefore(from) && !d.isAfter(to)) {
+                out.add(all.getJSONObject(i));
+            }
+        }
+        return out.toJSONString();
+    }
+
     static OfficialSeriesSource stubOfficialSource() {
         return new OfficialSeriesSource() {
             @Override
@@ -88,8 +105,8 @@ final class BatchSearchFixtures {
             }
 
             @Override
-            public String cftcGoldJson(LocalDate from, LocalDate to) {
-                return read("cftc-gold-2026h2.json");
+            public String cftcJson(String dataset, String contract, LocalDate from, LocalDate to) {
+                return cftcRows(dataset, contract, from, to);
             }
 
             @Override

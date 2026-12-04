@@ -9,7 +9,7 @@ public interface OfficialSeriesSource {
 
     String treasuryCsv(boolean real, int year);
 
-    String cftcGoldJson(LocalDate from, LocalDate to);
+    String cftcJson(String dataset, String contract, LocalDate from, LocalDate to);
 
     String blsJson(String seriesId);
 }

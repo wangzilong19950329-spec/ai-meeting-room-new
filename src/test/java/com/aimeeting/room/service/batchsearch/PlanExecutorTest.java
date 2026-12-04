@@ -99,7 +99,7 @@ class PlanExecutorTest {
             }
 
             @Override
-            public String cftcGoldJson(LocalDate from, LocalDate to) {
+            public String cftcJson(String dataset, String contract, LocalDate from, LocalDate to) {
                 throw new IllegalStateException("timeout");
             }
 

@@ -25,7 +25,10 @@ import java.util.Set;
  *
  * Time rules: gold bar D counts once final (07:00 Beijing on D+1, the system's rule for F-1/F-2); Treasury row D is
  * the New York Fed's quote at about 15:30 New York time (published by about 18:00), so it counts when D 15:30 New
- * York time is not after the cutoff.
+ * York time is not after the cutoff; a CFTC report counts when its release time in the CFTC API (":created_at",
+ * holiday shifts included) is not after the cutoff; BLS has no release times in its API, so a BLS value counts only
+ * when no BLS release moment (08:30 or 10:00 New York time on a weekday) lies between the cutoff and the fetch, which
+ * in practice means a live meeting (user's decision, 2026-12-04).
  */
 public final class PlanExecutor {
 
@@ -33,17 +36,32 @@ public final class PlanExecutor {
     private static final LocalTime TREASURY_QUOTE_TIME = LocalTime.of(15, 30);
     private static final int MAX_DAYS = 5000;
     private static final String TREASURY_LABEL = "美国财政部每日国债收益率曲线";
+    private static final LocalTime[] BLS_RELEASE_TIMES = {LocalTime.of(8, 30), LocalTime.of(10, 0)};
+    private static final java.time.format.DateTimeFormatter MINUTE = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    private static final Map<String, String> CFTC_LABELS = Map.of(
+            "disaggregated", "分项持仓报告（仅期货）",
+            "tff", "金融期货交易者报告（仅期货）",
+            "legacy", "传统报告（仅期货）");
 
     private final OfficialSeriesSource official;
     private final GoldSeriesSource gold;
     private final ZonedDateTime cutoff;
+    private final java.time.Clock clock;
     private GoldSeries settledGold;
+    private final Map<String, com.alibaba.fastjson.JSONArray> cftcRows = new HashMap<>();
+    private final Map<String, LinkedHashMap<String, Double>> blsSeries = new HashMap<>();
     private final Map<String, Map<LocalDate, Map<String, Double>>> treasury = new HashMap<>();
 
     public PlanExecutor(OfficialSeriesSource official, GoldSeriesSource gold, ZonedDateTime cutoff) {
+        this(official, gold, cutoff, java.time.Clock.systemUTC());
+    }
+
+    /** The clock says when the program fetches; only the BLS rule needs it. */
+    public PlanExecutor(OfficialSeriesSource official, GoldSeriesSource gold, ZonedDateTime cutoff, java.time.Clock clock) {
         this.official = Objects.requireNonNull(official, "official");
         this.gold = gold;
         this.cutoff = Objects.requireNonNull(cutoff, "cutoff");
+        this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public PlanResult execute(FetchPlan plan) {
@@ -55,8 +73,9 @@ public final class PlanExecutor {
         List<String> lines = new ArrayList<>();
         Set<String> sources = new LinkedHashSet<>();
         String lastDate = null;
+        Map<String, String> blsPeriods = new HashMap<>();
         for (Map.Entry<String, JSONObject> input : plan.inputs().entrySet()) {
-            Fetched f = fetch(input.getValue());
+            Fetched f = fetch(input.getKey(), input.getValue(), blsPeriods);
             values.put(input.getKey(), f.value);
             lines.add(input.getKey() + " = " + f.text + "：" + number(f.value));
             sources.add(f.source);
@@ -85,14 +104,163 @@ public final class PlanExecutor {
         }
     }
 
-    private Fetched fetch(JSONObject spec) {
+    private Fetched fetch(String name, JSONObject spec, Map<String, String> blsPeriods) {
         String src = spec.getString("src");
         if ("gold".equals(src)) return gold(spec);
         if ("treasury_nominal".equals(src) || "treasury_real".equals(src)) return treasury(spec, "treasury_real".equals(src));
-        if ("cftc_gold".equals(src) || "bls".equals(src)) {
-            throw new PlanException("程序暂时还不能执行 " + src + " 取数（目前只接了系统金价序列和财政部收益率曲线）");
-        }
+        if ("cftc".equals(src)) return cftc(spec);
+        if ("bls".equals(src)) return bls(name, spec, blsPeriods);
         throw new PlanException("取数目录里没有数据源 " + src);
+    }
+
+    private Fetched cftc(JSONObject spec) {
+        String dataset = spec.getString("dataset");
+        Object rawContract = spec.get("contract");
+        String contract = rawContract instanceof Number ? String.format("%06d", ((Number) rawContract).longValue())
+                : rawContract == null ? null : String.valueOf(rawContract).trim();
+        String field = spec.getString("field");
+        String date = spec.getString("date");
+        if (dataset == null || contract == null || contract.isEmpty() || field == null || date == null) {
+            throw new PlanException("CFTC 取数缺少 dataset、contract、field 或 date");
+        }
+        String label = CFTC_LABELS.get(dataset);
+        if (label == null) throw new PlanException("CFTC 没有数据集 " + dataset + "（只有 disaggregated、tff、legacy）");
+        boolean latest = "latest".equals(date);
+        LocalDate day = latest ? null : LocalDate.parse(date(spec, "date"));
+        LocalDate cutDay = cutoff.withZoneSameInstant(NEW_YORK).toLocalDate();
+        LocalDate from = latest ? cutDay.minusDays(70) : day;
+        LocalDate to = latest ? cutDay : day;
+        com.alibaba.fastjson.JSONArray rows = cftcRows(dataset, contract, from, to);
+        JSONObject chosen = null;
+        java.time.Instant chosenRelease = null;
+        for (int i = 0; i < rows.size(); i++) {
+            JSONObject row = rows.getJSONObject(i);
+            String reportDay = String.valueOf(row.get("report_date_as_yyyy_mm_dd"));
+            if (reportDay.length() < 10) continue;
+            reportDay = reportDay.substring(0, 10);
+            java.time.Instant release = release(row);
+            if (!latest) {
+                if (!reportDay.equals(day.toString())) continue;
+                if (release == null) throw new PlanException("CFTC " + day + " 这一期没有发布时间，无法判断是否在截止前公布");
+                if (release.isAfter(cutoff.toInstant())) {
+                    throw new PlanException("CFTC " + day + " 这一期报告发布于纽约时间 " + nyMinute(release) + "，晚于截止时点 "
+                            + PlanPrompts.cutoffText(cutoff));
+                }
+                chosen = row;
+                chosenRelease = release;
+                break;
+            }
+            if (release != null && !release.isAfter(cutoff.toInstant())
+                    && (chosen == null || reportDay.compareTo(String.valueOf(chosen.get("report_date_as_yyyy_mm_dd")).substring(0, 10)) > 0)) {
+                chosen = row;
+                chosenRelease = release;
+            }
+        }
+        if (chosen == null) {
+            throw new PlanException(latest ? "CFTC 合约 " + contract + " 在截止时点前 70 天内没有已发布的" + label
+                    : "CFTC " + label + "没有合约 " + contract + " 在 " + day + " 的报告（不是持仓日或合约代码不对）");
+        }
+        Object raw = chosen.get(field);
+        if (raw == null) throw new PlanException("CFTC " + label + "没有字段 " + field);
+        double value;
+        try {
+            value = Double.parseDouble(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            throw new PlanException("CFTC 字段 " + field + " 不是数值：" + raw);
+        }
+        String reportDay = String.valueOf(chosen.get("report_date_as_yyyy_mm_dd")).substring(0, 10);
+        String market = chosen.getString("market_and_exchange_names");
+        return new Fetched(value, "CFTC " + label + " " + (market == null ? "" : market) + "（合约 " + contract + "），" + field
+                + "，持仓日 " + reportDay + (latest ? "（截止时点前已发布的最新一期）" : "") + "，纽约时间 " + nyMinute(chosenRelease) + " 发布",
+                "CFTC 持仓报告（" + label + "）", reportDay);
+    }
+
+    private com.alibaba.fastjson.JSONArray cftcRows(String dataset, String contract, LocalDate from, LocalDate to) {
+        String key = dataset + "|" + contract + "|" + from + "|" + to;
+        com.alibaba.fastjson.JSONArray rows = cftcRows.get(key);
+        if (rows != null) return rows;
+        try {
+            rows = com.alibaba.fastjson.JSON.parseArray(official.cftcJson(dataset, contract, from, to));
+        } catch (RuntimeException e) {
+            throw new PlanException("CFTC 取数失败：" + e.getMessage());
+        }
+        if (rows == null) rows = new com.alibaba.fastjson.JSONArray();
+        cftcRows.put(key, rows);
+        return rows;
+    }
+
+    private static java.time.Instant release(JSONObject row) {
+        String raw = row.getString(":created_at");
+        if (raw == null) return null;
+        try {
+            return java.time.Instant.parse(raw);
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+    }
+
+    private static String nyMinute(java.time.Instant at) {
+        return at.atZone(NEW_YORK).format(MINUTE);
+    }
+
+    private Fetched bls(String name, JSONObject spec, Map<String, String> blsPeriods) {
+        checkBlsLive();
+        String series = spec.getString("series");
+        String period = spec.getString("period");
+        if (series == null || series.isBlank() || period == null || period.isBlank()) throw new PlanException("BLS 取数缺少 series 或 period");
+        LinkedHashMap<String, Double> data = blsData(series.trim());
+        List<String> labels = new ArrayList<>(data.keySet());
+        String label;
+        if ("latest".equals(period)) {
+            label = labels.get(0);
+        } else if (period.matches("latest-\\d+")) {
+            int k = Integer.parseInt(period.substring("latest-".length()));
+            if (k >= labels.size()) throw new PlanException("BLS 序列 " + series + " 没有最新一期往前第 " + k + " 期");
+            label = labels.get(k);
+        } else if (period.startsWith("same_as:")) {
+            label = blsPeriods.get(period.substring("same_as:".length()).trim());
+            if (label == null) throw new PlanException("same_as 引用的 " + period.substring(8) + " 不是前面已取的 BLS 输入");
+        } else if (period.matches("\\d{4}(-\\d{2}|-Q[1-4])?")) {
+            label = period;
+        } else {
+            throw new PlanException("BLS 统计期写法不认识：" + period);
+        }
+        Double value = data.get(label);
+        if (value == null) throw new PlanException("BLS 序列 " + series + " 没有 " + label + " 这一期");
+        blsPeriods.put(name, label);
+        return new Fetched(value, "BLS 序列 " + series + "，统计期 " + label + "（纽约时间 " + ZonedDateTime.now(clock).withZoneSameInstant(NEW_YORK).format(MINUTE)
+                + " 实时取数，截止后尚无新发布）", "美国劳工统计局 BLS 接口", label);
+    }
+
+    /** No BLS release moment may lie between the cutoff and now, or the API's current value could postdate the cutoff. */
+    private void checkBlsLive() {
+        ZonedDateTime now = ZonedDateTime.now(clock).withZoneSameInstant(NEW_YORK);
+        ZonedDateTime cut = cutoff.withZoneSameInstant(NEW_YORK);
+        if (!now.isAfter(cut)) return;
+        for (LocalDate d = cut.toLocalDate(); !d.isAfter(now.toLocalDate()); d = d.plusDays(1)) {
+            java.time.DayOfWeek w = d.getDayOfWeek();
+            if (w == java.time.DayOfWeek.SATURDAY || w == java.time.DayOfWeek.SUNDAY) continue;
+            for (LocalTime t : BLS_RELEASE_TIMES) {
+                ZonedDateTime moment = d.atTime(t).atZone(NEW_YORK);
+                if (moment.isAfter(cut) && !moment.isAfter(now)) {
+                    throw new PlanException("BLS 只能在实时会议里取数：截止时点 " + cut.format(MINUTE) + " 之后已经过了 BLS 发布时刻 "
+                            + moment.format(MINUTE) + "（纽约时间），接口里的值可能是截止后才公布的");
+                }
+            }
+        }
+    }
+
+    private LinkedHashMap<String, Double> blsData(String series) {
+        LinkedHashMap<String, Double> data = blsSeries.get(series);
+        if (data != null) return data;
+        try {
+            data = BlsSeries.periods(official.blsJson(series));
+        } catch (RuntimeException e) {
+            throw new PlanException("BLS 取数失败（" + series + "）：" + e.getMessage());
+        }
+        if (data.isEmpty()) throw new PlanException("BLS 序列 " + series + " 没有数据");
+        blsSeries.put(series, data);
+        return data;
     }
 
     private Fetched gold(JSONObject spec) {

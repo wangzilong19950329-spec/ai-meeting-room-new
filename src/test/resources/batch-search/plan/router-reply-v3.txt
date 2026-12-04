@@ -1,0 +1,1821 @@
+[
+ {
+  "id": "617",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "618",
+  "route": "search",
+  "reason": "目录中没有ICE美元指数DXY现货日收盘数据"
+ },
+ {
+  "id": "619",
+  "route": "search",
+  "reason": "目录中没有美联储经济预测摘要（SEP）的联邦基金利率预测数据"
+ },
+ {
+  "id": "620",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会《黄金需求趋势》的央行净购金数据"
+ },
+ {
+  "id": "621",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会全球黄金ETF月度持仓数据"
+ },
+ {
+  "id": "622",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会金饰消费及金条金币投资吨数数据"
+ },
+ {
+  "id": "623",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "latest"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "latest"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "open_interest_all",
+    "date": "latest"
+   }
+  },
+  "formula": "(a-b)/c*100",
+  "unit": "%"
+ },
+ {
+  "id": "624",
+  "route": "search",
+  "reason": "目录中没有CME黄金CVOL指数数据"
+ },
+ {
+  "id": "625",
+  "route": "search",
+  "reason": "目录中没有FOMC联邦基金利率目标区间数据"
+ },
+ {
+  "id": "626",
+  "route": "search",
+  "reason": "目录中没有CME 30天联邦基金期货报价数据"
+ },
+ {
+  "id": "627",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "628",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-06-01"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-12-01"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "629",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-06-01"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-06-01"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-06-01"
+   },
+   "e": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-12-01"
+   },
+   "f": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-01"
+   },
+   "g": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-12-01"
+   },
+   "h": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "((((1+(e-f)/100)**10/(1+(g-h)/100)**5)**0.2-1)-(((1+(a-b)/100)**10/(1+(c-d)/100)**5)**0.2-1))*10000",
+  "unit": "基点"
+ },
+ {
+  "id": "630",
+  "route": "search",
+  "reason": "目录中没有BEA核心PCE价格指数数据"
+ },
+ {
+  "id": "631",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "LNS14000000",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "632",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest"
+   },
+   "b": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest-3"
+   }
+  },
+  "formula": "(a-b)/3",
+  "unit": "千人/月"
+ },
+ {
+  "id": "633",
+  "route": "search",
+  "reason": "目录中没有美联储经济预测摘要（SEP）的核心PCE通胀预测数据"
+ },
+ {
+  "id": "634",
+  "route": "search",
+  "reason": "目录中没有德国联邦银行2年期拟合国债收益率数据"
+ },
+ {
+  "id": "635",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会季度央行净购金及黄金ETF持仓变化数据"
+ },
+ {
+  "id": "636",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会金条和金币投资季度需求数据"
+ },
+ {
+  "id": "637",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "mean",
+    "n": 200,
+    "end": "2026-12-01",
+    "include_end": true
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "638",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-10-27"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-24"
+   },
+   "d": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "(c-d)-(a-b)",
+  "unit": "张"
+ },
+ {
+  "id": "639",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "640",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "CIS2020000000000Q",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "641",
+  "route": "search",
+  "reason": "目录中没有密歇根大学消费者调查通胀预期数据"
+ },
+ {
+  "id": "642",
+  "route": "search",
+  "reason": "目录中没有BEA实际个人消费支出数据"
+ },
+ {
+  "id": "643",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "vol",
+    "n": 20,
+    "end": "2026-12-01"
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "644",
+  "route": "search",
+  "reason": "缺少对CFTC三年周度序列计算历史百分位（逐期比较与计数）的运算"
+ },
+ {
+  "id": "645",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "646",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "647",
+  "route": "search",
+  "reason": "目录中没有纽约联储 ACM 模型期限溢价数据。"
+ },
+ {
+  "id": "648",
+  "route": "search",
+  "reason": "目录中没有 BEA 实际私人国内最终购买额数据。"
+ },
+ {
+  "id": "649",
+  "route": "search",
+  "reason": "目录中没有 FOMC 会议纪要文本。"
+ },
+ {
+  "id": "650",
+  "route": "search",
+  "reason": "目录中没有 WGC 全球实物支持型黄金 ETF 持仓吨数。"
+ },
+ {
+  "id": "651",
+  "route": "search",
+  "reason": "目录中没有 WGC 季度官方部门净购金数据。"
+ },
+ {
+  "id": "652",
+  "route": "search",
+  "reason": "目录中没有 WGC 季度黄金 ETF 净需求数据。"
+ },
+ {
+  "id": "653",
+  "route": "search",
+  "reason": "目录中没有 WGC 全球金饰消费吨数。"
+ },
+ {
+  "id": "654",
+  "route": "search",
+  "reason": "目录中没有 WGC 全球金条和金币投资吨数。"
+ },
+ {
+  "id": "655",
+  "route": "search",
+  "reason": "目录中没有 WGC 中国金饰消费及金条金币投资吨数。"
+ },
+ {
+  "id": "656",
+  "route": "search",
+  "reason": "目录中没有 WGC 印度金饰消费及金条金币投资吨数。"
+ },
+ {
+  "id": "657",
+  "route": "search",
+  "reason": "目录中没有中国人民银行官方黄金储备数量数据。"
+ },
+ {
+  "id": "658",
+  "route": "search",
+  "reason": "需要 WGC 2026年第三季度报告中的展望原文，目录中没有。"
+ },
+ {
+  "id": "659",
+  "route": "search",
+  "reason": "目录中没有联邦基金利率目标区间数据。"
+ },
+ {
+  "id": "660",
+  "route": "search",
+  "reason": "目录中没有 CME 联邦基金期货价格。"
+ },
+ {
+  "id": "661",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-06-01"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-12-01"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "662",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "mean",
+    "n": 200,
+    "end": "2026-12-01",
+    "include_end": true
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "663",
+  "route": "search",
+  "reason": "虽有 CFTC 持仓数据，但目录中没有计算五年周度样本历史百分位的运算。"
+ },
+ {
+  "id": "664",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "vol",
+    "n": 20,
+    "end": "2026-12-01"
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "665",
+  "route": "search",
+  "reason": "目录中没有 WGC 黄金 ETF 周度持仓吨数。"
+ },
+ {
+  "id": "666",
+  "route": "search",
+  "reason": "目录中没有 WGC 月度官方黄金储备统计。"
+ },
+ {
+  "id": "667",
+  "route": "search",
+  "reason": "目录中没有 WGC 分经济体月度官方黄金储备变化数据。"
+ },
+ {
+  "id": "668",
+  "route": "search",
+  "reason": "目录中没有 WGC 中国市场月报的上海—伦敦金价溢价数据。"
+ },
+ {
+  "id": "669",
+  "route": "search",
+  "reason": "目录中没有 WGC 印度市场报告的境内金价溢折价数据。"
+ },
+ {
+  "id": "670",
+  "route": "search",
+  "reason": "目录中没有上海黄金交易所月度黄金出库量。"
+ },
+ {
+  "id": "671",
+  "route": "search",
+  "reason": "目录中没有印度官方黄金进口实物数量统计。"
+ },
+ {
+  "id": "672",
+  "route": "search",
+  "reason": "目录中没有 WGC 全球再生金供应数据。"
+ },
+ {
+  "id": "673",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "674",
+  "route": "search",
+  "reason": "目录中没有 WGC 季度金饰消费及金条金币投资吨数。"
+ },
+ {
+  "id": "675",
+  "route": "search",
+  "reason": "目录中没有 WGC 2021年至2025年季度实物需求历史数据。"
+ },
+ {
+  "id": "676",
+  "route": "search",
+  "reason": "目录中没有 WGC 季度黄金 ETF 净需求数据。"
+ },
+ {
+  "id": "677",
+  "route": "search",
+  "reason": "目录中没有WGC黄金ETF分地区持仓吨数数据。"
+ },
+ {
+  "id": "678",
+  "route": "search",
+  "reason": "目录中没有WGC央行黄金储备调查结果。"
+ },
+ {
+  "id": "679",
+  "route": "search",
+  "reason": "目录中没有WGC全球金矿产量数据。"
+ },
+ {
+  "id": "680",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "(b/a-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "681",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-10-27"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-24"
+   },
+   "d": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "(c-d)-(a-b)",
+  "unit": "张"
+ },
+ {
+  "id": "682",
+  "route": "search",
+  "reason": "目录中没有CME联邦基金期货报价。"
+ },
+ {
+  "id": "683",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "684",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-06-01"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-06-01"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "5 Yr",
+    "date": "2026-12-01"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-01"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "685",
+  "route": "search",
+  "reason": "目录中没有BEA核心PCE价格指数。"
+ },
+ {
+  "id": "686",
+  "route": "search",
+  "reason": "目录中没有WGC央行及其他官方机构净购金数据。"
+ },
+ {
+  "id": "687",
+  "route": "search",
+  "reason": "目录中没有WGC全球黄金ETF月度净流量吨数。"
+ },
+ {
+  "id": "688",
+  "route": "search",
+  "reason": "目录中没有WGC金条金币投资需求数据。"
+ },
+ {
+  "id": "689",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "mean",
+    "n": 200,
+    "end": "2026-12-01",
+    "include_end": true
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "690",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "max",
+    "n": 130,
+    "end": "2026-12-01",
+    "include_end": true
+   }
+  },
+  "formula": "(1-a/b)*100",
+  "unit": "%"
+ },
+ {
+  "id": "691",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "vol",
+    "n": 20,
+    "end": "2026-12-01"
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "692",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "b-a",
+  "unit": "张"
+ },
+ {
+  "id": "693",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "b-a",
+  "unit": "张"
+ },
+ {
+  "id": "694",
+  "route": "search",
+  "reason": "目录运算不支持对CFTC五年周度样本计算经验百分位。"
+ },
+ {
+  "id": "695",
+  "route": "search",
+  "reason": "目录中没有XAU/USD六个月期25 Delta风险逆转报价。"
+ },
+ {
+  "id": "696",
+  "route": "search",
+  "reason": "目录中没有CME黄金期货保证金公告数据。"
+ },
+ {
+  "id": "697",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "lag",
+    "n": 130,
+    "end": "2026-12-01"
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "698",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "open_interest_all",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "open_interest_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "b-a",
+  "unit": "张"
+ },
+ {
+  "id": "699",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "other_rept_positions_long",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "other_rept_positions_short",
+    "date": "2026-10-27"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "other_rept_positions_long",
+    "date": "2026-11-24"
+   },
+   "d": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "other_rept_positions_short",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "(c-d)-(a-b)",
+  "unit": "张"
+ },
+ {
+  "id": "700",
+  "route": "search",
+  "reason": "目录中没有XAU/USD六个月期平值隐含波动率报价。"
+ },
+ {
+  "id": "701",
+  "route": "search",
+  "reason": "目录中没有XAU/USD一个月期及六个月期平值隐含波动率报价。"
+ },
+ {
+  "id": "702",
+  "route": "search",
+  "reason": "目录中没有COMEX黄金分合约月份的官方结算价。"
+ },
+ {
+  "id": "703",
+  "route": "search",
+  "reason": "目录中没有FOMC政策声明及联邦基金利率目标区间数据。"
+ },
+ {
+  "id": "704",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-01"
+   },
+   "b": {
+    "src": "gold",
+    "op": "max",
+    "n": 60,
+    "end": "2026-12-01",
+    "include_end": false
+   }
+  },
+  "formula": "(a/b-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "705",
+  "route": "search",
+  "reason": "目录中没有SPDR Gold Shares实物黄金持有量数据。"
+ },
+ {
+  "id": "706",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_spread",
+    "date": "2026-10-27"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_spread",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "b-a",
+  "unit": "张"
+ },
+ {
+  "id": "707",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "conc_gross_le_4_tdr_long",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "708",
+  "route": "search",
+  "reason": "可取数据目录中没有CME COMEX黄金仓库库存（Registered）报告数据。"
+ },
+ {
+  "id": "717",
+  "route": "search",
+  "reason": "目录中没有FOMC决议或联邦基金利率目标区间数据。"
+ },
+ {
+  "id": "718",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "719",
+  "route": "search",
+  "reason": "目录中没有ICE美元指数DXY日收盘序列。"
+ },
+ {
+  "id": "720",
+  "route": "search",
+  "reason": "目录中没有BEA核心PCE价格指数数据。"
+ },
+ {
+  "id": "721",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会央行购金数据。"
+ },
+ {
+  "id": "722",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会全球黄金ETF持有量数据。"
+ },
+ {
+  "id": "723",
+  "route": "search",
+  "reason": "目录中没有世界黄金协会金饰消费与金条金币投资数据。"
+ },
+ {
+  "id": "724",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "latest"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "latest"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "open_interest_all",
+    "date": "latest"
+   }
+  },
+  "formula": "(a-b)/c*100",
+  "unit": "%"
+ },
+ {
+  "id": "725",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "726",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-12-02"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "a-b",
+  "unit": "百分点"
+ },
+ {
+  "id": "727",
+  "route": "search",
+  "reason": "目录中没有CME联邦基金期货结算价数据。"
+ },
+ {
+  "id": "728",
+  "route": "search",
+  "reason": "目录中没有FOMC经济预测摘要数据。"
+ },
+ {
+  "id": "729",
+  "route": "search",
+  "reason": "目录中没有BEA核心PCE价格指数数据。"
+ },
+ {
+  "id": "730",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "LNS14000000",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "731",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest"
+   },
+   "b": {
+    "src": "bls",
+    "series": "CES0000000001",
+    "period": "latest-1"
+   }
+  },
+  "formula": "a-b",
+  "unit": "千人"
+ },
+ {
+  "id": "732",
+  "route": "search",
+  "reason": "目录中没有纽约联储消费者预期调查数据。"
+ },
+ {
+  "id": "733",
+  "route": "search",
+  "reason": "目录中没有美联储名义广义美元指数DTWEXBGS数据。"
+ },
+ {
+  "id": "734",
+  "route": "search",
+  "reason": "目录中没有BEA实际私人国内最终购买额数据。"
+ },
+ {
+  "id": "735",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "736",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-09-03"
+   },
+   "c": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-12-02"
+   },
+   "d": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "((c-d)-(a-b))*100",
+  "unit": "基点"
+ },
+ {
+  "id": "737",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "CIS2020000000000Q",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "738",
+  "route": "search",
+  "reason": "目录中没有密歇根大学消费者调查通胀预期数据。"
+ },
+ {
+  "id": "739",
+  "route": "search",
+  "reason": "目录中没有欧盟统计局HICP数据。"
+ },
+ {
+  "id": "740",
+  "route": "search",
+  "reason": "目录中没有ICE布伦特原油期货结算价数据。"
+ },
+ {
+  "id": "741",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "5 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "742",
+  "route": "search",
+  "reason": "目录中没有纽约联储ACM期限溢价模型数据。"
+ },
+ {
+  "id": "743",
+  "route": "search",
+  "reason": "目录中没有BEA核心PCE价格指数数据。"
+ },
+ {
+  "id": "744",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "JTS000000000000000JOL",
+    "period": "latest"
+   },
+   "b": {
+    "src": "bls",
+    "series": "LNS13000000",
+    "period": "same_as:a"
+   }
+  },
+  "formula": "a/b",
+  "unit": "倍"
+ },
+ {
+  "id": "745",
+  "route": "search",
+  "reason": "目录中没有美国劳工部初请失业金周度数据。"
+ },
+ {
+  "id": "746",
+  "route": "search",
+  "reason": "目录中没有欧洲央行利率决议或存款便利利率数据。"
+ },
+ {
+  "id": "747",
+  "route": "search",
+  "reason": "目录中没有CBOE黄金ETF波动率指数GVZ数据，且不能用XAU历史波动率替代。"
+ },
+ {
+  "id": "748",
+  "route": "search",
+  "reason": "目录中没有WGC季度黄金回收供应量数据。"
+ },
+ {
+  "id": "749",
+  "route": "search",
+  "reason": "目录中没有WGC央行及其他官方机构季度黄金净购买量数据。"
+ },
+ {
+  "id": "750",
+  "route": "search",
+  "reason": "目录中没有WGC估算的央行未报告黄金净购买量数据。"
+ },
+ {
+  "id": "751",
+  "route": "search",
+  "reason": "目录中没有中国人民银行官方黄金储备实物量数据。"
+ },
+ {
+  "id": "752",
+  "route": "search",
+  "reason": "目录中没有WGC中国大陆金条与金币投资需求数据。"
+ },
+ {
+  "id": "753",
+  "route": "search",
+  "reason": "目录中没有WGC印度金条与金币投资需求数据。"
+ },
+ {
+  "id": "754",
+  "route": "search",
+  "reason": "目录中没有WGC中国大陆金饰消费量数据。"
+ },
+ {
+  "id": "755",
+  "route": "search",
+  "reason": "目录中没有WGC印度金饰消费量数据。"
+ },
+ {
+  "id": "756",
+  "route": "search",
+  "reason": "目录中没有WGC全球实物支持黄金ETF月末持有量数据。"
+ },
+ {
+  "id": "757",
+  "route": "search",
+  "reason": "目录中没有WGC北美黄金ETF持有量数据。"
+ },
+ {
+  "id": "758",
+  "route": "search",
+  "reason": "目录中没有WGC欧洲黄金ETF持有量数据。"
+ },
+ {
+  "id": "759",
+  "route": "search",
+  "reason": "目录中没有WGC全球回收金供应量数据。"
+ },
+ {
+  "id": "760",
+  "route": "search",
+  "reason": "目录中没有WGC全球金矿产量数据。"
+ },
+ {
+  "id": "761",
+  "route": "search",
+  "reason": "目录中没有WGC央行及其他官方机构季度黄金净购买量数据。"
+ },
+ {
+  "id": "762",
+  "route": "search",
+  "reason": "目录中没有WGC黄金ETF及类似产品季度持有量变化数据。"
+ },
+ {
+  "id": "763",
+  "route": "search",
+  "reason": "目录中没有WGC上海金相对伦敦金月均溢价数据。"
+ },
+ {
+  "id": "764",
+  "route": "search",
+  "reason": "目录中没有上海黄金交易所黄金月度出库量数据。"
+ },
+ {
+  "id": "765",
+  "route": "search",
+  "reason": "目录中没有WGC印度国内黄金月均溢折价数据。"
+ },
+ {
+  "id": "766",
+  "route": "search",
+  "reason": "目录中没有WGC生产商净套期保值季度数据。"
+ },
+ {
+  "id": "767",
+  "route": "search",
+  "reason": "目录中没有WGC全球黄金ETF周度持有量变化数据。"
+ },
+ {
+  "id": "768",
+  "route": "search",
+  "reason": "目录中没有WGC官方部门月度黄金储备统计数据。"
+ },
+ {
+  "id": "769",
+  "route": "search",
+  "reason": "目录中没有波兰国家银行官方黄金储备实物量数据。"
+ },
+ {
+  "id": "770",
+  "route": "search",
+  "reason": "目录中没有中国海关非货币黄金进出口净重数据。"
+ },
+ {
+  "id": "771",
+  "route": "search",
+  "reason": "目录中没有印度官方非货币黄金进口净重数据。"
+ },
+ {
+  "id": "772",
+  "route": "search",
+  "reason": "目录中没有WGC年度央行黄金储备调查数据。"
+ },
+ {
+  "id": "773",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "mean",
+    "n": 200,
+    "end": "2026-12-02",
+    "include_end": true
+   }
+  },
+  "formula": "a",
+  "unit": "美元/盎司"
+ },
+ {
+  "id": "774",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "gold",
+    "op": "close",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "(b/a-1)*100",
+  "unit": "%"
+ },
+ {
+  "id": "775",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "max",
+    "n": 60,
+    "end": "2026-12-02",
+    "include_end": true
+   }
+  },
+  "formula": "a",
+  "unit": "美元/盎司"
+ },
+ {
+  "id": "776",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "min",
+    "n": 60,
+    "end": "2026-12-02",
+    "include_end": true
+   }
+  },
+  "formula": "a",
+  "unit": "美元/盎司"
+ },
+ {
+  "id": "777",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "vol",
+    "n": 20,
+    "end": "2026-12-02"
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "778",
+  "route": "search",
+  "reason": "目录中没有CME黄金CVOL指数数据。"
+ },
+ {
+  "id": "779",
+  "route": "search",
+  "reason": "目录中没有CME黄金CVOL偏斜指标数据。"
+ },
+ {
+  "id": "780",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "张"
+ },
+ {
+  "id": "781",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "张"
+ },
+ {
+  "id": "782",
+  "route": "search",
+  "reason": "缺CME黄金期货全月份日度未平仓量，CFTC周度持仓日数据不能替代。"
+ },
+ {
+  "id": "783",
+  "route": "search",
+  "reason": "目录中没有CME联邦基金期货结算价。"
+ },
+ {
+  "id": "784",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "10 Yr",
+    "date": "2026-12-02"
+   },
+   "b": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "a-b",
+  "unit": "%"
+ },
+ {
+  "id": "785",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "mean",
+    "n": 50,
+    "end": "2026-12-02",
+    "include_end": true
+   }
+  },
+  "formula": "a",
+  "unit": "美元/盎司"
+ },
+ {
+  "id": "786",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_real",
+    "col": "10 YR",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "787",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-08-25"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-08-25"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-24"
+   },
+   "d": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "(c-d)-(a-b)",
+  "unit": "张"
+ },
+ {
+  "id": "788",
+  "route": "search",
+  "reason": "目录中没有CME黄金CVOL指数历史序列。"
+ },
+ {
+  "id": "789",
+  "route": "search",
+  "reason": "目录中没有SPDR Gold Shares黄金持有量数据。"
+ },
+ {
+  "id": "790",
+  "route": "search",
+  "reason": "目录中没有CME保证金数据。"
+ },
+ {
+  "id": "791",
+  "route": "search",
+  "reason": "目录中没有FOMC经济预测摘要数据。"
+ },
+ {
+  "id": "792",
+  "route": "search",
+  "reason": "目录中没有CME黄金期权与期货结算价数据。"
+ },
+ {
+  "id": "793",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-17"
+   },
+   "b": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-17"
+   },
+   "c": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_long_all",
+    "date": "2026-11-24"
+   },
+   "d": {
+    "src": "cftc",
+    "dataset": "disaggregated",
+    "contract": "088691",
+    "field": "m_money_positions_short_all",
+    "date": "2026-11-24"
+   }
+  },
+  "formula": "(c-d)-(a-b)",
+  "unit": "张"
+ },
+ {
+  "id": "794",
+  "route": "search",
+  "reason": "缺CME黄金期货全月份日度未平仓量，CFTC周度数据日期与发布口径不同。"
+ },
+ {
+  "id": "795",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "bls",
+    "series": "LNS14000000",
+    "period": "latest"
+   }
+  },
+  "formula": "a",
+  "unit": "%"
+ },
+ {
+  "id": "796",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-09-03"
+   },
+   "b": {
+    "src": "treasury_nominal",
+    "col": "2 Yr",
+    "date": "2026-12-02"
+   }
+  },
+  "formula": "(b-a)*100",
+  "unit": "基点"
+ },
+ {
+  "id": "797",
+  "route": "search",
+  "reason": "目录中没有上海黄金交易所月度黄金出库量数据。"
+ },
+ {
+  "id": "798",
+  "route": "search",
+  "reason": "目录中没有美联储FOMC会议日历。"
+ },
+ {
+  "id": "799",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "window_share",
+    "h": 130,
+    "from": "2021-12-02",
+    "to": "2026-12-02",
+    "cmp": "<",
+    "x": -0.31
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "800",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "window_share",
+    "h": 130,
+    "from": "2021-12-02",
+    "to": "2026-12-02",
+    "cmp": "<",
+    "x": -0.1
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "801",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "window_share",
+    "h": 130,
+    "from": "2021-12-02",
+    "to": "2026-12-02",
+    "cmp": ">",
+    "x": 0.1
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ },
+ {
+  "id": "802",
+  "route": "data",
+  "inputs": {
+   "a": {
+    "src": "gold",
+    "op": "window_share",
+    "h": 130,
+    "from": "2021-12-02",
+    "to": "2026-12-02",
+    "cmp": ">",
+    "x": 0.31
+   }
+  },
+  "formula": "a*100",
+  "unit": "%"
+ }
+]

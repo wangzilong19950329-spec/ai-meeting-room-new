@@ -16,9 +16,14 @@ import java.util.concurrent.TimeUnit;
  */
 public class HttpOfficialSeriesSource implements OfficialSeriesSource {
 
-    private static final String USER_AGENT =
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-                    + "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+    /** These are public data APIs; the client names itself honestly instead of posing as a browser. */
+    static final String USER_AGENT = "ai-meeting-room/1.0 (research data client)";
+
+    /** The CFTC's three futures-only Commitments of Traders report types and their dataset ids on publicreporting.cftc.gov. */
+    private static final java.util.Map<String, String> CFTC_DATASETS = java.util.Map.of(
+            "disaggregated", "72hh-3qpy",
+            "tff", "gpe5-46if",
+            "legacy", "6dca-aqww");
 
     private final OkHttpClient client;
 
@@ -48,18 +53,28 @@ public class HttpOfficialSeriesSource implements OfficialSeriesSource {
         return get(url);
     }
 
+    static String cftcDataset(String name) {
+        String id = CFTC_DATASETS.get(name);
+        if (id == null) throw new IllegalArgumentException("unknown CFTC dataset: " + name);
+        return id;
+    }
+
+    /** Every column of the report rows plus ":created_at", the time each report was released. */
     @Override
-    public String cftcGoldJson(LocalDate from, LocalDate to) {
-        String where = "report_date_as_yyyy_mm_dd between '" + from + "T00:00:00.000' and '" + to + "T00:00:00.000'";
+    public String cftcJson(String dataset, String contract, LocalDate from, LocalDate to) {
+        if (contract == null || !contract.matches("[A-Za-z0-9+]{1,12}")) {
+            throw new IllegalArgumentException("invalid CFTC contract code: " + contract);
+        }
+        String where = "cftc_contract_market_code='" + contract + "' AND report_date_as_yyyy_mm_dd between '"
+                + from + "T00:00:00.000' and '" + to + "T00:00:00.000'";
         HttpUrl url = new HttpUrl.Builder()
                 .scheme("https")
                 .host("publicreporting.cftc.gov")
-                .addPathSegments("resource/72hh-3qpy.json")
-                .addQueryParameter("cftc_contract_market_code", "088691")
+                .addPathSegments("resource/" + cftcDataset(dataset) + ".json")
+                .addQueryParameter("$select", "*,:created_at")
                 .addQueryParameter("$where", where)
-                .addQueryParameter("$select",
-                        "report_date_as_yyyy_mm_dd,m_money_positions_long_all,m_money_positions_short_all,open_interest_all")
                 .addQueryParameter("$order", "report_date_as_yyyy_mm_dd")
+                .addQueryParameter("$limit", "500")
                 .build();
         return get(url);
     }
@@ -72,6 +87,10 @@ public class HttpOfficialSeriesSource implements OfficialSeriesSource {
                 .addPathSegments("publicAPI/v2/timeseries/data")
                 .addPathSegment(seriesId)
                 .build();
+        String key = System.getenv("AI_MEETING_BLS_API_KEY");
+        if (key != null && !key.isBlank()) {
+            url = url.newBuilder().addQueryParameter("registrationkey", key.trim()).build();
+        }
         return get(url);
     }
 

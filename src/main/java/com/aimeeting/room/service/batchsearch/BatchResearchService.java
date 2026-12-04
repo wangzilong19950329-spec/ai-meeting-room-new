@@ -83,7 +83,7 @@ public final class BatchResearchService {
             routed = Collections.emptyMap();
         }
 
-        PlanExecutor executor = new PlanExecutor(source, plans.gold(), cutoff);
+        PlanExecutor executor = new PlanExecutor(source, plans.gold(), cutoff, plans.clock());
         Map<String, PlanResult> executed = new LinkedHashMap<>();
         Map<String, String> notAdopted = new HashMap<>();
         for (BatchQuestion q : questions) {
