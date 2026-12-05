@@ -7,15 +7,18 @@ import com.aimeeting.room.config.ModelRegistryStore;
 import com.aimeeting.room.service.NotificationService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.ArgumentCaptor;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -64,6 +67,39 @@ class ConfigControllerTest {
 
         assertNotEquals(200, response.getCode());
         verify(registry, never()).update(anyString(), any());
+    }
+
+    /** The model page sends rows without the effort field (enable toggle, edit dialog); that must not reset it to medium. */
+    @Test
+    void anEditThatDoesNotSendTheEffortKeepsTheSavedOne() throws Exception {
+        ModelEntry saved = claudeCli(executable().toString());
+        saved.setEffort("high");
+        when(registry.getById("abc")).thenReturn(saved);
+        ModelEntry fromPage = claudeCli(executable().toString());
+        fromPage.setEnabled(false);
+
+        ApiResponse<Void> response = controller.updateModel("abc", fromPage);
+
+        assertEquals(200, response.getCode(), response.getMsg());
+        ArgumentCaptor<ModelEntry> stored = ArgumentCaptor.forClass(ModelEntry.class);
+        verify(registry).update(eq("abc"), stored.capture());
+        assertEquals("high", stored.getValue().getEffort());
+        assertFalse(stored.getValue().isEnabled());
+    }
+
+    @Test
+    void anEditThatSendsAnEmptyEffortClearsIt() throws Exception {
+        ModelEntry saved = claudeCli(executable().toString());
+        saved.setEffort("high");
+        when(registry.getById("abc")).thenReturn(saved);
+        ModelEntry fromApi = claudeCli(executable().toString());
+        fromApi.setEffort("");
+
+        controller.updateModel("abc", fromApi);
+
+        ArgumentCaptor<ModelEntry> stored = ArgumentCaptor.forClass(ModelEntry.class);
+        verify(registry).update(eq("abc"), stored.capture());
+        assertEquals("", stored.getValue().getEffort());
     }
 
     private ModelEntry claudeCli(String binary) {

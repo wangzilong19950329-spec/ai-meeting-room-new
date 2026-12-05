@@ -72,7 +72,8 @@ public class GenericAiClient implements AiModelClient {
      * of a strict API call applies.
      */
     private long claudeCliCeilingMillis = TimeUnit.MINUTES.toMillis(15);
-    private static final String CLAUDE_CLI_EFFORT = "medium";
+    /** Effort of a claude-cli entry that names none of its own. */
+    private static final String DEFAULT_CLAUDE_CLI_EFFORT = "medium";
     private static final Pattern CLAUDE_CLI_API_ERROR = Pattern.compile("API Error: (\\d{3})");
     private static final Pattern CLAUDE_CLI_LIMIT = Pattern.compile("(?i)usage limit|rate limit|limit reached");
     private volatile Path claudeCliWorkDir;
@@ -362,8 +363,9 @@ public class GenericAiClient implements AiModelClient {
     private ChatResult callClaudeCli(ModelEntry entry, String model, String systemPrompt, String userPrompt,
                                     long timeoutMs, boolean recordUsage) {
         String binary = StringUtils.hasText(entry.getApiUrl()) ? entry.getApiUrl().trim() : "claude";
+        String effort = StringUtils.hasText(entry.getEffort()) ? entry.getEffort().trim() : DEFAULT_CLAUDE_CLI_EFFORT;
         List<String> command = new ArrayList<>(Arrays.asList(binary, "-p", "--model", model,
-                "--effort", CLAUDE_CLI_EFFORT, "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
+                "--effort", effort, "--tools", "", "--setting-sources", "project", "--strict-mcp-config",
                 "--no-session-persistence", "--output-format", "json", "--system-prompt",
                 StringUtils.hasText(systemPrompt) ? systemPrompt : "只按用户的要求作答。"));
         JSONObject logged = new JSONObject();

@@ -74,6 +74,10 @@ public class ConfigController {
         if (entry.getApiKey() == null || entry.getApiKey().contains("***")) {
             entry.setApiKey(existing.getApiKey());
         }
+        // 模型配置页不带推理强度：没传就保留原值，传空串才清掉（回到 medium）
+        if (entry.getEffort() == null) {
+            entry.setEffort(existing.getEffort());
+        }
         registry.update(id, entry);
         log.info("Model updated: {}", id);
         return ApiResponse.ok(null);

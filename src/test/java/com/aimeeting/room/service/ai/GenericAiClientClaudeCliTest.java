@@ -51,6 +51,28 @@ class GenericAiClientClaudeCliTest {
                 "the binary runs in a directory with no project instructions");
     }
 
+    /** A model entry may carry its own effort (a Sonnet seat runs at high while the review side stays at medium). */
+    @Test
+    void anEntryWithItsOwnEffortPassesItToTheBinary() throws Exception {
+        GenericAiClient client = client(fakeClaude("{\"type\":\"result\",\"is_error\":false,\"result\":\"答案\"}", 0), "high");
+
+        ChatResult result = client.chatWithEvidenceStrict("claude-sonnet-5-5", "system", "prompt", null);
+
+        assertEquals("success", result.modelStatus);
+        List<String> args = read("args.txt");
+        assertEquals("high", args.get(args.indexOf("--effort") + 1));
+    }
+
+    @Test
+    void aBlankEffortStaysAtMedium() throws Exception {
+        GenericAiClient client = client(fakeClaude("{\"type\":\"result\",\"is_error\":false,\"result\":\"答案\"}", 0), "  ");
+
+        client.chatWithEvidenceStrict("claude-sonnet-5-5", "system", "prompt", null);
+
+        List<String> args = read("args.txt");
+        assertEquals("medium", args.get(args.indexOf("--effort") + 1));
+    }
+
     @Test
     void anExpiredLoginStopsTheCallAndSaysHowToSignIn() throws Exception {
         GenericAiClient client = client(fakeClaude("{\"type\":\"result\",\"is_error\":true,"
@@ -107,7 +129,7 @@ class GenericAiClientClaudeCliTest {
     void theLocalClaudeAnswersAStrictCall() {
         String binary = System.getenv().getOrDefault("CLAUDE_CLI_PATH",
                 System.getProperty("user.home") + "/.local/bin/claude");
-        GenericAiClient client = client(binary);
+        GenericAiClient client = client(binary, System.getenv("CLAUDE_CLI_EFFORT"));
 
         ChatResult result = client.chatWithEvidenceStrict("claude-sonnet-5-5", "只按用户要求作答。", "只回复两个字：收到", null);
 
@@ -116,6 +138,10 @@ class GenericAiClientClaudeCliTest {
     }
 
     private GenericAiClient client(String binary) {
+        return client(binary, null);
+    }
+
+    private GenericAiClient client(String binary, String effort) {
         GenericAiClient client = new GenericAiClient();
         ModelRegistryStore registry = mock(ModelRegistryStore.class);
         ReflectionTestUtils.setField(client, "registry", registry);
@@ -124,6 +150,7 @@ class GenericAiClientClaudeCliTest {
         entry.setModelId("claude-sonnet-5-5");
         entry.setApiFormat("claude-cli");
         entry.setApiUrl(binary);
+        entry.setEffort(effort);
         when(registry.getByModelId("claude-sonnet-5-5")).thenReturn(entry);
         return client;
     }

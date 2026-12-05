@@ -19,4 +19,6 @@ public class ModelEntry {
     /** 调用格式：openai | claude */
     private String apiFormat;
     private boolean enabled;
+    /** claude-cli 的推理强度（传给 claude --effort）；空着用 medium */
+    private String effort;
 }
