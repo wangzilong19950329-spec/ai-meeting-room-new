@@ -27,7 +27,10 @@ class GoldSinaFallbackTest extends GoldSinaHttpFixture {
                 () -> assertEquals("东方财富", closeFact(evidence).getString("source")),
                 () -> assertEquals("现货黄金收盘价（2026-12-01，XAU/USD 日K）：100.00美元/盎司", closeFact(evidence).getString("statement")),
                 () -> assertEquals("历史参照（2025-12-15 至 2026-12-01，共252个交易日，样本期累计涨跌 0.00%；滚动1个交易日涨跌幅，程序按东财现货黄金日K计算）："
-                        + "P10 0.00%，P25 0.00%，P50 0.00%，P75 0.00%，P90 0.00%，上涨占比 0.00%", reference(evidence).getString("statement")),
+                        + "P10 0.00%，P25 0.00%，P50 0.00%，P75 0.00%，P90 0.00%，上涨占比 0.00%"
+                        + "；按结果题五档：A（跌幅超过2%）0.00%，B（下跌1%–2%）0.00%，C（在±1%以内）100.00%，"
+                        + "D（上涨1%–2%）0.00%，E（涨幅超过2%）0.00%；滚动窗口共251个，按互不重叠计为251段",
+                        reference(evidence).getString("statement")),
                 () -> assertEquals(retry ? List.of(EASTMONEY, EASTMONEY) : List.of(EASTMONEY), requestedSources));
         assertEquals("122.XAU", requests.get(0).url().queryParameter("secid"));
     }

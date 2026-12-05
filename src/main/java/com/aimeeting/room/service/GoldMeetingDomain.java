@@ -111,11 +111,11 @@ public class GoldMeetingDomain implements MeetingDomain {
             facts.add(gap(label, "HISTORY_TOO_SHORT: " + closes.size() + " bars"));
             return new DomainEvidence(facts, null);
         }
-        facts.add(referenceFact(closes, horizon, firstDate, lastDate, history));
         String title = "未来" + horizon + "个交易日现货黄金收益率（以" + lastDate + "收盘价为起点，美元计价）";
         JSONObject question = PriceSeriesOutcome.question(closes, horizon, firstDate, lastDate, title);
         question.put("priceSource", history.source.name());
         question.put("priceCaliber", history.source.priceCaliber);
+        facts.add(referenceFact(closes, horizon, firstDate, lastDate, history, question));
         return new DomainEvidence(facts, question);
     }
 
@@ -195,9 +195,12 @@ public class GoldMeetingDomain implements MeetingDomain {
         return fact;
     }
 
-    /** The percentiles depend on the sample's trend, so the fact states the span and the total move next to them. */
+    /**
+     * The percentiles depend on the sample's trend, so the fact states the span and the total move next to them,
+     * then the question's own five-interval shares from the same sample.
+     */
     private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, String firstDate, String lastDate,
-                                           History history) {
+                                           History history, JSONObject question) {
         double cumulative = (closes.get(closes.size() - 1).doubleValue() / closes.get(0).doubleValue() - 1) * 100;
         String label = "历史参照（" + firstDate + " 至 " + lastDate + "，共" + closes.size() + "个交易日，样本期累计涨跌 "
                 + (cumulative > 0 ? "+" : "") + BigDecimal.valueOf(cumulative).setScale(2, RoundingMode.HALF_UP).toPlainString()
@@ -205,7 +208,8 @@ public class GoldMeetingDomain implements MeetingDomain {
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
-        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon) + history.fallbackNote());
+        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon) + "；"
+                + PriceSeriesOutcome.historyBinsText(question) + history.fallbackNote());
         fact.put("source", history.source.label);
         fact.put("singleSource", true);
         fact.put("referenceClass", true);

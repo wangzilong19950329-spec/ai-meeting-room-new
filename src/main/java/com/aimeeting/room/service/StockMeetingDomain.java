@@ -128,11 +128,12 @@ public class StockMeetingDomain implements MeetingDomain {
             facts.add(gap(label, "HISTORY_TOO_SHORT: " + closes.size() + " bars"));
             return new DomainEvidence(facts, null);
         }
-        facts.add(referenceFact(closes, horizon, fetched));
         String startDate = baseDate == null ? issueCard.getString("asOf") : baseDate;
         String title = "未来" + horizon + "个交易日收益率（以" + startDate + "收盘价为起点，"
                 + (fetched.adjusted ? "前复权）" : "不复权，未计分红）");
-        return new DomainEvidence(facts, PriceSeriesOutcome.question(closes, horizon, firstDate, startDate, title));
+        JSONObject question = PriceSeriesOutcome.question(closes, horizon, firstDate, startDate, title);
+        facts.add(referenceFact(closes, horizon, fetched, question));
+        return new DomainEvidence(facts, question);
     }
 
     /**
@@ -223,8 +224,11 @@ public class StockMeetingDomain implements MeetingDomain {
         }
     }
 
-    /** Reference class: the distribution of every rolling horizon-day return in the available history. */
-    private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, History fetched) {
+    /**
+     * Reference class: the distribution of every rolling horizon-day return in the available history, then the
+     * question's own five-interval shares from the same sample.
+     */
+    private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, History fetched, JSONObject question) {
         String source = fetched.source;
         String label = "历史参照（近" + closes.size() + "个交易日，滚动" + horizon
                 + "个交易日涨跌幅，程序按" + (source.startsWith("腾讯证券") ? "腾讯" : "东财") + fetched.kind() + "日K计算"
@@ -232,7 +236,8 @@ public class StockMeetingDomain implements MeetingDomain {
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
-        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon));
+        fact.put("statement", label + "：" + PriceSeriesOutcome.rollingDistribution(closes, horizon) + "；"
+                + PriceSeriesOutcome.historyBinsText(question));
         fact.put("source", source);
         fact.put("singleSource", true);
         fact.put("referenceClass", true);

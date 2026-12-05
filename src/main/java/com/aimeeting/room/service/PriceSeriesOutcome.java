@@ -69,6 +69,28 @@ final class PriceSeriesOutcome {
         return question;
     }
 
+    /**
+     * The stored historyBins as fact text, so members read the same shares the judge scores against, and how thin
+     * the sample is: rolling windows overlap, so the number of windows that share no day is stated next to theirs.
+     */
+    static String historyBinsText(JSONObject question) {
+        JSONArray options = question.getJSONArray("options");
+        JSONObject bins = question.getJSONObject("historyBins");
+        StringBuilder text = new StringBuilder("按结果题五档：");
+        for (int i = 0; i < options.size(); i++) {
+            JSONObject option = options.getJSONObject(i);
+            String id = option.getString("id");
+            if (i > 0) text.append("，");
+            text.append(id).append("（").append(option.getString("label")).append("）").append(pct(bins.getDoubleValue(id)));
+        }
+        int windows = question.getIntValue("historySampleCount");
+        int horizon = question.getIntValue("horizonTradingDays");
+        // n closes give n - horizon rolling windows; windows sharing no day number (n - 1) / horizon.
+        int independent = (windows + horizon - 1) / horizon;
+        return text.append("；滚动窗口共").append(windows).append("个，按互不重叠计为").append(independent).append("段")
+                .toString();
+    }
+
     /** Historical and realized returns share the same precision before applying interval bounds. */
     static double returnPct(BigDecimal baseClose, BigDecimal endClose) {
         return endClose.divide(baseClose, 10, RoundingMode.HALF_UP).subtract(BigDecimal.ONE).doubleValue() * 100;

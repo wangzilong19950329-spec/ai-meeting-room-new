@@ -1,5 +1,6 @@
 package com.aimeeting.room.service;
 
+import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONObject;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -75,6 +76,50 @@ class PriceSeriesHistoryBinsTest {
                 .findFirst().orElseThrow().getString("statement");
         assertTrue(reference.contains(settled.get(0).get("date") + " 至 " + settled.get(399).get("date")), reference);
         assertTrue(reference.contains("共400个交易日"), reference);
+    }
+
+    @ParameterizedTest(name = "F-2 states the stored shares: {0}")
+    @ValueSource(strings = {"gold", "sz", "hk"})
+    void referenceFactStatesTheStoredFiveSharesAndTheIndependentWindowCount(String market) {
+        List<Map<String, Object>> bars = flatThenReturns(253, "-2.01", "-2", "-1.01", "-1", "1", "1.01", "2", "2.01");
+        String reference = referenceStatement(domain(market, bars).evidence(card(market, 1)));
+
+        // 260 one-day windows, A/B/C/D/E = 1/2/254/2/1, at two decimals; one-day windows never share a day.
+        assertTrue(reference.contains("按结果题五档：A（跌幅超过2%）0.38%，B（下跌1%–2%）0.77%，C（在±1%以内）97.69%，"
+                + "D（上涨1%–2%）0.77%，E（涨幅超过2%）0.38%；滚动窗口共260个，按互不重叠计为260段"), reference);
+    }
+
+    @ParameterizedTest(name = "F-2 on a long horizon: {0}")
+    @ValueSource(strings = {"gold", "sz", "hk"})
+    void longHorizonWindowsOverlapSoFewOfThemAreIndependent(String market) {
+        List<Map<String, Object>> bars = longHorizonSample();
+        String reference = referenceStatement(domain(market, bars).evidence(card(market, 130)));
+
+        // 401 closes: 271 overlapping 130-day windows (270 flat, 1 doubling), but only 400 / 130 = 3 share no day.
+        assertTrue(reference.contains("C（在±1%以内）99.63%") && reference.contains("E（涨幅超过2%）0.37%"), reference);
+        assertTrue(reference.contains("滚动窗口共271个，按互不重叠计为3段"), reference);
+    }
+
+    /** Meeting 108's OUTCOME as stored on 2026-12-02: 1300 Eastmoney closes, 130-day horizon. */
+    @Test
+    void meeting108StoredQuestionGivesItsFiveSharesAndNineIndependentWindows() {
+        JSONObject question = JSON.parseObject("{\"horizonTradingDays\":130,\"options\":["
+                + "{\"id\":\"A\",\"label\":\"跌幅超过31%\",\"upperPct\":-31},"
+                + "{\"id\":\"B\",\"label\":\"下跌10%–31%\",\"lowerPct\":-31,\"upperPct\":-10},"
+                + "{\"id\":\"C\",\"label\":\"在±10%以内\",\"lowerPct\":-10,\"upperPct\":10},"
+                + "{\"id\":\"D\",\"label\":\"上涨10%–31%\",\"lowerPct\":10,\"upperPct\":31},"
+                + "{\"id\":\"E\",\"label\":\"涨幅超过31%\",\"lowerPct\":31}],"
+                + "\"historyBins\":{\"A\":0.0,\"B\":0.11965811965811966,\"C\":0.33589743589743587,"
+                + "\"D\":0.49230769230769234,\"E\":0.05213675213675214},\"historySampleCount\":1170}");
+
+        assertEquals("按结果题五档：A（跌幅超过31%）0.00%，B（下跌10%–31%）11.97%，C（在±10%以内）33.59%，"
+                + "D（上涨10%–31%）49.23%，E（涨幅超过31%）5.21%；滚动窗口共1170个，按互不重叠计为9段",
+                PriceSeriesOutcome.historyBinsText(question));
+    }
+
+    private static String referenceStatement(MeetingDomain.DomainEvidence evidence) {
+        return evidence.facts.stream().filter(f -> f.getBooleanValue("referenceClass"))
+                .findFirst().orElseThrow().getString("statement");
     }
 
     static void assertHistory(JSONObject question, List<Map<String, Object>> sample, int count, int... frequencies) {
