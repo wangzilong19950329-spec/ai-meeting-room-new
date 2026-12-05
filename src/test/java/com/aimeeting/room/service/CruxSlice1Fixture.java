@@ -79,6 +79,7 @@ abstract class CruxSlice1Fixture {
     static final String BLIND = "crux-blind-answer";
     static final String REWRITE = "crux-blind-rewrite";
     static final String SHADOW = "shadow-card-vote";
+    static final String SHADOW_REWRITE = "shadow-card-vote-rewrite";
     static final String MODE = "MEETING_MODE";
     static final String CARD_ANSWER = "CARD_ANSWER";
 

@@ -2160,7 +2160,7 @@ public class RoundtableV2Service {
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_REWRITE)) {
                 rewriteReply = rewriteCall(member.getModelType(), member.getMemberName(), system,
-                        prompt + "\n\n【上一版作答不合格】" + rewriteReason + "。请按要求重写完整的分节中文作答。");
+                        keepAndFixPrompt(prompt, firstReply, rewriteReason));
                 parsed = SectionedChineseAnswerParser.blind(rewriteReply, outcome, visible, member.getId());
             }
         }
@@ -2577,17 +2577,38 @@ public class RoundtableV2Service {
                     .append("\n理由：你的判断依据\n");
         }
         SectionedChineseAnswerParser.Parsed parsed;
+        String reply;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, member.getId(), MeetingCallContext.SHADOW_CARD_VOTE)) {
-            String reply = call(member.getModelType(), member.getMemberName(), system, prompt.toString());
+            reply = call(member.getModelType(), member.getMemberName(), system, prompt.toString());
             parsed = SectionedChineseAnswerParser.shadow(reply, questions);
+        }
+        String rewriteReason = parsed.error;
+        if (rewriteReason != null) {
+            try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                    meetingId, 1, member.getId(), MeetingCallContext.SHADOW_CARD_VOTE_REWRITE)) {
+                String rewrite = rewriteCall(member.getModelType(), member.getMemberName(), system,
+                        keepAndFixPrompt(prompt.toString(), reply, rewriteReason));
+                parsed = SectionedChineseAnswerParser.shadow(rewrite, questions);
+            }
         }
         if (parsed.error != null) throw new Blocked("「" + member.getMemberName() + "」影子投票格式不合格：" + parsed.error);
         JSONObject record = new JSONObject(true);
         record.put("memberId", member.getId());
         record.put("memberName", member.getMemberName());
         record.put("answers", parsed.answers);
+        if (rewriteReason != null) record.put("rewriteReason", rewriteReason);
         return save(meetingId, CARD_ANSWER, member.getId(), epoch, record);
+    }
+
+    /**
+     * A format rewrite for sectioned Chinese answers: the first reply and its parser errors are shown, and the
+     * member is asked to keep its judgements and numbers. On meeting 108 this wording got 17 of 17 malformed
+     * Sonnet blind answers through the unchanged parser on one rewrite, with every outcome probability unchanged.
+     */
+    private static String keepAndFixPrompt(String prompt, String previous, String error) {
+        return prompt + "\n\n【你的上一版作答】\n" + previous + "\n\n【上一版作答不合格】" + error
+                + "。请保留上一版的判断和数字，只按要求修正格式，重写完整的分节中文作答。";
     }
 
     /** Shadow votes precede peer reasoning review; only final outcomes enter the final pool. */

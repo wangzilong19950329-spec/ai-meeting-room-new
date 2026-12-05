@@ -211,6 +211,72 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
     }
 
     @Test
+    void blindRewriteShowsTheFirstReplyAndAsksToKeepItsJudgementsAndNumbers() throws Exception {
+        long id = seededCrux();
+        long target = seats(id).get(0).getId();
+        String invalid = raw().replaceFirst("(?m)^重要性：[^\\n]*\\n", "");
+        reply = call -> Long.valueOf(target).equals(call.memberId) && isFirstBlind(call)
+                ? invalid : defaultReply(call);
+        startAndRun(id);
+        JSONObject answer = record(id, "ANSWER", target);
+        assertFalse(answer.getBooleanValue("skipped"), answer.toJSONString());
+        Call first = captured(id, BLIND).stream().filter(c -> Long.valueOf(target).equals(c.memberId))
+                .findFirst().orElseThrow();
+        assertEquals(1, captured(id, REWRITE).size());
+        assertEquals(first.prompt + KEEP_AND_FIX.apply(invalid, answer.getString("rewriteReason")),
+                captured(id, REWRITE).get(0).prompt);
+        assertRewriteChain(id, target, invalid);
+    }
+
+    @Test
+    void malformedShadowVoteIsRewrittenOnceWithTheFirstReplyAndSaved() throws Exception {
+        long id = seededCrux();
+        long target = seats(id).get(0).getId();
+        String invalid = shadow(target).substring(0, shadow(target).indexOf("【Q2】"));
+        reply = call -> Long.valueOf(target).equals(call.memberId) && SHADOW.equals(call.stage) ? invalid
+                : SHADOW_REWRITE.equals(call.stage) ? shadow(call.memberId) : defaultReply(call);
+        startAndRun(id);
+        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
+        List<Call> rewrites = captured(id, SHADOW_REWRITE);
+        assertEquals(1, rewrites.size());
+        assertEquals(Long.valueOf(target), rewrites.get(0).memberId);
+        Call first = captured(id, SHADOW).stream().filter(c -> Long.valueOf(target).equals(c.memberId))
+                .findFirst().orElseThrow();
+        JSONObject vote = record(id, CARD_ANSWER, target);
+        assertEquals(2, vote.getJSONArray("answers").size());
+        String reason = vote.getString("rewriteReason");
+        assertNotNull(reason, vote.toJSONString());
+        assertTrue(reason.contains("Q2"), reason);
+        assertEquals(first.system, rewrites.get(0).system);
+        assertEquals(first.prompt + KEEP_AND_FIX.apply(invalid, reason), rewrites.get(0).prompt);
+        List<AiMeetingV2ModelCall> saved = v2.modelCalls(id, target, null);
+        AiMeetingV2ModelCall firstRow = saved.stream().filter(c -> SHADOW.equals(c.getStage())).findFirst().orElseThrow();
+        AiMeetingV2ModelCall rewriteRow = saved.stream().filter(c -> SHADOW_REWRITE.equals(c.getStage())).findFirst().orElseThrow();
+        assertEquals(firstRow.getId(), rewriteRow.getParentCallId());
+        assertStoredCalls(id);
+    }
+
+    @Test
+    void shadowVoteStillPausesTheMeetingWhenTheRewriteIsAlsoMalformed() throws Exception {
+        long id = seededCrux();
+        long target = seats(id).get(0).getId();
+        String invalid = shadow(target).substring(0, shadow(target).indexOf("【Q2】"));
+        reply = call -> Long.valueOf(target).equals(call.memberId)
+                && (SHADOW.equals(call.stage) || SHADOW_REWRITE.equals(call.stage)) ? invalid : defaultReply(call);
+        startAndRun(id);
+        assertEquals(1, captured(id, SHADOW_REWRITE).size(), "one rewrite, then pause");
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), rooms.selectById(id).getStatus());
+        assertNull(records.selectOne(id, CARD_ANSWER, target));
+        assertNull(records.selectOne(id, "RESULT", 0L));
+        verify(workflow).markReviewedEvidenceBlocked(eq(id), contains("影子投票格式不合格"));
+    }
+
+    /** The rewrite wording tested on 17 malformed Sonnet answers (experiments/sonnet-rewrite-108). */
+    private static final java.util.function.BinaryOperator<String> KEEP_AND_FIX = (previous, error) ->
+            "\n\n【你的上一版作答】\n" + previous + "\n\n【上一版作答不合格】" + error
+                    + "。请保留上一版的判断和数字，只按要求修正格式，重写完整的分节中文作答。";
+
+    @Test
     void fewerThanTwoValidBlindAnswersPauseWithoutInventingAResult() throws Exception {
         long id = seededCrux();
         long valid = seats(id).get(2).getId();
