@@ -175,6 +175,85 @@ class NeonResearchSearchTest {
         assertEquals("L", facts.get(0).tier());
     }
 
+    private static final Pattern ITEM = Pattern.compile("\\[(Q\\d+)\\] ([^\\n]+)");
+
+    /** A router stub: a question containing the keyword gets a plan for the own series' close on 2026-12-04. */
+    static String planFor(String prompt, String keyword) {
+        StringBuilder sb = new StringBuilder("[");
+        Matcher m = ITEM.matcher(prompt);
+        while (m.find()) {
+            if (sb.length() > 1) sb.append(',');
+            if (m.group(2).contains(keyword)) {
+                sb.append("{\"id\":\"").append(m.group(1)).append("\",\"route\":\"data\",\"inputs\":{\"a\":{\"src\":\"series\",")
+                        .append("\"op\":\"close\",\"date\":\"2026-12-04\"}},\"formula\":\"a\",\"unit\":\"港元\"}");
+            } else {
+                sb.append("{\"id\":\"").append(m.group(1)).append("\",\"route\":\"search\",\"reason\":\"目录里没有\"}");
+            }
+        }
+        return sb.append(']').toString();
+    }
+
+    /** A reviewer stub agreeing with every executed recipe it is shown. */
+    static String agreeAll(String prompt) {
+        StringBuilder sb = new StringBuilder("[");
+        Matcher m = ITEM.matcher(prompt);
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        while (m.find()) seen.add(m.group(1));
+        for (String id : seen) {
+            if (sb.length() > 1) sb.append(',');
+            sb.append("{\"id\":\"").append(id).append("\",\"verdict\":\"同意\",\"reason\":\"口径一致\"}");
+        }
+        return sb.append(']').toString();
+    }
+
+    static DailySeries alibabaCloses() {
+        return new DailySeries(List.of("2026-12-03", "2026-12-04"), Map.of("close", List.of(86.2, 83.75)),
+                "09988日线（测试）", Map.of(), BarFinality.market("hk"));
+    }
+
+    @Test
+    void aPlannedQuestionIsComputedByTheProgramAndOnlyTheRestIsSearched() {
+        List<String> searchPrompts = new ArrayList<>();
+        List<String> routerPrompts = new ArrayList<>();
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, prompt -> {
+            searchPrompts.add(prompt);
+            return reply(prompt, Map.of("阿里云", "34|%|2026年三季度"));
+        }, url -> null, BatchSearchFixtures.stubOfficialSource(), null, callLog);
+        NeonResearchSearch.Plan plan = new NeonResearchSearch.Plan(prompt -> {
+            routerPrompts.add(prompt);
+            return planFor(prompt, "收盘价");
+        }, NeonResearchSearchTest::agreeAll, NeonResearchSearchTest::alibabaCloses);
+
+        List<BatchFact> facts = search.resolve(List.of("09988 在 2026-12-04 的收盘价是多少港元？", "阿里云最新季度收入增速是多少？"),
+                "2026-12-05", null, plan);
+
+        assertEquals("F", facts.get(0).tier(), facts.toString());
+        assertEquals("程序取数计算", facts.get(0).method());
+        assertEquals(83.75, facts.get(0).officialValue(), 1e-9);
+        assertEquals("L", facts.get(1).tier(), facts.toString());
+        assertEquals(1, searchPrompts.size());
+        assertFalse(searchPrompts.get(0).contains("收盘价是多少港元"), "a computed question is not searched");
+        assertTrue(searchPrompts.get(0).contains("阿里云最新季度收入增速"));
+        assertTrue(routerPrompts.get(0).contains("09988日线（测试）"), "the router is told the meeting's own series");
+    }
+
+    // A card made during the day has today as its as-of day; the end of that day lies in the future, where a quote's
+    // running bar would already count as final. The cutoff is never later than now.
+    @Test
+    void aCutoffLaterThanNowIsCappedAtNow() {
+        List<String> prompts = new ArrayList<>();
+        java.time.Clock tenAm = java.time.Clock.fixed(java.time.ZonedDateTime.of(2026, 12, 5, 10, 0, 0, 0,
+                java.time.ZoneId.of("Asia/Shanghai")).toInstant(), java.time.ZoneId.of("Asia/Shanghai"));
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, prompt -> {
+            prompts.add(prompt);
+            return reply(prompt, Map.of());
+        }, url -> null, BatchSearchFixtures.stubOfficialSource(), null, tenAm, callLog);
+
+        search.resolve(List.of("2025年营收是多少？"), "2026-12-05", null);
+
+        assertTrue(prompts.get(0).contains("北京时间 2026-12-05 10:00"), prompts.get(0));
+    }
+
     @Test
     void theSettingsSayWhetherAMeetingCanUseIt() {
         SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
@@ -187,6 +266,8 @@ class NeonResearchSearchTest {
                 60, "claude-sonnet-5-5", 60, fetcher, callLog);
         assertNull(present.configurationProblem());
         assertEquals("claude-sonnet-5-5", present.judgeModel());
+        assertEquals("claude-sonnet-5-5", present.routerModel(), "the plan router defaults to Sonnet");
+        assertEquals("gemini-4-neon-xhigh", present.reviewerModel(), "the plan reviewer is another vendor's model");
 
         NeonResearchSearch proxy = new NeonResearchSearch("neon", "proxy", "/bin/sh", "gemini-4-neon-xhigh",
                 60, "claude-sonnet-5-5", 60, fetcher, callLog);

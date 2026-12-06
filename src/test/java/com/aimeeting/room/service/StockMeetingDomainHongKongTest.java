@@ -123,6 +123,23 @@ class StockMeetingDomainHongKongTest {
         assertEquals("2026-10-19", after.endDate);
     }
 
+    // 2026-12-06: the program-computed research path reads the same settled series the facts and the outcome use.
+    @Test
+    void theResearchPlanPathReadsTheSameSettledSeriesAsTheFacts() {
+        EastmoneyMarketDataService eastmoney = mock(EastmoneyMarketDataService.class);
+        List<Map<String, Object>> withToday = bars();
+        withToday.add(bar("2026-10-19", "120", "121"));
+        when(eastmoney.fetchDailyHistory(eq("09988"), eq("hk"), anyInt())).thenReturn(withToday);
+
+        com.aimeeting.room.service.batchsearch.DailySeries series =
+                new StockMeetingDomain(eastmoney, at(LocalDate.of(2026, 10, 19), 16, 10)).planSeries(CARD).load();
+
+        assertEquals("2026-10-16", series.lastDate(), "the running session's bar is not a close yet");
+        assertEquals(108.8, series.close("2026-10-16"), 1e-9);
+        assertEquals(110.9, series.value("high", "2026-10-16"), 1e-9);
+        assertTrue(series.label().contains("09988") && series.label().contains("东方财富"), series.label());
+    }
+
     private static JSONObject fact(MeetingDomain.DomainEvidence evidence, String prefix) {
         for (JSONObject fact : evidence.facts) {
             if (fact.getString("question") != null && fact.getString("question").startsWith(prefix)) return fact;

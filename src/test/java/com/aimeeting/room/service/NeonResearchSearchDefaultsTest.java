@@ -20,5 +20,7 @@ class NeonResearchSearchDefaultsTest {
         assertTrue(search.enabled());
         assertEquals("agy", search.finder());
         assertEquals("claude-sonnet-5-5", search.judgeModel());
+        assertEquals("claude-sonnet-5-5", search.routerModel());
+        assertEquals("gemini-4-neon-xhigh", search.reviewerModel());
     }
 }

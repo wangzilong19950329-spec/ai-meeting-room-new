@@ -138,6 +138,15 @@ public final class BatchResearchService {
             }
         }
 
+        // The meeting's own series can only come from the program: search cannot reach it and would answer with another
+        // provider's series (the proxy replay of meeting 108 did, 4 errors), so a plan on it that was not adopted is a gap.
+        for (Map.Entry<String, String> e : notAdopted.entrySet()) {
+            if (usesOwnSeries(routed.get(e.getKey()))) {
+                computed.put(e.getKey(), new BatchFact(e.getKey(), "G", "查不到", null, "查不到",
+                        "程序取数未采用：" + e.getValue() + "；会议自身序列只由程序取数，不转搜索", "", ""));
+            }
+        }
+
         List<BatchQuestion> rest = new ArrayList<>();
         for (BatchQuestion q : questions) {
             if (!computed.containsKey(q.id())) {
@@ -157,6 +166,16 @@ public final class BatchResearchService {
             facts.add(computed.containsKey(q.id()) ? computed.get(q.id()) : searched.get(q.id()));
         }
         return facts;
+    }
+
+    /** True when any input of a data plan reads the meeting's own series ("gold" is its name before 2026-12-05). */
+    private static boolean usesOwnSeries(FetchPlan plan) {
+        if (plan == null || plan.inputs() == null) return false;
+        for (com.alibaba.fastjson.JSONObject spec : plan.inputs().values()) {
+            String src = spec == null ? null : spec.getString("src");
+            if ("series".equals(src) || "gold".equals(src)) return true;
+        }
+        return false;
     }
 
     private static String withUnit(double value, String unit) {

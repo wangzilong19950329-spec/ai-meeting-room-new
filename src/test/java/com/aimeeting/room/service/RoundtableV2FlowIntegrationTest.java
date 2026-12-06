@@ -3442,7 +3442,63 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(byQuestion.getJSONArray("Q2").getString(0).startsWith("G-"), byQuestion.toJSONString());
     }
 
-    private static final java.util.regex.Pattern NEON_BLOCK = java.util.regex.Pattern.compile("【问题 \\d+｜编号 ([^】]+)】\\n([^\\n]+)");
+    @Test
+    void withNeonSearchAQuestionOnTheMeetingsOwnSeriesIsComputedByTheProgram() {
+        Fixture fixture = new Fixture();
+        fixture.neonWithPlan(prompt -> neonReply(prompt, Map.of("营收", "100|亿元|2025年")),
+                new com.aimeeting.room.service.batchsearch.DailySeries(List.of("2026-12-03", "2026-12-04"),
+                        Map.of("close", List.of(86.2, 83.75)), "09988日线（测试）", Map.of(),
+                        com.aimeeting.room.service.batchsearch.BarFinality.market("hk")));
+        String agree = answer("A", "营收稳健", "L-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"09988 在 2026-12-04 的收盘价是多少港元？\"]}", "{\"questions\":[]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject close = factWhoseQuestionContains(view, "收盘价");
+        assertEquals("F", close.getString("tier"), close.toJSONString());
+        assertEquals("程序取数计算", close.getString("method"), close.toJSONString());
+        assertTrue(close.getString("statement").contains("83.75"), close.toJSONString());
+        assertEquals("甲", close.getString("askedBy"));
+        assertTrue(fixture.neonPrompts.stream().noneMatch(p -> p.contains("收盘价是多少港元")), fixture.neonPrompts.toString());
+        assertTrue(fixture.calls.contains("evidence_search:路由") && fixture.calls.contains("evidence_search:复核"),
+                fixture.calls.toString());
+    }
+
+    private static final java.util.regex.Pattern PLAN_ITEM = java.util.regex.Pattern.compile("\\[(Q\\d+)\\] ([^\\n]+)");
+
+    /** Router stub: a question asking for a close gets a plan on the own series' close of 2026-12-04, others search. */
+    private static String closePlans(String prompt) {
+        StringBuilder sb = new StringBuilder("[");
+        java.util.regex.Matcher m = PLAN_ITEM.matcher(prompt);
+        while (m.find()) {
+            if (sb.length() > 1) sb.append(',');
+            sb.append(m.group(2).contains("收盘价")
+                    ? "{\"id\":\"" + m.group(1) + "\",\"route\":\"data\",\"inputs\":{\"a\":{\"src\":\"series\",\"op\":\"close\","
+                    + "\"date\":\"2026-12-04\"}},\"formula\":\"a\",\"unit\":\"港元\"}"
+                    : "{\"id\":\"" + m.group(1) + "\",\"route\":\"search\",\"reason\":\"目录里没有\"}");
+        }
+        return sb.append(']').toString();
+    }
+
+    /** Reviewer stub agreeing with every recipe it is shown. */
+    private static String agreeing(String prompt) {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
+        java.util.regex.Matcher m = PLAN_ITEM.matcher(prompt);
+        while (m.find()) ids.add(m.group(1));
+        StringBuilder sb = new StringBuilder("[");
+        for (String id : ids) {
+            if (sb.length() > 1) sb.append(',');
+            sb.append("{\"id\":\"").append(id).append("\",\"verdict\":\"同意\",\"reason\":\"口径一致\"}");
+        }
+        return sb.append(']').toString();
+    }
+
+    private static final java.util.regex.Pattern NEON_BLOCK =java.util.regex.Pattern.compile("【问题 \\d+｜编号 ([^】]+)】\\n([^\\n]+)");
 
     /** Answers each block of a Neon batch prompt: a question containing a key gets "value|unit|period", others 查不到. */
     private static String neonReply(String prompt, Map<String, String> answers) {
@@ -3571,6 +3627,14 @@ class RoundtableV2FlowIntegrationTest {
                             return matchReplies.isEmpty() ? "{\"matches\":[]}"
                                     : matchReplies.size() > 1 ? matchReplies.remove(0) : matchReplies.get(0);
                         }
+                        if (system.contains("取数路由")) {
+                            calls.add(stage + ":路由");
+                            return closePlans(invocation.getArgument(2));
+                        }
+                        if (system.contains("取数复核")) {
+                            calls.add(stage + ":复核");
+                            return agreeing(invocation.getArgument(2));
+                        }
                         if (system.contains("综合分析师")) {
                             calls.add(stage + ":单人");
                             soloPrompts.add(invocation.getArgument(2));
@@ -3641,6 +3705,24 @@ class RoundtableV2FlowIntegrationTest {
                         return finder.run(prompt);
                     }, url -> null, mock(MeetingCallLogService.class));
             ReflectionTestUtils.setField(service, "neonResearchSearch", search);
+        }
+
+        /** Neon research with the plan path: a router and a reviewer model, and a domain giving this own series. */
+        private void neonWithPlan(BatchFinder finder, com.aimeeting.room.service.batchsearch.DailySeries series) {
+            NeonResearchSearch search = new NeonResearchSearch(new NeonResearchSearch.Settings("neon", "agy",
+                    "/nonexistent/agy", "gemini-4-neon-xhigh", Duration.ofMinutes(60), "", Duration.ZERO,
+                    "router-model", "reviewer-model"),
+                    prompt -> {
+                        neonPrompts.add(prompt);
+                        return finder.run(prompt);
+                    }, url -> null, mock(com.aimeeting.room.service.batchsearch.OfficialSeriesSource.class), null,
+                    mock(MeetingCallLogService.class));
+            ReflectionTestUtils.setField(service, "neonResearchSearch", search);
+            MeetingDomain own = mock(MeetingDomain.class);
+            when(own.appliesTo(any())).thenReturn(true);
+            when(own.evidence(any())).thenReturn(new MeetingDomain.DomainEvidence(List.of(), null));
+            when(own.planSeries(any())).thenReturn(() -> series);
+            ReflectionTestUtils.setField(service, "domains", List.of(own));
         }
 
         private void checkSources() {

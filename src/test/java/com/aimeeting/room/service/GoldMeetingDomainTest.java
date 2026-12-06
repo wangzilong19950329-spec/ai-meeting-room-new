@@ -356,6 +356,18 @@ class GoldMeetingDomainTest {
         return card;
     }
 
+    // 2026-12-06: the program-computed research path reads the same settled gold series the facts use.
+    @Test
+    void theResearchPlanPathReadsTheSettledGoldSeries() {
+        GoldMeetingDomain domain = domainAt(MONDAY, 10, 0, alternating(300, MONDAY));
+
+        com.aimeeting.room.service.batchsearch.DailySeries series = domain.planSeries(CARD).load();
+
+        assertTrue(series instanceof com.aimeeting.room.service.batchsearch.GoldSeries, series.getClass().getName());
+        assertEquals(FRIDAY.toString(), series.lastDate(), "Monday's bar runs until 07:00 on Tuesday");
+        assertEquals(java.util.Set.of("close"), series.fieldNames());
+    }
+
     private static GoldMeetingDomain domainAt(LocalDate day, int hour, int minute, List<Map<String, Object>> bars) {
         EastmoneyMarketDataService eastmoney = mock(EastmoneyMarketDataService.class);
         when(eastmoney.fetchSpotGoldDailyHistory(anyInt())).thenReturn(bars);

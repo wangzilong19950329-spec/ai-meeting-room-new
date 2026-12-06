@@ -141,6 +141,25 @@ public class GoldMeetingDomain implements MeetingDomain {
         return PriceSeriesOutcome.observe(bars, baseDate, horizon, source.label, source.priceCaliber);
     }
 
+    /** The settled gold closes the facts are built from (Eastmoney, or Sina when Eastmoney is down). */
+    @Override
+    public com.aimeeting.room.service.batchsearch.SeriesSource planSeries(JSONObject issueCard) {
+        if (!appliesTo(issueCard)) return null;
+        return () -> {
+            History history = questionHistory();
+            List<String> dates = new ArrayList<>();
+            List<Double> closes = new ArrayList<>();
+            for (Map<String, Object> bar : history.bars) {
+                BigDecimal close = PriceSeriesOutcome.decimal(bar.get("close"));
+                if (close == null || close.signum() <= 0) continue;
+                dates.add(PriceSeriesOutcome.text(bar.get("date")));
+                closes.add(close.doubleValue());
+            }
+            return new com.aimeeting.room.service.batchsearch.GoldSeries(dates, closes,
+                    "现货黄金 XAU/USD 日线（" + history.source.label + "）");
+        };
+    }
+
     /** Fallback is allowed only when building the question, never when judging it. */
     private History questionHistory() {
         try {

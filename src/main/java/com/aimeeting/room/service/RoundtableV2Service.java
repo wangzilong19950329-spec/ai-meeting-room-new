@@ -142,6 +142,8 @@ public class RoundtableV2Service {
     /** Gap reason of a question Neon searched and did not find. */
     static final String NEON_NOT_FOUND = "NEON_NOT_FOUND";
     private static final String NEON_JUDGE_SYSTEM = "你是资料核对员，只按提示里的要求输出。";
+    private static final String NEON_ROUTER_SYSTEM = "你是取数路由员，只按提示里的要求输出。";
+    private static final String NEON_REVIEWER_SYSTEM = "你是取数复核员，只按提示里的要求输出。";
     private static final java.util.regex.Pattern FIRST_URL = java.util.regex.Pattern.compile("https?://[^\\s；;，,）)】]+");
     private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(20);
     /** Pre-meeting facts live in round 0 of the reviewed-search ledger. */
@@ -1704,7 +1706,7 @@ public class RoundtableV2Service {
             List<String> questions = new ArrayList<>();
             for (Object item : card.getJSONArray("evidenceQuestions")) questions.add(EvidenceCaliber.request(item));
             int[] next = {verified, provisional, gaps};
-            for (JSONArray found : neonSearch(meetingId, null, asOf, questions, null, next)) facts.addAll(found);
+            for (JSONArray found : neonSearch(meetingId, null, card, questions, null, next)) facts.addAll(found);
             return save(meetingId, FACT_BASE, MEETING_LEVEL, epoch, facts);
         }
         for (Object item : card.getJSONArray("evidenceQuestions")) {
@@ -1980,7 +1982,7 @@ public class RoundtableV2Service {
                 // an outage pauses with none of them stored and a resume asks the same ones again.
                 if (activeRoom(meetingId, epoch) == null) return null;
                 List<String> pending = new ArrayList<>(questions.subList(lines.size(), questions.size()));
-                List<JSONArray> found = neonSearch(meetingId, member.getId(), card.getString("asOf"), pending,
+                List<JSONArray> found = neonSearch(meetingId, member.getId(), card, pending,
                         member.getMemberName(), next);
                 for (int i = 0; i < pending.size(); i++) {
                     JSONObject line = new JSONObject(true);
@@ -2103,7 +2105,7 @@ public class RoundtableV2Service {
 
     /** Reviewed search for one member question; new facts continue the meeting's F/L/G numbering. */
     private JSONArray searchFor(Long meetingId, JSONObject card, String question, String askedBy, Long memberId, int[] next) {
-        if (neonOn()) return neonSearch(meetingId, memberId, card.getString("asOf"), List.of(question), askedBy, next).get(0);
+        if (neonOn()) return neonSearch(meetingId, memberId, card, List.of(question), askedBy, next).get(0);
         JSONArray found = new JSONArray();
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, memberId, MeetingCallContext.EVIDENCE_SEARCH)) {
@@ -2133,12 +2135,12 @@ public class RoundtableV2Service {
      * numbering (askedBy set when given). An outage pauses the meeting: nothing is returned, so the caller stores
      * nothing for these questions and a resume asks them again.
      */
-    private List<JSONArray> neonSearch(Long meetingId, Long memberId, String asOf, List<String> questions,
+    private List<JSONArray> neonSearch(Long meetingId, Long memberId, JSONObject card, List<String> questions,
                                        String askedBy, int[] next) {
         List<BatchFact> found;
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, memberId, MeetingCallContext.EVIDENCE_SEARCH)) {
-            found = neonResearchSearch.resolve(questions, asOf, neonJudge());
+            found = neonResearchSearch.resolve(questions, card.getString("asOf"), neonJudge(), neonPlan(card));
         } catch (NeonResearchSearch.Unavailable outage) {
             throw new Blocked("Neon 搜索暂时不可用（" + outage.getMessage() + "），重试 1 次仍失败，会议暂停；恢复后会重新查询这 "
                     + questions.size() + " 个问题");
@@ -2152,6 +2154,21 @@ public class RoundtableV2Service {
             facts.add(one);
         }
         return facts;
+    }
+
+    /**
+     * The plan path's meeting side: the router and reviewer are registry models asked like any meeting call (a failed
+     * call leaves the questions to search), and the series is the domain's own settled daily series. Null when no
+     * router or reviewer is configured.
+     */
+    private NeonResearchSearch.Plan neonPlan(JSONObject card) {
+        String router = neonResearchSearch.routerModel();
+        String reviewer = neonResearchSearch.reviewerModel();
+        if (blank(router) || blank(reviewer)) return null;
+        MeetingDomain domain = domainFor(card);
+        return new NeonResearchSearch.Plan(prompt -> strictCall(router, NEON_ROUTER_SYSTEM, prompt),
+                prompt -> strictCall(reviewer, NEON_REVIEWER_SYSTEM, prompt),
+                domain == null ? null : domain.planSeries(card));
     }
 
     /** The judge of found answers against their pages, a registry model asked like any meeting call; null when none. */
@@ -3692,7 +3709,7 @@ public class RoundtableV2Service {
                 if (activeRoom(meetingId, epoch) == null) return null;
                 List<String> questions = new ArrayList<>();
                 for (JSONObject entry : within) questions.add(entry.getString("evidenceQuestion"));
-                List<JSONArray> found = neonSearch(meetingId, null, card.getString("asOf"), questions, null, next);
+                List<JSONArray> found = neonSearch(meetingId, null, card, questions, null, next);
                 for (int i = 0; i < within.size(); i++) {
                     JSONArray ids = new JSONArray();
                     for (Object fact : found.get(i)) {

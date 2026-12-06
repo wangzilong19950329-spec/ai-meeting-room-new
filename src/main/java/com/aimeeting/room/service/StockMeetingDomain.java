@@ -156,6 +156,21 @@ public class StockMeetingDomain implements MeetingDomain {
         return PriceSeriesOutcome.observe(fetched.bars, baseDate, horizon, fetched.source, fetched.caliber());
     }
 
+    /** The stock's settled daily bars, every numeric field, as the facts and the outcome read them. */
+    @Override
+    public com.aimeeting.room.service.batchsearch.SeriesSource planSeries(JSONObject issueCard) {
+        JSONObject stock = normalizeStock(issueCard == null ? null : issueCard.getJSONObject("stock"));
+        if (stock == null) return null;
+        return () -> {
+            History settled = history(stock);
+            String market = stock.getString("market");
+            String label = stock.getString("symbol") + " 日线（" + settled.source + "，" + settled.kind() + "）";
+            Map<String, String> notes = Map.of("volume", "成交量，单位" + ("hk".equals(market) ? "股" : "手"));
+            return com.aimeeting.room.service.batchsearch.DailySeries.fromBars(settled.bars, label, notes,
+                    com.aimeeting.room.service.batchsearch.BarFinality.market(market));
+        };
+    }
+
     private static final class History {
         private final List<Map<String, Object>> bars;
         private final String source;

@@ -123,14 +123,28 @@ class PlanReplayTest {
         assertTrue(review.contains("[617]") && review.contains("2.07") && review.contains("2.88"), "fetched values missing from review prompt");
     }
 
+    // User decision 2026-12-06: the meeting's own series can only come from the program. Search cannot reach it and
+    // the proxy replay of meeting 108 substituted other gold series for it (4 errors), so a rejected plan on it is a gap.
     @Test
-    void aRejectedPlanFallsBackToSearchAndSaysWhy() {
+    void aRejectedPlanOnTheMeetingsOwnSeriesIsAGapAndIsNotSearched() {
         Run run = new Run(PlanFixtures.questions106(), PlanFixtures.CUTOFF_106, Set.of("704"), false);
         BatchFact f = run.byId().get("704");
+        assertEquals("G", f.tier(), f.toString());
+        assertTrue(f.note().contains("程序取数未采用") && f.note().contains("窗口应包含当日")
+                && f.note().contains("不转搜索"), f.note());
+        assertFalse(run.searchPrompts.get(0).contains("此前60个交易日最高收盘价"));
+        assertEquals("程序取数计算", run.byId().get("617").method());
+    }
+
+    @Test
+    void aRejectedPlanOnAnotherSourceStillFallsBackToSearchAndSaysWhy() {
+        Run run = new Run(PlanFixtures.questions106(), PlanFixtures.CUTOFF_106, Set.of("617"), false);
+        BatchFact f = run.byId().get("617");
         assertFalse("程序取数计算".equals(f.method()));
         assertTrue(f.note().contains("程序取数未采用") && f.note().contains("窗口应包含当日"), f.note());
-        assertTrue(run.searchPrompts.get(0).contains("此前60个交易日最高收盘价"));
-        assertEquals("程序取数计算", run.byId().get("617").method());
+        String firstLine = PlanFixtures.questions106().stream().filter(q -> "617".equals(q.id())).findFirst()
+                .orElseThrow().text().split("\\R")[0];
+        assertTrue(run.searchPrompts.get(0).contains(firstLine));
     }
 
     @Test

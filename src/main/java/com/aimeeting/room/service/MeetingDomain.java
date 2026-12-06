@@ -43,6 +43,14 @@ public interface MeetingDomain {
         return null;
     }
 
+    /**
+     * The meeting's own daily series for program-computed research answers: the same settled bars the facts and the
+     * outcome use. Null when this domain has no series for the card. Loading happens only when a research batch asks.
+     */
+    default com.aimeeting.room.service.batchsearch.SeriesSource planSeries(JSONObject issueCard) {
+        return null;
+    }
+
     final class OutcomeObservation {
         public static final String DUE = "DUE";
         public static final String NOT_DUE = "NOT_DUE";

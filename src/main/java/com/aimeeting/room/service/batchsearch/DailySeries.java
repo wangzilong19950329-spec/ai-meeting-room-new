@@ -40,6 +40,42 @@ public class DailySeries {
         this.finality = finality;
     }
 
+    /**
+     * A series from the daily bar maps the meeting domains fetch (date plus numeric fields such as open, close,
+     * volume). Every numeric field becomes a series field; text fields such as the adjustment tag are left out, and so
+     * are notes for fields the bars do not have.
+     */
+    public static DailySeries fromBars(List<Map<String, Object>> bars, String label, Map<String, String> notes,
+                                       BarFinality finality) {
+        List<Map<String, Object>> rows = new ArrayList<>();
+        java.util.LinkedHashSet<String> numeric = new java.util.LinkedHashSet<>();
+        for (Map<String, Object> bar : bars) {
+            Object date = bar.get("date");
+            if (date == null || String.valueOf(date).isBlank()) continue;
+            rows.add(bar);
+            for (Map.Entry<String, Object> e : bar.entrySet()) {
+                if (!"date".equals(e.getKey()) && e.getValue() instanceof Number) numeric.add(e.getKey());
+            }
+        }
+        List<String> dates = new ArrayList<>(rows.size());
+        Map<String, List<Double>> fields = new LinkedHashMap<>();
+        for (String name : numeric) fields.put(name, new ArrayList<>(rows.size()));
+        for (Map<String, Object> bar : rows) {
+            dates.add(String.valueOf(bar.get("date")));
+            for (String name : numeric) {
+                Object v = bar.get(name);
+                fields.get(name).add(v instanceof Number ? ((Number) v).doubleValue() : null);
+            }
+        }
+        Map<String, String> kept = new LinkedHashMap<>();
+        if (notes != null) {
+            for (Map.Entry<String, String> n : notes.entrySet()) {
+                if (fields.containsKey(n.getKey())) kept.put(n.getKey(), n.getValue());
+            }
+        }
+        return new DailySeries(dates, fields, label, kept, finality);
+    }
+
     public String label() {
         return label;
     }
