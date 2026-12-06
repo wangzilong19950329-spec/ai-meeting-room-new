@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NeonResearchSearchDefaultsTest {
     @MockBean SourceDocumentFetcher fetcher;
     @MockBean MeetingCallLogService callLog;
+    @MockBean com.aimeeting.room.config.ModelRegistryStore registry;
     @Autowired NeonResearchSearch search;
 
     @Test

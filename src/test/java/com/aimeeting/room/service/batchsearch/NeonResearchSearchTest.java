@@ -254,6 +254,52 @@ class NeonResearchSearchTest {
         assertTrue(prompts.get(0).contains("北京时间 2026-12-05 10:00"), prompts.get(0));
     }
 
+    // The proxy finder reads the Neon entry of the model registry (its proxy address and key) at each call.
+    @Test
+    void theProxyFinderAsksTheRegistrysNeonEntryOneQuestionPerCall() throws Exception {
+        List<String> bodies = java.util.Collections.synchronizedList(new ArrayList<>());
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String body = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            bodies.add(body);
+            String prompt = com.alibaba.fastjson.JSON.parseObject(body).getJSONArray("contents").getJSONObject(0)
+                    .getJSONArray("parts").getJSONObject(0).getString("text");
+            String text = reply(prompt, Map.of("营收", "100|亿元|2025年"));
+            byte[] out = ("{\"candidates\":[{\"content\":{\"parts\":[{\"text\":"
+                    + com.alibaba.fastjson.JSON.toJSONString(text) + "}]}}]}").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            try (java.io.OutputStream os = exchange.getResponseBody()) {
+                os.write(out);
+            }
+        });
+        server.start();
+        try {
+            com.aimeeting.room.config.ModelRegistryStore registry = mock(com.aimeeting.room.config.ModelRegistryStore.class);
+            NeonResearchSearch.Settings proxy = new NeonResearchSearch.Settings("neon", "proxy", "/nonexistent/agy",
+                    "gemini-4-neon-xhigh", Duration.ofMinutes(60), "", Duration.ZERO)
+                    .withProxy("gemini-4-neon-xhigh", 4, Duration.ofSeconds(30));
+            NeonResearchSearch search = new NeonResearchSearch(proxy, mock(SourceDocumentFetcher.class), callLog, registry);
+            assertTrue(search.configurationProblem().contains("gemini-4-neon-xhigh"), search.configurationProblem());
+
+            com.aimeeting.room.config.ModelEntry entry = new com.aimeeting.room.config.ModelEntry();
+            entry.setModelId("gemini-4-neon-xhigh");
+            entry.setApiUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/chat/completions");
+            entry.setApiKey("test-key");
+            org.mockito.Mockito.when(registry.getByModelId("gemini-4-neon-xhigh")).thenReturn(entry);
+            assertNull(search.configurationProblem());
+
+            List<BatchFact> facts = search.resolve(List.of("2025年营收是多少？", "最新订单规模是多少？"), "2026-12-05", null);
+
+            assertEquals(2, bodies.size(), "one call per question");
+            assertEquals("L", facts.get(0).tier());
+            assertEquals("100", facts.get(0).value());
+            assertEquals("G", facts.get(1).tier());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     @Test
     void theSettingsSayWhetherAMeetingCanUseIt() {
         SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
