@@ -23,6 +23,9 @@ stock-watch:
   price-failure-research:
     enabled: false
 
+# 研究搜索默认走 Neon（agy）；整套上下文的测试不得真的调用 agy，所以这里用旧路径，Neon 路径由测试显式注入替身
+AI_MEETING_RESEARCH_SEARCH: reviewed
+
 # 关闭后台追踪刷新调度，避免干扰冒烟测试
 ai:
   meeting:

@@ -15,6 +15,9 @@ public final class BatchFact {
     private final String note;
     private final String source;
     private final String publishedDate;
+    /** The unit and period the search answer gave; null where the value already carries its unit (program results). */
+    private final String unit;
+    private final String period;
 
     public BatchFact(
             String questionId,
@@ -25,6 +28,20 @@ public final class BatchFact {
             String note,
             String source,
             String publishedDate) {
+        this(questionId, tier, value, officialValue, method, note, source, publishedDate, null, null);
+    }
+
+    public BatchFact(
+            String questionId,
+            String tier,
+            String value,
+            Double officialValue,
+            String method,
+            String note,
+            String source,
+            String publishedDate,
+            String unit,
+            String period) {
         this.questionId = questionId;
         this.tier = tier;
         this.value = value;
@@ -33,6 +50,8 @@ public final class BatchFact {
         this.note = note;
         this.source = source;
         this.publishedDate = publishedDate;
+        this.unit = unit;
+        this.period = period;
     }
 
     public String questionId() {
@@ -67,6 +86,14 @@ public final class BatchFact {
         return publishedDate;
     }
 
+    public String unit() {
+        return unit;
+    }
+
+    public String period() {
+        return period;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) {
@@ -83,12 +110,14 @@ public final class BatchFact {
                 && Objects.equals(method, batchFact.method)
                 && Objects.equals(note, batchFact.note)
                 && Objects.equals(source, batchFact.source)
-                && Objects.equals(publishedDate, batchFact.publishedDate);
+                && Objects.equals(publishedDate, batchFact.publishedDate)
+                && Objects.equals(unit, batchFact.unit)
+                && Objects.equals(period, batchFact.period);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(questionId, tier, value, officialValue, method, note, source, publishedDate);
+        return Objects.hash(questionId, tier, value, officialValue, method, note, source, publishedDate, unit, period);
     }
 
     @Override
@@ -102,6 +131,8 @@ public final class BatchFact {
                 + ", note='" + note + '\''
                 + ", source='" + source + '\''
                 + ", publishedDate='" + publishedDate + '\''
+                + ", unit='" + unit + '\''
+                + ", period='" + period + '\''
                 + '}';
     }
 }

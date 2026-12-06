@@ -9,6 +9,8 @@ import com.aimeeting.room.dto.RoundtableV2ViewVO;
 import com.aimeeting.room.entity.AiMeetingMember;
 import com.aimeeting.room.entity.AiMeetingRoom;
 import com.aimeeting.room.enums.MeetingStatusEnum;
+import com.aimeeting.room.service.batchsearch.BatchFinder;
+import com.aimeeting.room.service.batchsearch.BatchFinderException;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -25,6 +27,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
@@ -3287,6 +3290,184 @@ class RoundtableV2FlowIntegrationTest {
         throw new AssertionError("no answer for " + memberName + " in " + view.getAnswers());
     }
 
+    // 2026-12-06: research search defaults to Neon batch search (agy). Each batch of questions is one call; the old
+    // reviewed path is never asked; an outage pauses the meeting and a resume asks the same questions again.
+    @Test
+    void neonSearchAnswersTheBaseAndEachResearchRoundInOneBatchWithoutReviewedSearch() {
+        Fixture fixture = new Fixture();
+        fixture.neon(prompt -> neonReply(prompt, Map.of("营收", "100|亿元|2025年", "出货", "23.7|%|2026年三季度")));
+        String agree = answer("A", "营收稳健", "L-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新季度出货同比增速是多少？\",\"全球储能装机量是多少？\"]}", "{\"questions\":[]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        verify(fixture.reviewed, never()).search(anyString(), anyString(), anyString(), anyLong());
+        assertEquals(2, fixture.neonPrompts.size(), "one batch for the base, one for 甲's first round");
+        assertTrue(fixture.neonPrompts.get(0).contains("2025年营收是多少？")
+                && fixture.neonPrompts.get(0).contains("海外关税影响多大？"), fixture.neonPrompts.get(0));
+        assertTrue(fixture.neonPrompts.get(1).contains("最新季度出货同比增速是多少？")
+                && fixture.neonPrompts.get(1).contains("全球储能装机量是多少？"), fixture.neonPrompts.get(1));
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject revenue = factWhoseQuestionContains(view, "营收");
+        assertEquals("L-1", revenue.getString("id"), revenue.toJSONString());
+        assertTrue(revenue.getString("statement").contains("100") && revenue.getString("statement").contains("亿元"),
+                revenue.toJSONString());
+        assertEquals("G", factWhoseQuestionContains(view, "海外关税").getString("tier"));
+        JSONObject shipped = factWhoseQuestionContains(view, "出货");
+        assertEquals("L", shipped.getString("tier"), shipped.toJSONString());
+        assertEquals("甲", shipped.getString("askedBy"));
+        assertTrue(shipped.getString("statement").contains("23.7"), shipped.toJSONString());
+        JSONObject storage = factWhoseQuestionContains(view, "储能");
+        assertEquals("G", storage.getString("tier"), storage.toJSONString());
+        assertEquals("甲", storage.getString("askedBy"));
+        assertTrue(memberPrompt(fixture, "divergence:甲").contains("23.7"));
+        assertFalse(memberPrompt(fixture, "divergence:乙").contains("23.7"));
+    }
+
+    @Test
+    void aNeonOutagePausesTheMeetingAndResumeSearchesTheSameRoundWithoutPlanningAgain() {
+        Fixture fixture = new Fixture();
+        boolean[] down = {true};
+        fixture.neon(prompt -> {
+            if (down[0] && prompt.contains("出货")) throw new BatchFinderException("agy timed out after 3600s");
+            return neonReply(prompt, Map.of("营收", "100|亿元|2025年", "出货", "23.7|%|2026年三季度"));
+        });
+        String agree = answer("A", "营收稳健", "L-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.researchReplies.put("甲", new ArrayList<>(List.of(
+                "{\"questions\":[\"最新季度出货同比增速是多少？\"]}", "{\"questions\":[]}")));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
+        assertTrue(reason.getValue().contains("Neon 搜索暂时不可用") && reason.getValue().contains("agy timed out"),
+                reason.getValue());
+        assertEquals(3, fixture.neonPrompts.size(), "the base once, 甲's round twice (one retry)");
+
+        down[0] = false;
+        fixture.room.setStatus(MeetingStatusEnum.IN_PROGRESS.getCode());
+        fixture.service.run(meetingId, EPOCH);
+
+        List<String> plans = fixture.memberPrompts.stream().filter(call -> call.startsWith("research_plan:甲|")).toList();
+        assertEquals(2, plans.size(), "round 1 is searched again, not planned again: " + fixture.calls);
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject shipped = factWhoseQuestionContains(view, "出货");
+        assertEquals("L", shipped.getString("tier"), shipped.toJSONString());
+        assertEquals("甲", shipped.getString("askedBy"));
+        assertTrue(view.getResult() != null);
+    }
+
+    @Test
+    void withNeonSearchAMissingAgyPausesTheMeetingBeforeAnyModelIsAsked() {
+        Fixture fixture = new Fixture();
+        ReflectionTestUtils.setField(fixture.service, "neonResearchSearch", new NeonResearchSearch("neon", "agy",
+                "/nonexistent/agy", "gemini-4-neon-xhigh", 60, "", 0, mock(SourceDocumentFetcher.class),
+                mock(MeetingCallLogService.class)));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), fixture.room.getStatus());
+        ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+        verify(fixture.workflow).markReviewedEvidenceBlocked(eq(meetingId), reason.capture());
+        assertTrue(reason.getValue().contains("/nonexistent/agy"), reason.getValue());
+        assertTrue(fixture.calls.isEmpty(), fixture.calls.toString());
+    }
+
+    @Test
+    void withNeonSearchAUserQuestionIsSearchedThroughNeon() {
+        Fixture fixture = new Fixture();
+        fixture.neon(prompt -> neonReply(prompt, Map.of("营收", "100|亿元|2025年", "出货", "23.7|%|2026年三季度")));
+        String agree = answer("A", "营收稳健", "L-1", "A", "需求偏强", "L-1");
+        fixture.answers("甲", agree);
+        fixture.answers("乙", agree);
+        fixture.answers("丙", agree);
+        fixture.service.intervene(meetingId, intervention("SEARCH", "最新季度出货同比增速是多少？", null, null));
+
+        fixture.service.run(meetingId, EPOCH);
+
+        verify(fixture.reviewed, never()).search(anyString(), anyString(), anyString(), anyLong());
+        assertTrue(fixture.neonPrompts.stream().anyMatch(p -> p.contains("最新季度出货同比增速是多少？")),
+                fixture.neonPrompts.toString());
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        JSONObject found = factWhoseQuestionContains(view, "最新季度出货同比增速");
+        assertEquals("你", found.getString("askedBy"));
+        assertEquals("L", found.getString("tier"));
+        assertEquals("APPLIED", view.getInterventions().getJSONObject(0).getString("status"));
+    }
+
+    @Test
+    void withNeonSearchTheEvidenceTopUpIsOneBatchWithinTheBudget() {
+        Fixture fixture = new Fixture();
+        fixture.neon(prompt -> neonReply(prompt, Map.of("营收", "100|亿元|2025年", "补证题1", "1|个|2026年")));
+        fixture.card = FOUR_QUESTION_CARD;
+        JSONArray citing = new JSONArray();
+        for (int i = 1; i <= 4; i++) citing.add(answerItem("Q" + i, "A", "依据营收资料", "L-1"));
+        JSONArray other = new JSONArray();
+        for (int i = 1; i <= 4; i++) other.add(answerItem("Q" + i, "B", "依据营收资料", "L-1"));
+        JSONObject a = new JSONObject();
+        a.put("answers", citing);
+        JSONObject b = new JSONObject();
+        b.put("answers", other);
+        fixture.answers("甲", a.toJSONString());
+        fixture.answers("乙", b.toJSONString());
+        fixture.answers("丙", a.toJSONString());
+        StringBuilder classify = new StringBuilder("{\"disputes\":[");
+        for (int i = 1; i <= 4; i++) {
+            if (i > 1) classify.append(",");
+            classify.append("{\"questionId\":\"Q").append(i).append("\",\"type\":\"FACT\",")
+                    .append("\"crux\":\"若事实").append(i).append("成立，则选A；否则选B\",")
+                    .append("\"evidenceQuestion\":\"补证题").append(i).append("\"}");
+        }
+        fixture.classifyReplies.add(classify.append("]}").toString());
+
+        fixture.service.run(meetingId, EPOCH);
+
+        verify(fixture.reviewed, never()).search(anyString(), anyString(), anyString(), anyLong());
+        List<String> topUps = fixture.neonPrompts.stream().filter(p -> p.contains("补证题")).toList();
+        assertEquals(1, topUps.size(), fixture.neonPrompts.toString());
+        assertTrue(topUps.get(0).contains("补证题1") && topUps.get(0).contains("补证题3")
+                && !topUps.get(0).contains("补证题4"), topUps.get(0));
+        RoundtableV2ViewVO view = controller.getRoundtableV2(meetingId).getData();
+        assertEquals(List.of("Q4"), view.getTopUp().getJSONArray("overBudget").toJavaList(String.class));
+        JSONObject byQuestion = view.getTopUp().getJSONObject("byQuestion");
+        assertTrue(byQuestion.getJSONArray("Q1").getString(0).startsWith("L-"), byQuestion.toJSONString());
+        assertTrue(byQuestion.getJSONArray("Q2").getString(0).startsWith("G-"), byQuestion.toJSONString());
+    }
+
+    private static final java.util.regex.Pattern NEON_BLOCK = java.util.regex.Pattern.compile("【问题 \\d+｜编号 ([^】]+)】\\n([^\\n]+)");
+
+    /** Answers each block of a Neon batch prompt: a question containing a key gets "value|unit|period", others 查不到. */
+    private static String neonReply(String prompt, Map<String, String> answers) {
+        StringBuilder sb = new StringBuilder();
+        java.util.regex.Matcher m = NEON_BLOCK.matcher(prompt);
+        int n = 1;
+        while (m.find()) {
+            String found = null;
+            for (Map.Entry<String, String> e : answers.entrySet()) {
+                if (m.group(2).contains(e.getKey())) found = e.getValue();
+            }
+            sb.append("【问题 ").append(n++).append("｜编号 ").append(m.group(1)).append("】\n");
+            if (found == null) {
+                sb.append("数值：查不到，没有找到符合口径的来源\n\n");
+                continue;
+            }
+            String[] parts = found.split("\\|");
+            sb.append("数值：").append(parts[0]).append('\n').append("单位：").append(parts[1]).append('\n')
+                    .append("数据对应的时期：").append(parts[2]).append('\n')
+                    .append("来源网址：https://example.org/").append(m.group(1)).append('\n')
+                    .append("来源发布日期：2026-11-30\n").append("原文引用：").append(parts[0]).append(parts[1]).append("\n\n");
+        }
+        return sb.toString();
+    }
+
     private final class Fixture {
         private final AiMeetingRoom room = new AiMeetingRoom();
         private final AiMeetingRoomMapper rooms = mock(AiMeetingRoomMapper.class);
@@ -3446,6 +3627,20 @@ class RoundtableV2FlowIntegrationTest {
             ReflectionTestUtils.setField(service, "domains", List.of(new StockMeetingDomain(eastmoney)));
             ReflectionTestUtils.setField(service, "evidenceRetryWaitsMs", new long[]{0, 0, 0});
             ReflectionTestUtils.setField(service, "modelRetryWaitMs", 0L);
+        }
+
+        /** Every batch prompt sent to Neon, in order. */
+        private final List<String> neonPrompts = new ArrayList<>();
+
+        /** Research through Neon batch search with this finder, no page check (no judge model). */
+        private void neon(BatchFinder finder) {
+            NeonResearchSearch search = new NeonResearchSearch(new NeonResearchSearch.Settings("neon", "agy",
+                    "/nonexistent/agy", "gemini-4-neon-xhigh", Duration.ofMinutes(60), "", Duration.ZERO),
+                    prompt -> {
+                        neonPrompts.add(prompt);
+                        return finder.run(prompt);
+                    }, url -> null, mock(MeetingCallLogService.class));
+            ReflectionTestUtils.setField(service, "neonResearchSearch", search);
         }
 
         private void checkSources() {

@@ -13,6 +13,8 @@ import com.aimeeting.room.entity.AiMeetingV2ModelCall;
 import com.aimeeting.room.entity.AiMeetingV2Record;
 import com.aimeeting.room.entity.MeetingReviewedSearchGap;
 import com.aimeeting.room.enums.MeetingStatusEnum;
+import com.aimeeting.room.service.batchsearch.BatchFact;
+import com.aimeeting.room.service.batchsearch.BatchFinder;
 import com.alibaba.fastjson.JSON;
 import com.alibaba.fastjson.JSONArray;
 import com.alibaba.fastjson.JSONObject;
@@ -137,6 +139,10 @@ public class RoundtableV2Service {
     private static final int MAX_CROSS_EXAMS = 2;
 
     private static final ZoneId MARKET_ZONE = ZoneId.of("Asia/Shanghai");
+    /** Gap reason of a question Neon searched and did not find. */
+    static final String NEON_NOT_FOUND = "NEON_NOT_FOUND";
+    private static final String NEON_JUDGE_SYSTEM = "你是资料核对员，只按提示里的要求输出。";
+    private static final java.util.regex.Pattern FIRST_URL = java.util.regex.Pattern.compile("https?://[^\\s；;，,）)】]+");
     private static final long SEARCH_TIMEOUT_MS = TimeUnit.MINUTES.toMillis(20);
     /** Pre-meeting facts live in round 0 of the reviewed-search ledger. */
     private static final int FACT_BASE_ROUND = 0;
@@ -162,6 +168,7 @@ public class RoundtableV2Service {
     @Autowired(required = false) private List<MeetingDomain> domains;
     @Autowired(required = false) private CodexSourceVerifier sourceVerifier;
     @Autowired(required = false) private RoundtableV2ModelCallService modelCallService;
+    @Autowired(required = false) private NeonResearchSearch neonResearchSearch;
 
     public void run(Long meetingId, Long expectedEpoch) {
         try (MeetingCallContext.Scope calls = modelCallScope(meetingId, expectedEpoch);
@@ -1692,6 +1699,14 @@ public class RoundtableV2Service {
             provisional = next[1];
             gaps = next[2];
         }
+        if (neonOn()) {
+            if (activeRoom(meetingId, epoch) == null) return null;
+            List<String> questions = new ArrayList<>();
+            for (Object item : card.getJSONArray("evidenceQuestions")) questions.add(EvidenceCaliber.request(item));
+            int[] next = {verified, provisional, gaps};
+            for (JSONArray found : neonSearch(meetingId, null, asOf, questions, null, next)) facts.addAll(found);
+            return save(meetingId, FACT_BASE, MEETING_LEVEL, epoch, facts);
+        }
         for (Object item : card.getJSONArray("evidenceQuestions")) {
             if (activeRoom(meetingId, epoch) == null) return null;
             String question = EvidenceCaliber.request(item);
@@ -1775,6 +1790,11 @@ public class RoundtableV2Service {
     }
 
     private void validateSearchConfiguration() {
+        if (neonOn()) {
+            String problem = neonResearchSearch.configurationProblem();
+            if (problem != null) throw new Blocked("Neon 搜索配置不全（" + problem + "），会议暂停");
+            return;
+        }
         try {
             reviewedEvidenceService.validateConfiguration();
         } catch (MeetingReviewedEvidenceService.ConfigurationRejected rejected) {
@@ -1955,6 +1975,29 @@ public class RoundtableV2Service {
             roundRecord.put("round", round);
             roundRecord.put("questions", lines);
             publishLive(meetingId, member, progress);
+            if (neonOn() && lines.size() < questions.size()) {
+                // The round's remaining questions go to Neon together; they are stored only once all came back, so
+                // an outage pauses with none of them stored and a resume asks the same ones again.
+                if (activeRoom(meetingId, epoch) == null) return null;
+                List<String> pending = new ArrayList<>(questions.subList(lines.size(), questions.size()));
+                List<JSONArray> found = neonSearch(meetingId, member.getId(), card.getString("asOf"), pending,
+                        member.getMemberName(), next);
+                for (int i = 0; i < pending.size(); i++) {
+                    JSONObject line = new JSONObject(true);
+                    EvidenceCaliber.putQuestion(line, pending.get(i));
+                    own.addAll(found.get(i));
+                    JSONArray ids = new JSONArray();
+                    for (Object item : found.get(i)) {
+                        ids.add(((JSONObject) item).getString("id"));
+                        visible.add(((JSONObject) item).getString("id"));
+                    }
+                    line.put("searched", ids);
+                    lines.add(line);
+                }
+                checkpoint(meetingId, epoch, member.getId(), progress);
+                publishLive(meetingId, member, progress);
+                applyResearchInterventions(meetingId, epoch, card, shared, pool, member, progress);
+            }
             for (int i = lines.size(); i < questions.size(); i++) {
                 String question = questions.get(i);
                 JSONObject line = new JSONObject(true);
@@ -2060,6 +2103,7 @@ public class RoundtableV2Service {
 
     /** Reviewed search for one member question; new facts continue the meeting's F/L/G numbering. */
     private JSONArray searchFor(Long meetingId, JSONObject card, String question, String askedBy, Long memberId, int[] next) {
+        if (neonOn()) return neonSearch(meetingId, memberId, card.getString("asOf"), List.of(question), askedBy, next).get(0);
         JSONArray found = new JSONArray();
         try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                 meetingId, 1, memberId, MeetingCallContext.EVIDENCE_SEARCH)) {
@@ -2078,6 +2122,78 @@ public class RoundtableV2Service {
         }
         for (Object item : found) ((JSONObject) item).put("askedBy", askedBy);
         return found;
+    }
+
+    private boolean neonOn() {
+        return neonResearchSearch != null && neonResearchSearch.enabled();
+    }
+
+    /**
+     * Neon batch search for these questions in one call; each question gets one fact continuing the meeting's F/L/G
+     * numbering (askedBy set when given). An outage pauses the meeting: nothing is returned, so the caller stores
+     * nothing for these questions and a resume asks them again.
+     */
+    private List<JSONArray> neonSearch(Long meetingId, Long memberId, String asOf, List<String> questions,
+                                       String askedBy, int[] next) {
+        List<BatchFact> found;
+        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                meetingId, 1, memberId, MeetingCallContext.EVIDENCE_SEARCH)) {
+            found = neonResearchSearch.resolve(questions, asOf, neonJudge());
+        } catch (NeonResearchSearch.Unavailable outage) {
+            throw new Blocked("Neon 搜索暂时不可用（" + outage.getMessage() + "），重试 1 次仍失败，会议暂停；恢复后会重新查询这 "
+                    + questions.size() + " 个问题");
+        }
+        List<JSONArray> facts = new ArrayList<>(questions.size());
+        for (int i = 0; i < questions.size(); i++) {
+            JSONObject fact = neonFact(questions.get(i), i < found.size() ? found.get(i) : null, next);
+            if (askedBy != null) fact.put("askedBy", askedBy);
+            JSONArray one = new JSONArray();
+            one.add(fact);
+            facts.add(one);
+        }
+        return facts;
+    }
+
+    /** The judge of found answers against their pages, a registry model asked like any meeting call; null when none. */
+    private BatchFinder neonJudge() {
+        String model = neonResearchSearch.judgeModel();
+        if (blank(model)) return null;
+        return prompt -> strictCall(model, NEON_JUDGE_SYSTEM, prompt);
+    }
+
+    private static JSONObject neonFact(String question, BatchFact found, int[] next) {
+        if (found == null || !("F".equals(found.tier()) || "L".equals(found.tier()))) {
+            JSONObject gap = gapFact(++next[2], question, NEON_NOT_FOUND);
+            if (found != null && !blank(found.note())) gap.put("note", found.note());
+            return gap;
+        }
+        boolean verified = "F".equals(found.tier());
+        JSONObject fact = new JSONObject(true);
+        fact.put("id", verified ? "F-" + (++next[0]) : "L-" + (++next[1]));
+        fact.put("tier", verified ? "F" : "L");
+        fact.put("question", EvidenceCaliber.questionText(question));
+        if (EvidenceCaliber.questionCaliber(question) != null) fact.put("questionCaliber", EvidenceCaliber.questionCaliber(question));
+        StringBuilder statement = new StringBuilder(EvidenceCaliber.questionText(question)).append("——").append(found.value());
+        if (!blank(found.unit()) && !found.value().contains(found.unit().trim())) statement.append(' ').append(found.unit().trim());
+        if (!blank(found.period())) statement.append("（时期：").append(found.period().trim()).append("）");
+        fact.put("statement", statement.toString());
+        fact.put("value", found.value());
+        if (!blank(found.unit())) fact.put("unit", found.unit().trim());
+        if (!blank(found.period())) fact.put("period", found.period().trim());
+        String url = firstUrl(found.source());
+        if (url != null) fact.put("source", url);
+        else if (!blank(found.source())) fact.put("sourceText", found.source());
+        if (!blank(found.publishedDate())) fact.put("publishedAt", found.publishedDate());
+        fact.put("method", found.method());
+        if (!blank(found.note())) fact.put("checkNote", found.note());
+        fact.put("searchEngine", NeonResearchSearch.ENGINE_NEON);
+        return fact;
+    }
+
+    private static String firstUrl(String text) {
+        if (text == null) return null;
+        java.util.regex.Matcher url = FIRST_URL.matcher(text);
+        return url.find() ? url.group() : null;
     }
 
     /** Shared facts and the member's research, including visibility stored by older meetings. */
@@ -3563,6 +3679,35 @@ public class RoundtableV2Service {
         JSONArray added = new JSONArray();
         JSONObject byQuestion = new JSONObject(true);
         JSONArray overBudget = new JSONArray();
+        if (neonOn()) {
+            // The disputes within the budget are searched together; the rest stay undecided as before.
+            List<JSONObject> within = new ArrayList<>();
+            for (Object item : classification.getJSONArray("disputes")) {
+                JSONObject entry = (JSONObject) item;
+                if (!"FACT".equals(entry.getString("type"))) continue;
+                if (within.size() >= TOP_UP_BUDGET) overBudget.add(entry.getString("questionId"));
+                else within.add(entry);
+            }
+            if (!within.isEmpty()) {
+                if (activeRoom(meetingId, epoch) == null) return null;
+                List<String> questions = new ArrayList<>();
+                for (JSONObject entry : within) questions.add(entry.getString("evidenceQuestion"));
+                List<JSONArray> found = neonSearch(meetingId, null, card.getString("asOf"), questions, null, next);
+                for (int i = 0; i < within.size(); i++) {
+                    JSONArray ids = new JSONArray();
+                    for (Object fact : found.get(i)) {
+                        added.add(fact);
+                        ids.add(((JSONObject) fact).getString("id"));
+                    }
+                    byQuestion.put(within.get(i).getString("questionId"), ids);
+                }
+            }
+            JSONObject record = new JSONObject(true);
+            record.put("added", added);
+            record.put("byQuestion", byQuestion);
+            record.put("overBudget", overBudget);
+            return save(meetingId, TOP_UP, MEETING_LEVEL, epoch, record);
+        }
         int used = 0;
         for (Object item : classification.getJSONArray("disputes")) {
             JSONObject entry = (JSONObject) item;

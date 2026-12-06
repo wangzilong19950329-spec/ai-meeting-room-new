@@ -52,10 +52,10 @@ public final class BatchResearchService {
         }
         if (outcome != null && outcome.upgraded) {
             return new BatchFact(question.id(), "F", answer.value(), null, "官方原页面核对", outcome.note,
-                    answer.source(), answer.publishedDate());
+                    answer.source(), answer.publishedDate(), answer.unit(), answer.period());
         }
         return new BatchFact(question.id(), "L", answer.value(), null, "仅搜索", outcome == null ? "" : outcome.note,
-                answer.source(), answer.publishedDate());
+                answer.source(), answer.publishedDate(), answer.unit(), answer.period());
     }
 
     /**
@@ -148,7 +148,8 @@ public final class BatchResearchService {
         for (BatchFact f : resolve(rest, finder, cutoff, check)) {
             String why = notAdopted.get(f.questionId());
             searched.put(f.questionId(), why == null ? f : new BatchFact(f.questionId(), f.tier(), f.value(), f.officialValue(),
-                    f.method(), "程序取数未采用：" + why + "；" + (f.note() == null ? "" : f.note()), f.source(), f.publishedDate()));
+                    f.method(), "程序取数未采用：" + why + "；" + (f.note() == null ? "" : f.note()), f.source(), f.publishedDate(),
+                    f.unit(), f.period()));
         }
 
         List<BatchFact> facts = new ArrayList<>(questions.size());

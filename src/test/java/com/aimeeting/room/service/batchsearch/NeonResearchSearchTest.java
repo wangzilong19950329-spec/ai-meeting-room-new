@@ -1,0 +1,199 @@
+package com.aimeeting.room.service.batchsearch;
+
+import com.aimeeting.room.service.MeetingCallLogService;
+import com.aimeeting.room.service.NeonResearchSearch;
+import com.aimeeting.room.service.SourceDocumentFetcher;
+import com.alibaba.fastjson.JSONObject;
+import org.junit.jupiter.api.Test;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+
+/** A meeting's research questions go to Neon in one batch call, come back in order, and an outage is never a gap. */
+class NeonResearchSearchTest {
+
+    private static final Pattern BLOCK = Pattern.compile("【问题 \\d+｜编号 ([^】]+)】\\n([^\\n]+)");
+    private static final NeonResearchSearch.Settings SETTINGS = new NeonResearchSearch.Settings(
+            "neon", "agy", "/nonexistent/agy", "gemini-4-neon-xhigh", Duration.ofMinutes(60), "", Duration.ZERO);
+
+    private final MeetingCallLogService callLog = mock(MeetingCallLogService.class);
+
+    /** Answers each question block of a batch prompt: a question containing a key gets "value|unit|period", others 查不到. */
+    static String reply(String prompt, Map<String, String> answers) {
+        StringBuilder sb = new StringBuilder();
+        Matcher m = BLOCK.matcher(prompt);
+        int n = 1;
+        while (m.find()) {
+            String answer = null;
+            for (Map.Entry<String, String> e : answers.entrySet()) {
+                if (m.group(2).contains(e.getKey())) answer = e.getValue();
+            }
+            sb.append("【问题 ").append(n++).append("｜编号 ").append(m.group(1)).append("】\n");
+            if (answer == null) {
+                sb.append("数值：查不到，没有找到符合口径的来源\n\n");
+                continue;
+            }
+            String[] parts = answer.split("\\|");
+            sb.append("数值：").append(parts[0]).append('\n')
+                    .append("单位：").append(parts[1]).append('\n')
+                    .append("数据对应的时期：").append(parts[2]).append('\n')
+                    .append("来源网址：https://example.org/").append(m.group(1)).append('\n')
+                    .append("来源发布日期：2026-11-30\n")
+                    .append("原文引用：").append(parts[0]).append(parts[1]).append("\n\n");
+        }
+        return sb.toString();
+    }
+
+    @Test
+    void allQuestionsGoToOneCallAndComeBackInOrder() {
+        List<String> prompts = new ArrayList<>();
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, prompt -> {
+            prompts.add(prompt);
+            return reply(prompt, Map.of("营收", "100|亿元|2025年"));
+        }, url -> null, callLog);
+
+        List<BatchFact> facts = search.resolve(List.of("2025年营收是多少？", "最新订单规模是多少？"), "2026-12-05", null);
+
+        assertEquals(1, prompts.size(), "one call for the whole batch");
+        assertTrue(prompts.get(0).contains("2025年营收是多少？") && prompts.get(0).contains("最新订单规模是多少？"), prompts.get(0));
+        // The card's as-of day is included, as in the reviewed path ("截至日当天或之前").
+        assertTrue(prompts.get(0).contains("北京时间 2026-12-06 00:00"), prompts.get(0));
+        assertEquals(2, facts.size());
+        assertEquals("L", facts.get(0).tier());
+        assertEquals("100", facts.get(0).value());
+        assertEquals("亿元", facts.get(0).unit());
+        assertEquals("2025年", facts.get(0).period());
+        assertEquals("仅搜索", facts.get(0).method());
+        assertEquals("G", facts.get(1).tier());
+    }
+
+    @Test
+    void anOutageIsAskedAgainOnceAndThenReported() {
+        int[] attempts = {0};
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, prompt -> {
+            attempts[0]++;
+            throw new BatchFinderException("agy timed out after 3600s");
+        }, url -> null, callLog);
+
+        NeonResearchSearch.Unavailable outage = assertThrows(NeonResearchSearch.Unavailable.class,
+                () -> search.resolve(List.of("2025年营收是多少？"), "2026-12-05", null));
+
+        assertEquals(2, attempts[0]);
+        assertTrue(outage.getMessage().contains("agy timed out after 3600s"), outage.getMessage());
+        verify(callLog, times(2)).record(eq("agy"), eq("agy:gemini-4-neon-xhigh"), anyLong(), eq("error"),
+                isNull(), isNull(), isNull(), anyInt(), isNull());
+    }
+
+    @Test
+    void aSingleOutageIsAskedAgainAndTheSecondReplyIsUsed() {
+        int[] attempts = {0};
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, prompt -> {
+            if (attempts[0]++ == 0) throw new BatchFinderException("agy exited with 1");
+            return reply(prompt, Map.of("营收", "100|亿元|2025年"));
+        }, url -> null, callLog);
+
+        List<BatchFact> facts = search.resolve(List.of("2025年营收是多少？"), "2026-12-05", null);
+
+        assertEquals(2, attempts[0]);
+        assertEquals("L", facts.get(0).tier());
+        verify(callLog).record(eq("agy"), eq("agy:gemini-4-neon-xhigh"), anyLong(), eq("ok"),
+                isNull(), isNull(), isNull(), anyInt(), anyInt());
+    }
+
+    @Test
+    void aJudgeChecksFoundAnswersAgainstTheirPages() {
+        List<JSONObject> items = JudgeFixtures.items();
+        List<String> pagePrompts = new ArrayList<>();
+        List<String> sourcePrompts = new ArrayList<>();
+        // The finder answers each block with the saved item at the same position.
+        BatchFinder finder = prompt -> {
+            StringBuilder sb = new StringBuilder();
+            Matcher m = BLOCK.matcher(prompt);
+            int n = 0;
+            while (m.find()) {
+                JSONObject o = items.get(n++);
+                sb.append("【问题 ").append(n).append("｜编号 ").append(m.group(1)).append("】\n")
+                        .append("数值：").append(o.getString("value")).append('\n')
+                        .append("单位：").append(o.getString("unit")).append('\n')
+                        .append("数据对应的时期：").append(o.getString("period")).append('\n')
+                        .append("来源网址：").append(o.getString("source")).append('\n')
+                        .append("来源发布日期：\n")
+                        .append("原文引用：").append(o.getString("quote")).append("\n\n");
+            }
+            return sb.toString();
+        };
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS, finder, JudgeFixtures.pages(), callLog);
+        List<String> questions = JudgeFixtures.questions().stream().map(BatchQuestion::text).collect(Collectors.toList());
+        // The search numbers the questions Q1, Q2 …; the saved verdicts are keyed by the dataset's own ids.
+        BatchFinder saved = JudgeFixtures.judge(new HashSet<>(), pagePrompts, sourcePrompts);
+        BatchFinder judge = prompt -> {
+            String asSaved = prompt;
+            for (int i = items.size(); i >= 1; i--) {
+                asSaved = asSaved.replace("[Q" + i + "]", "[" + items.get(i - 1).getString("key") + "]");
+            }
+            String reply = saved.run(asSaved);
+            for (int i = 1; i <= items.size(); i++) {
+                reply = reply.replace("\"" + items.get(i - 1).getString("key") + "\"", "\"Q" + i + "\"");
+            }
+            return reply;
+        };
+
+        List<BatchFact> facts = search.resolve(questions, "2026-12-02", judge);
+
+        assertEquals(questions.size(), facts.size());
+        assertFalse(pagePrompts.isEmpty(), "found answers are shown to the judge with their page text");
+        assertTrue(facts.stream().anyMatch(f -> "F".equals(f.tier()) && "官方原页面核对".equals(f.method())),
+                facts.toString());
+    }
+
+    @Test
+    void withoutAJudgeNothingFoundBecomesVerified() {
+        NeonResearchSearch search = new NeonResearchSearch(SETTINGS,
+                prompt -> reply(prompt, Map.of("营收", "100|亿元|2025年")), url -> "2025年营收100亿元", callLog);
+
+        List<BatchFact> facts = search.resolve(List.of("2025年营收是多少？"), "2026-12-05", null);
+
+        assertEquals("L", facts.get(0).tier());
+    }
+
+    @Test
+    void theSettingsSayWhetherAMeetingCanUseIt() {
+        SourceDocumentFetcher fetcher = mock(SourceDocumentFetcher.class);
+        NeonResearchSearch missing = new NeonResearchSearch("neon", "agy", "/nonexistent/agy", "gemini-4-neon-xhigh",
+                60, "claude-sonnet-5-5", 60, fetcher, callLog);
+        assertTrue(missing.enabled());
+        assertTrue(missing.configurationProblem().contains("/nonexistent/agy"), missing.configurationProblem());
+
+        NeonResearchSearch present = new NeonResearchSearch("neon", "agy", "/bin/sh", "gemini-4-neon-xhigh",
+                60, "claude-sonnet-5-5", 60, fetcher, callLog);
+        assertNull(present.configurationProblem());
+        assertEquals("claude-sonnet-5-5", present.judgeModel());
+
+        NeonResearchSearch proxy = new NeonResearchSearch("neon", "proxy", "/bin/sh", "gemini-4-neon-xhigh",
+                60, "claude-sonnet-5-5", 60, fetcher, callLog);
+        assertTrue(proxy.configurationProblem().contains("代理"), proxy.configurationProblem());
+
+        NeonResearchSearch off = new NeonResearchSearch("reviewed", "agy", "/nonexistent/agy", "gemini-4-neon-xhigh",
+                60, "claude-sonnet-5-5", 60, fetcher, callLog);
+        assertFalse(off.enabled());
+    }
+}
