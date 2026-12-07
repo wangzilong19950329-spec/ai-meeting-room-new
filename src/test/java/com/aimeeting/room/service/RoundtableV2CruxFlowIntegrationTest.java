@@ -132,14 +132,12 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
         reply = call -> Long.valueOf(target).equals(call.memberId) && isBlind(call)
                 ? invalid : defaultReply(call);
         startAndRun(id);
-        JSONObject answer = record(id, "ANSWER", target);
-        assertTrue(answer.getBooleanValue("skipped"));
-        assertTrue(answer.getString("reason").contains(field));
+        assertPausedOnBlindFormat(id, target, field);
         assertEquals(1, captured(id, REWRITE).size());
-        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
         assertRewriteChain(id, target, invalid);
     }
 
+    /** User decision 2026-12-07: a blind answer still malformed after its rewrite pauses the meeting, never voids. */
     @ParameterizedTest(name = "invalid Chinese reply: {0}")
     @CsvSource({"no-outcome,结果题", "duplicate-outcome,结果题", "missing-bin,跌超31%",
             "sum-low,100", "sum-high,100", "negative,0", "over-100,100", "no-reason,理由",
@@ -147,22 +145,89 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
             "importance-zero,重要性", "importance-six,重要性", "importance-fraction,重要性",
             "no-fact-id,事实", "unknown-fact,F-99999", "unknown-fact-in-prediction,F-99999",
             "unknown-fact-in-outcome,F-99999"})
-    void secondInvalidReplySkipsOnlyThatMemberWithSpecificReason(String defect, String errorToken) throws Exception {
+    void secondInvalidReplyPausesTheMeetingWithThatMembersReason(String defect, String errorToken) throws Exception {
         long id = seededCrux();
         long target = seats(id).get(0).getId();
         String invalid = invalidReply(defect);
         reply = call -> Long.valueOf(target).equals(call.memberId) && isBlind(call)
                 ? invalid : defaultReply(call);
         startAndRun(id);
-        JSONObject answer = record(id, "ANSWER", target);
-        assertTrue(answer.getBooleanValue("skipped"));
-        assertTrue(answer.getString("reason").contains(errorToken), answer.toJSONString());
+        assertPausedOnBlindFormat(id, target, errorToken);
         assertEquals(1, captured(id, REWRITE).size(), "only one format rewrite, never an extraction model");
-        assertEquals(3, captured(id, BLIND).size());
-        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
-        assertEquals(2, v2.view(id).getResult().getJSONObject("outcome").getIntValue("total"));
-        assertEquals(1, v2.view(id).getResult().getIntValue("skippedCount"));
+        assertEquals(1, captured(id, BLIND).size(), "later members wait until the format is fixed");
         assertRewriteChain(id, target, invalid);
+    }
+
+    @Test
+    void everyBlindPromptAsksToCopyTheMarkersVerbatim() throws Exception {
+        long id = seededCrux();
+        startAndRun(id);
+        assertEquals(3, captured(id, BLIND).size());
+        for (Call call : captured(id, BLIND)) {
+            String requirement = call.prompt.substring(call.prompt.indexOf("\n【作答要求】") + 1).split("\n")[0];
+            assertTrue(requirement.endsWith(COPY_MARKERS), requirement);
+        }
+    }
+
+    /**
+     * Meeting 110 paused after seat 乙's rewrite still had its 理由 under "## 理由". Resuming continues from that
+     * stored rewrite instead of asking for a new first answer, even though the answer requirements gained a sentence
+     * since: only the model, the system prompt and the card and facts the member saw must be the same.
+     */
+    @Test
+    void resumeRewritesTheLatestStoredReplyUnderTheCurrentPrompt() throws Exception {
+        long id = seededCrux();
+        long target = seats(id).get(0).getId();
+        String first = markdownReply(false);
+        String second = markdownReply(true);
+        reply = call -> !Long.valueOf(target).equals(call.memberId) ? defaultReply(call)
+                : BLIND.equals(call.stage) ? first
+                : REWRITE.equals(call.stage) ? (ofMember(captured(id, REWRITE), target).size() == 1 ? second : raw())
+                : defaultReply(call);
+        startAndRun(id);
+        assertPausedOnBlindFormat(id, target, "理由");
+        assertEquals(1, jdbc.update("UPDATE ai_meeting_v2_model_call SET prompt_text = REPLACE(prompt_text, ?, '') "
+                + "WHERE meeting_id = ? AND member_id = ? AND stage = ?", COPY_MARKERS, id, target, BLIND));
+        assertEquals(1, jdbc.update("UPDATE ai_meeting_v2_model_call SET prompt_text = REPLACE(prompt_text, ?, '') "
+                + "WHERE meeting_id = ? AND member_id = ? AND stage = ?", COPY_MARKERS, id, target, REWRITE));
+
+        startAndRun(id);
+
+        assertEquals(1, ofMember(captured(id, BLIND), target).size(), "no new first answer");
+        List<Call> rewrites = ofMember(captured(id, REWRITE), target);
+        assertEquals(2, rewrites.size());
+        String error = SectionedChineseAnswerParser.blind(second, outcome, cruxFactIds(id, target), target).error;
+        assertTrue(error.contains(SectionedChineseAnswerParser.UNREAD_INTRO) && error.contains("## 理由"), error);
+        assertEquals(ofMember(captured(id, BLIND), target).get(0).prompt + KEEP_AND_FIX.apply(second, error),
+                rewrites.get(1).prompt);
+        List<AiMeetingV2ModelCall> rows = v2.modelCalls(id, target, REWRITE);
+        assertEquals(rows.get(0).getId(), rows.get(1).getParentCallId());
+        JSONObject answer = record(id, "ANSWER", target);
+        assertFalse(answer.getBooleanValue("skipped"), answer.toJSONString());
+        assertEquals(raw(), answer.getString("rawText"));
+        assertEquals(error, answer.getString("rewriteReason"));
+        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
+    }
+
+    @Test
+    void aStoredReplyAskedOnOtherFactsIsNotContinued() throws Exception {
+        long id = seededCrux();
+        long target = seats(id).get(0).getId();
+        String first = markdownReply(false);
+        reply = call -> !Long.valueOf(target).equals(call.memberId) ? defaultReply(call)
+                : BLIND.equals(call.stage) ? first
+                : REWRITE.equals(call.stage) ? (ofMember(captured(id, REWRITE), target).size() == 1 ? first : raw())
+                : defaultReply(call);
+        startAndRun(id);
+        assertPausedOnBlindFormat(id, target, "结果题");
+        assertEquals(2, jdbc.update("UPDATE ai_meeting_v2_model_call SET prompt_text = REPLACE(prompt_text, ?, ?) "
+                + "WHERE meeting_id = ? AND member_id = ? AND stage IN (?, ?)",
+                "\n【作答要求】", "\n另一条事实\n【作答要求】", id, target, BLIND, REWRITE));
+
+        startAndRun(id);
+
+        assertEquals(2, ofMember(captured(id, BLIND), target).size(), "facts differ, so the member answers again");
+        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
     }
 
     @Test
@@ -277,18 +342,54 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
                     + "。请保留上一版的判断和数字，只按要求修正格式，重写完整的分节中文作答。";
 
     @Test
-    void fewerThanTwoValidBlindAnswersPauseWithoutInventingAResult() throws Exception {
+    void aMalformedBlindAnswerPausesAtThatMemberWithoutInventingAResult() throws Exception {
         long id = seededCrux();
         long valid = seats(id).get(2).getId();
         reply = call -> !Long.valueOf(valid).equals(call.memberId) && isBlind(call)
                 ? "【结果题】我无法按规定作答" : defaultReply(call);
         startAndRun(id);
-        assertEquals(3, captured(id, BLIND).size());
-        assertEquals(2, captured(id, REWRITE).size());
-        assertEquals(MeetingStatusEnum.PAUSED.getCode(), rooms.selectById(id).getStatus());
-        assertNull(records.selectOne(id, "RESULT", 0L));
+        assertEquals(1, captured(id, BLIND).size());
+        assertEquals(1, captured(id, REWRITE).size());
+        assertPausedOnBlindFormat(id, seats(id).get(0).getId(), "结果题");
         assertTrue(captured(id, SHADOW).isEmpty());
-        verify(workflow).markReviewedEvidenceBlocked(eq(id), contains("有效作答不足 2 人"));
+    }
+
+    /** The sentence added to 【作答要求】 after 2026-12-07 experiment 2 (Sonnet format 10/10 with it, 0/13 without). */
+    private static final String COPY_MARKERS =
+            "下面带【】的标题和“字段名：”是程序读取用的标记，请逐字照抄，不要改写，也不要用 Markdown 标题或加粗代替。";
+
+    @org.springframework.beans.factory.annotation.Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    private void assertPausedOnBlindFormat(long id, long member, String errorToken) {
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), rooms.selectById(id).getStatus());
+        assertNull(records.selectOne(id, "ANSWER", member), "nothing stored, so a resume continues from the calls");
+        assertNull(records.selectOne(id, "RESULT", 0L));
+        String name = members.selectById(member).getMemberName();
+        verify(workflow).markReviewedEvidenceBlocked(eq(id),
+                argThat(reason -> reason.contains("「" + name + "」盲答") && reason.contains(errorToken)));
+    }
+
+    /** Seat 乙's two replies in meeting 110: headings written as Markdown, the rewrite fixing only 【结果题】. */
+    private static String markdownReply(boolean outcomeTagFixed) {
+        String raw = raw();
+        String outcomeLine = raw.substring(0, raw.indexOf('\n'));
+        String reason = raw.substring(raw.indexOf("理由：") + 3, raw.indexOf("\n", raw.indexOf("理由：")));
+        String drivers = raw.substring(raw.indexOf("【驱动 1】"));
+        String head = outcomeTagFixed ? outcomeLine
+                : "## 结果题概率\n\n" + outcomeLine.substring("【结果题】".length());
+        return head + "\n\n## 理由\n\n" + reason + "\n\n## 驱动\n\n" + drivers;
+    }
+
+    private static List<Call> ofMember(List<Call> calls, long member) {
+        return calls.stream().filter(c -> Long.valueOf(member).equals(c.memberId)).collect(Collectors.toList());
+    }
+
+    private Set<String> cruxFactIds(long id, long member) {
+        Set<String> ids = new java.util.LinkedHashSet<>();
+        for (Object raw : JSON.parseArray(records.selectOne(id, "CRUX_FACTS", member).getPayload())) {
+            ids.add(((JSONObject) raw).getString("id"));
+        }
+        return ids;
     }
 
     @Test
@@ -339,11 +440,8 @@ class RoundtableV2CruxFlowIntegrationTest extends CruxSlice1Fixture {
         assertFalse(record(id, "ANSWER", owner).getBooleanValue("skipped"));
         assertTrue(record(id, "ANSWER", owner).getJSONArray("drivers").getJSONObject(0)
                 .getJSONArray("factIds").contains("F-900"));
-        JSONObject skipped = record(id, "ANSWER", outsider);
-        assertTrue(skipped.getBooleanValue("skipped"));
-        assertTrue(skipped.getString("reason").contains("F-900"));
+        assertPausedOnBlindFormat(id, outsider, "F-900");
         assertEquals(1, captured(id, REWRITE).size());
-        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
     }
 
     @Test

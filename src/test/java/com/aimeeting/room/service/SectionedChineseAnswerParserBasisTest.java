@@ -91,7 +91,7 @@ class SectionedChineseAnswerParserBasisTest {
             default: throw new AssertionError(defect);
         }
 
-        assertEquals(expectedError, parse(reply).error);
+        assertEquals(expectedError, parse(reply).defects);
     }
 
     private static SectionedChineseAnswerParser.Parsed parse(String reply) {

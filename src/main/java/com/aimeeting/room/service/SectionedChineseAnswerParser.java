@@ -24,13 +24,24 @@ final class SectionedChineseAnswerParser {
     private static final Pattern FACT = Pattern.compile("(?<![A-Za-z0-9])([FLG])[-－](\\d+)(?!\\d)");
     private static final Pattern PERCENT = Pattern.compile("([^\\s　：:]+)[：:][ \\t]*([+-]?\\d+(?:\\.\\d+)?)%");
     private static final List<String> DRIVER_FIELDS = List.of("依据", "我的预测", "什么情况说明我错了", "对结果题的影响", "重要性");
+    /** Introduces the lines a failing blind answer wrote where the program does not read. */
+    static final String UNREAD_INTRO =
+            "以下文字程序没有读到（程序只读【结果题】【驱动 N】标题行，以及标题下要求的“字段名：”之后的内容）：";
+    /** Each unread line is shown by its start, the length the 2026-12-06 experiment 1 tested (7/7 on one rewrite). */
+    private static final int UNREAD_LINE_CHARS = 120;
 
     private SectionedChineseAnswerParser() {
     }
 
+    /**
+     * When the answer fails, the error also lists every non-blank line the parser did not read, so the member's
+     * one rewrite can see all of them instead of only the first defect: a missing 【结果题】 hides the check of its
+     * 理由, and meeting 110 seat 乙 fixed the reported heading but kept its 理由 under "## 理由".
+     */
     static Parsed blind(String reply, JSONObject outcome, Set<String> visibleFacts, Long memberId) {
         List<String> errors = new ArrayList<>();
-        List<Section> sections = sections(normalizeMarkdown(reply));
+        List<Line> lines = markdownLines(reply);
+        List<Section> sections = sections(normalized(lines));
         List<Section> outcomes = new ArrayList<>();
         List<Section> driverSections = new ArrayList<>();
         for (Section section : sections) {
@@ -88,7 +99,43 @@ final class SectionedChineseAnswerParser {
             answer.put("falsifier", String.join("；", falsifiers));
             answers.add(answer);
         }
-        return new Parsed(answers, drivers, errors);
+        return new Parsed(answers, drivers, errors, errors.isEmpty() ? List.of() : unread(lines));
+    }
+
+    /**
+     * A line is read when it is a 【结果题】 or 【驱动 N】 heading, or lies in a field that section uses (理由 for
+     * 结果题, the five driver fields for a driver). Everything else is not: lines dropped as Markdown, a preamble,
+     * an unknown section, text between a heading and its first field, and a field the section does not use.
+     */
+    private static List<String> unread(List<Line> lines) {
+        List<String> unread = new ArrayList<>();
+        Set<String> sectionFields = Set.of();
+        boolean reading = false;
+        for (Line line : lines) {
+            if (line.raw.codePoints().noneMatch(Character::isLetterOrDigit)) continue;
+            boolean read = false;
+            if (line.kept != null) {
+                Matcher heading = HEADING.matcher(line.kept);
+                Matcher field = FIELD.matcher(line.kept);
+                if (heading.lookingAt()) {
+                    String name = heading.group(1).trim();
+                    sectionFields = "结果题".equals(name) ? Set.of("理由")
+                            : DRIVER.matcher(name).matches() ? Set.copyOf(DRIVER_FIELDS) : Set.of();
+                    reading = false;
+                    read = !sectionFields.isEmpty();
+                } else if (field.lookingAt()) {
+                    reading = sectionFields.contains(field.group(1));
+                    read = reading;
+                } else {
+                    read = reading;
+                }
+            }
+            if (!read) {
+                String text = line.raw.strip();
+                unread.add(text.length() > UNREAD_LINE_CHARS ? text.substring(0, UNREAD_LINE_CHARS) : text);
+            }
+        }
+        return unread;
     }
 
     static Parsed shadow(String reply, JSONArray questions) {
@@ -216,9 +263,16 @@ final class SectionedChineseAnswerParser {
         return sections;
     }
 
-    private static String normalizeMarkdown(String reply) {
-        if (reply == null || reply.isEmpty()) return "";
-        StringBuilder out = new StringBuilder(reply.length());
+    /**
+     * Markdown layer from 2128f6f, derived from meeting 108's Sonnet answers: bold and bullets are removed, a Markdown
+     * heading that wraps a 【】 heading is unwrapped, and any other Markdown heading is dropped with the lines under
+     * it. Kept by user decision 2026-12-07 but marked: it was written from examples, it is not how format problems
+     * are handled (the prompt asks to copy the markers verbatim, and a failing answer's error lists every line the
+     * parser did not read for the member to fix), and it must not grow more variants.
+     */
+    private static List<Line> markdownLines(String reply) {
+        List<Line> lines = new ArrayList<>();
+        if (reply == null || reply.isEmpty()) return lines;
         boolean outsideSection = false;
         int pos = 0;
         while (pos < reply.length()) {
@@ -231,34 +285,61 @@ final class SectionedChineseAnswerParser {
 
             String clean = line.replace("**", "").replace("__", "");
             Matcher heading = MD_HEADING.matcher(clean);
+            String kept;
             if (heading.find()) {
                 String rest = clean.substring(heading.end());
-                if (HEADING.matcher(rest).matches()) {
-                    outsideSection = false;
-                    clean = rest;
-                } else {
-                    outsideSection = true;
-                    continue;
-                }
+                outsideSection = !HEADING.matcher(rest).matches();
+                kept = outsideSection ? null : rest;
             } else if (HEADING.matcher(clean).matches()) {
                 outsideSection = false;
-            } else if (outsideSection) {
-                continue;
+                kept = clean;
+            } else {
+                kept = outsideSection ? null : clean;
             }
-            out.append(BULLET_FIELD.matcher(clean).replaceFirst("")).append(ending);
+            lines.add(new Line(line, kept == null ? null : BULLET_FIELD.matcher(kept).replaceFirst(""), ending));
+        }
+        return lines;
+    }
+
+    private static String normalized(List<Line> lines) {
+        StringBuilder out = new StringBuilder();
+        for (Line line : lines) {
+            if (line.kept != null) out.append(line.kept).append(line.ending);
         }
         return out.toString();
+    }
+
+    /** One line of a reply, and what the parser keeps of it (null when the Markdown layer drops it). */
+    private static final class Line {
+        final String raw;
+        final String kept;
+        final String ending;
+
+        private Line(String raw, String kept, String ending) {
+            this.raw = raw;
+            this.kept = kept;
+            this.ending = ending;
+        }
     }
 
     static final class Parsed {
         final JSONArray answers;
         final JSONArray drivers;
+        /** The defects and, for a failing blind answer, the lines not read: what a rewrite is shown. */
         final String error;
+        /** The defects alone, short enough for a pause reason. */
+        final String defects;
 
         private Parsed(JSONArray answers, JSONArray drivers, List<String> errors) {
+            this(answers, drivers, errors, List.of());
+        }
+
+        private Parsed(JSONArray answers, JSONArray drivers, List<String> errors, List<String> unread) {
             this.answers = answers;
             this.drivers = drivers;
-            this.error = errors.isEmpty() ? null : String.join("；", errors);
+            this.defects = errors.isEmpty() ? null : String.join("；", errors);
+            this.error = defects == null || unread.isEmpty() ? defects
+                    : defects + "；" + UNREAD_INTRO + "\n" + String.join("\n", unread) + "\n";
         }
     }
 

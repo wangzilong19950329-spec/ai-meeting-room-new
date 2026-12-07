@@ -13,6 +13,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 
 class RoundtableV2CruxAnswerTextIntegrationTest extends CruxSlice1Fixture {
     @Test
@@ -90,7 +93,9 @@ class RoundtableV2CruxAnswerTextIntegrationTest extends CruxSlice1Fixture {
         assertStoredCalls(id);
         JSONObject saved = record(id, "ANSWER", target);
         assertFalse(saved.getBooleanValue("skipped"));
-        assertEquals("驱动 1 缺少重要性；驱动 1 重要性必须为 1–5 的整数", saved.getString("rewriteReason"));
+        assertEquals("驱动 1 缺少重要性；驱动 1 重要性必须为 1–5 的整数；" + SectionedChineseAnswerParser.UNREAD_INTRO
+                + "\n这是首轮未采纳的完整回复，包含开场说明。\n", saved.getString("rewriteReason"),
+                "the defects and the opening line the parser did not read");
         assertEquals(CruxSlice2aTextFixture.reason("重写已采纳").replace("\n", "\r\n"), saved.getJSONArray("answers")
                 .getJSONObject(0).getJSONArray("reasons").getJSONObject(0).getString("text"));
         JSONObject shown = memberAnswer(apiView(id).getJSONArray("answers"), target);
@@ -101,7 +106,7 @@ class RoundtableV2CruxAnswerTextIntegrationTest extends CruxSlice1Fixture {
     }
 
     @Test
-    void invalidRewriteRemainsSkippedWithoutPublishingAcceptedRawText() throws Exception {
+    void invalidRewritePausesWithoutPublishingEitherReply() throws Exception {
         long id = seededCrux();
         long target = seats(id).get(0).getId();
         String first = CruxSlice2aTextFixture.reply("首轮无效").replace("重要性：3\n", "");
@@ -116,15 +121,13 @@ class RoundtableV2CruxAnswerTextIntegrationTest extends CruxSlice1Fixture {
 
         startAndRun(id);
 
-        JSONObject saved = record(id, "ANSWER", target);
-        assertTrue(saved.getBooleanValue("skipped"));
-        assertTrue(saved.getString("reason").contains("缺少重要性"));
-        assertFalse(saved.containsKey("rawText"), "neither failed attempt is an accepted reply");
-        assertEquals(first, saved.getJSONObject("rawReplies").getString("first"));
-        assertEquals(second, saved.getJSONObject("rawReplies").getString("rewrite"));
+        assertNull(records.selectOne(id, "ANSWER", target), "neither failed attempt is an accepted reply");
+        assertNull(records.selectOne(id, "RESULT", 0L));
+        assertEquals(MeetingStatusEnum.PAUSED.getCode(), rooms.selectById(id).getStatus());
+        verify(workflow).markReviewedEvidenceBlocked(eq(id), contains("缺少重要性"));
         assertEquals(1, captured(id, REWRITE).size());
-        assertEquals(MeetingStatusEnum.CONCLUDED.getCode(), rooms.selectById(id).getStatus());
-        assertEquals(2, apiView(id).getJSONObject("result").getJSONObject("outcome").getIntValue("total"));
+        assertEquals(first, v2.modelCalls(id, target, BLIND).get(0).getRawReply(), "kept for the resume");
+        assertEquals(second, v2.modelCalls(id, target, REWRITE).get(0).getRawReply(), "kept for the resume");
     }
 
     @Test

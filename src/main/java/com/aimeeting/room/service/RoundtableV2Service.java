@@ -2255,9 +2255,20 @@ public class RoundtableV2Service {
         return cardAndFacts(outcomeCard(card), facts, Set.of(), true);
     }
 
+    /** Separates what the member was shown (card and facts) from how to answer; a resume compares only the former. */
+    private static final String CRUX_ANSWER_REQUIREMENTS = "\n【作答要求】";
+    /**
+     * The prompt described the format but never said its markers must be copied: Sonnet wrote its own Markdown
+     * headings (meeting 110 seat 乙). 2026-12-07 experiment 2: with this sentence 10/10 Sonnet answers kept the
+     * markers (110 and out-of-sample 108 prompts), 0/13 without it, and the mean distribution moved 0.8 pp.
+     */
+    static final String COPY_MARKERS =
+            "下面带【】的标题和“字段名：”是程序读取用的标记，请逐字照抄，不要改写，也不要用 Markdown 标题或加粗代替。";
+
     private static String cruxAnswerPrompt(JSONObject card, JSONArray facts) {
         StringBuilder prompt = new StringBuilder(cruxCardAndFacts(card, facts));
-        prompt.append("\n【作答要求】用分节中文独立表达判断，不使用 JSON。先给结果题五档百分比，每档在 0–100% 之间，合计 100%（允许舍入误差 ±1）。\n【结果题】");
+        prompt.append(CRUX_ANSWER_REQUIREMENTS).append("用分节中文独立表达判断，不使用 JSON。先给结果题五档百分比，每档在 0–100% 之间，合计 100%（允许舍入误差 ±1）。")
+                .append(COPY_MARKERS).append("\n【结果题】");
         for (Object raw : outcomeOf(card).getJSONArray("options")) {
             prompt.append(((JSONObject) raw).getString("label")).append("：x%　");
         }
@@ -2270,6 +2281,12 @@ public class RoundtableV2Service {
         return prompt.toString();
     }
 
+    /**
+     * One blind answer, rewritten at most once for its format. An answer still malformed after the rewrite pauses
+     * the meeting with nothing stored (user decision 2026-12-07; before, it was voided when two others answered).
+     * A resume then continues from the member's latest stored reply on the same card and facts, rewriting it once
+     * more with the full error, instead of asking for a new first answer.
+     */
     private JSONObject cruxAnswer(Long meetingId, Long epoch, JSONObject card, JSONArray facts, AiMeetingMember member) {
         JSONObject stored = loadObject(meetingId, ANSWER, member.getId());
         if (stored != null) return stored;
@@ -2279,39 +2296,67 @@ public class RoundtableV2Service {
         JSONObject outcome = outcomeOf(card);
         String system = memberSystem(member) + "你独立预测结果题，看不到其他议员的观点。请用分节中文作答。";
         String prompt = cruxAnswerPrompt(card, facts);
-        String firstReply;
+        AiMeetingV2ModelCall earlier = latestBlindReply(meetingId, member, system, cruxCardAndFacts(card, facts));
+        String reply;
         String rewriteReply = null;
         String rewriteReason = null;
         SectionedChineseAnswerParser.Parsed parsed;
-        try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
-                meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_ANSWER)) {
-            firstReply = call(member.getModelType(), member.getMemberName(), system, prompt);
-            parsed = SectionedChineseAnswerParser.blind(firstReply, outcome, visible, member.getId());
+        if (earlier != null) {
+            reply = earlier.getRawReply();
+            parsed = SectionedChineseAnswerParser.blind(reply, outcome, visible, member.getId());
+        } else {
+            try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
+                    meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_ANSWER)) {
+                reply = call(member.getModelType(), member.getMemberName(), system, prompt);
+                parsed = SectionedChineseAnswerParser.blind(reply, outcome, visible, member.getId());
+            }
         }
         if (parsed.error != null) {
             rewriteReason = parsed.error;
+            if (earlier != null && modelCallService != null) modelCallService.continueFrom(earlier.getId());
             try (MeetingCallContext.Scope ignored = MeetingCallContext.enter(
                     meetingId, 1, member.getId(), MeetingCallContext.CRUX_BLIND_REWRITE)) {
                 rewriteReply = rewriteCall(member.getModelType(), member.getMemberName(), system,
-                        keepAndFixPrompt(prompt, firstReply, rewriteReason));
+                        keepAndFixPrompt(prompt, reply, rewriteReason));
                 parsed = SectionedChineseAnswerParser.blind(rewriteReply, outcome, visible, member.getId());
             }
+        }
+        if (parsed.error != null) {
+            throw new Blocked("「" + member.getMemberName() + "」盲答格式重写后仍不合格，会议已暂停：" + parsed.defects
+                    + "。继续会议时，程序会把这一版和完整报错交给议员再改一次");
         }
         JSONObject record = new JSONObject(true);
         record.put("memberId", member.getId());
         record.put("memberName", member.getMemberName());
-        record.put("skipped", parsed.error != null);
+        record.put("skipped", false);
         if (rewriteReason != null) record.put("rewriteReason", rewriteReason);
-        if (parsed.error != null) {
-            record.put("reason", "「" + member.getMemberName() + "」作答不合格：" + parsed.error);
-            saveRawReplies(record, firstReply, rewriteReply);
-            record.put(UNSETTLED, true);
-            return record;
-        }
+        if (earlier != null) record.put("continuedFromCallId", earlier.getId());
         record.put("answers", parsed.answers);
         record.put("drivers", parsed.drivers);
-        record.put("rawText", rewriteReply == null ? firstReply : rewriteReply);
+        record.put("rawText", rewriteReply == null ? reply : rewriteReply);
         return save(meetingId, ANSWER, member.getId(), epoch, record);
+    }
+
+    /**
+     * The member's latest reply asked on exactly these card and facts, by the same model and system prompt. The
+     * answer requirements may differ, so a prompt change between runs does not throw away a reply already paid for.
+     */
+    private AiMeetingV2ModelCall latestBlindReply(Long meetingId, AiMeetingMember member, String system,
+                                                  String cardAndFacts) {
+        if (modelCallService == null) return null;
+        String shown = cardAndFacts + CRUX_ANSWER_REQUIREMENTS;
+        AiMeetingV2ModelCall latest = null;
+        for (String stage : List.of(MeetingCallContext.CRUX_BLIND_ANSWER, MeetingCallContext.CRUX_BLIND_REWRITE)) {
+            for (AiMeetingV2ModelCall call : modelCallService.modelCalls(meetingId, member.getId(), stage)) {
+                boolean same = "ok".equals(call.getStatus()) && call.getRawReply() != null
+                        && !call.getRawReply().isBlank()
+                        && Objects.equals(member.getModelType(), call.getModel())
+                        && Objects.equals(system, call.getSystemText())
+                        && call.getPromptText() != null && call.getPromptText().startsWith(shown);
+                if (same && (latest == null || call.getSequenceNumber() > latest.getSequenceNumber())) latest = call;
+            }
+        }
+        return latest;
     }
 
     private JSONArray peerDiscussion(Long meetingId, Long epoch, JSONObject card, JSONArray shared, JSONArray pool,
@@ -2862,9 +2907,9 @@ public class RoundtableV2Service {
     }
 
     /**
-     * Members whose answer is still invalid after the rewrite are skipped for good only if at least two others
-     * answered. Otherwise the meeting pauses without storing them, so a summary is never built from one person,
-     * and resuming asks them again.
+     * Card mode: members whose answer is still invalid after the rewrite are skipped for good only if at least two
+     * others answered. Otherwise the meeting pauses without storing them, so a summary is never built from one
+     * person, and resuming asks them again. Crux blind answers never come here: they pause at once.
      */
     private void settleSkipped(Long meetingId, Long epoch, JSONArray answers, List<JSONObject> unsettled) {
         if (unsettled.isEmpty()) return;

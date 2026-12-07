@@ -189,7 +189,7 @@ class SectionedChineseAnswerParserMarkdownTest {
 
         SectionedChineseAnswerParser.Parsed parsed = parseSynthetic(bold);
 
-        assertEquals("结果题五档概率之和必须为 100±1%", parsed.error);
+        assertEquals("结果题五档概率之和必须为 100±1%", parsed.defects);
     }
 
     private static SectionedChineseAnswerParser.Parsed parseReal(
