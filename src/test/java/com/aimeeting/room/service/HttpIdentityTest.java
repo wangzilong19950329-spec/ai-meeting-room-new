@@ -37,4 +37,20 @@ class HttpIdentityTest {
         }
         assertEquals(List.of(), offenders);
     }
+
+    /** User decision 2026-12-07: no request claims to come from a page it did not (a Referer of Eastmoney's site). */
+    @Test
+    void noMainSourceClaimsAReferringPageOutsideTheStockWatchFiles() throws IOException {
+        List<String> offenders = new ArrayList<>();
+        try (Stream<Path> files = Files.walk(Path.of("src/main/java"))) {
+            for (Path file : (Iterable<Path>) files.filter(p -> p.toString().endsWith(".java"))::iterator) {
+                if (file.getFileName().toString().startsWith("StockWatch")) continue;
+                List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    if (lines.get(i).contains("header(\"Referer\"")) offenders.add(file + ":" + (i + 1));
+                }
+            }
+        }
+        assertEquals(List.of(), offenders);
+    }
 }

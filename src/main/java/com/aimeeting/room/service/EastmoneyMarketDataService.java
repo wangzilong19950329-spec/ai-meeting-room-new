@@ -364,7 +364,8 @@ public class EastmoneyMarketDataService {
         } catch (Exception failure) {
             primaryFailure = failure;
         }
-        if (!("sh".equals(market) || "sz".equals(market))) {
+        // Tencent covers Hong Kong too (unadjusted bars, recorded as adjustment "none"); user decision 2026-12-07.
+        if (!("sh".equals(market) || "sz".equals(market) || "hk".equals(market))) {
             throw new IllegalStateException("daily_kline_primary_failed_and_fallback_unsupported:"
                     + primaryFailure.getMessage(), primaryFailure);
         }
@@ -831,7 +832,6 @@ public class EastmoneyMarketDataService {
                 .url(url)
                 .header("Accept", "application/json,text/plain,*/*")
                 .header("User-Agent", HttpIdentity.USER_AGENT)
-                .header("Referer", "https://quote.eastmoney.com/")
                 .get()
                 .build();
     }

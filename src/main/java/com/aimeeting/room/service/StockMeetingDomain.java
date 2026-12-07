@@ -277,7 +277,13 @@ public class StockMeetingDomain implements MeetingDomain {
         Map<String, Object> indicators = map(payload.get("technicalIndicators"));
         String asOf = day(text(indicators.get("asOfDate")));
         BigDecimal close = decimal(indicators.get("close"));
-        add(facts, "收盘价（" + asOf + "，前复权日K）", close, "元", asOf);
+        // The bundle records where its daily bars came from: since requests name this program (2026-12-07) Eastmoney's
+        // daily kline endpoint drops them and the bundle falls back to Tencent, so bar facts say which source it was.
+        Map<String, Object> barStatus = map(map(map(payload.get("dataQuality")).get("sourceStatus")).get("dailyKline"));
+        boolean tencentBars = "tencent".equals(text(barStatus.get("selectedProvider")));
+        String barSource = tencentBars ? "腾讯证券" : "东方财富";
+        String barKind = (tencentBars ? "腾讯" : "东财") + ("none".equals(text(barStatus.get("adjustment"))) ? "不复权" : "前复权");
+        add(facts, "收盘价（" + asOf + "，" + (tencentBars ? barKind : "前复权") + "日K）", close, "元", asOf, barSource);
         Map<String, Object> detail = map(payload.get("stockDetail"));
         add(facts, "当日涨跌幅（" + asOf + "）", decimal(detail.get("changePercent")), "%", asOf);
         add(facts, "总市值（" + asOf + "）", scaled(decimal(detail.get("marketCap"))), "亿元", asOf);
@@ -311,14 +317,14 @@ public class StockMeetingDomain implements MeetingDomain {
             addRatio(facts, "资产负债率", "debtRatioPct", latest, previous, period, previousPeriod);
         }
 
-        add(facts, "近5个交易日涨跌幅（截至 " + asOf + "）", decimal(indicators.get("return5Pct")), "%", asOf);
-        add(facts, "近20个交易日涨跌幅（截至 " + asOf + "）", decimal(indicators.get("return20Pct")), "%", asOf);
+        add(facts, "近5个交易日涨跌幅（截至 " + asOf + "）", decimal(indicators.get("return5Pct")), "%", asOf, barSource);
+        add(facts, "近20个交易日涨跌幅（截至 " + asOf + "）", decimal(indicators.get("return20Pct")), "%", asOf, barSource);
         List<Map<String, Object>> bars = bars(payload.get("dailyKline"));
         if (bars.size() >= 61 && close != null) {
             BigDecimal base = decimal(bars.get(bars.size() - 61).get("close"));
             if (base != null && base.signum() != 0) {
-                add(facts, "近60个交易日涨跌幅（截至 " + asOf + "，程序按东财前复权日K计算）",
-                        percentChange(close, base), "%", asOf);
+                add(facts, "近60个交易日涨跌幅（截至 " + asOf + "，程序按" + barKind + "日K计算）",
+                        percentChange(close, base), "%", asOf, barSource);
             }
             BigDecimal high = null;
             for (Map<String, Object> bar : bars.subList(bars.size() - 60, bars.size())) {
@@ -326,15 +332,17 @@ public class StockMeetingDomain implements MeetingDomain {
                 if (barHigh != null && (high == null || barHigh.compareTo(high) > 0)) high = barHigh;
             }
             if (high != null && high.signum() != 0) {
-                add(facts, "距近60个交易日最高价回撤（截至 " + asOf + "，程序计算）", percentChange(close, high), "%", asOf);
+                add(facts, "距近60个交易日最高价回撤（截至 " + asOf + "，程序计算）", percentChange(close, high), "%", asOf,
+                        barSource);
             }
         }
-        add(facts, "收盘价相对MA20偏离（" + asOf + "）", decimal(indicators.get("priceVsMa20Pct")), "%", asOf);
+        add(facts, "收盘价相对MA20偏离（" + asOf + "）", decimal(indicators.get("priceVsMa20Pct")), "%", asOf, barSource);
         BigDecimal ma60 = decimal(indicators.get("ma60"));
         if (close != null && ma60 != null && ma60.signum() != 0) {
-            add(facts, "收盘价相对MA60偏离（" + asOf + "，程序计算）", percentChange(close, ma60), "%", asOf);
+            add(facts, "收盘价相对MA60偏离（" + asOf + "，程序计算）", percentChange(close, ma60), "%", asOf, barSource);
         }
-        add(facts, "20日历史波动率（年化，" + asOf + "）", decimal(indicators.get("historicalVolatility20Pct")), "%", asOf);
+        add(facts, "20日历史波动率（年化，" + asOf + "）", decimal(indicators.get("historicalVolatility20Pct")), "%", asOf,
+                barSource);
         return facts.isEmpty() ? List.of(gap(label, "EASTMONEY_FIELDS_MISSING")) : facts;
     }
 

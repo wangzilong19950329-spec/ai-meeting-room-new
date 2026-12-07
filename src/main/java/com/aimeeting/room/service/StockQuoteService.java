@@ -75,7 +75,6 @@ public class StockQuoteService {
                     .header("Accept", "application/json,text/plain,*/*")
                     .header("Connection", "close")
                     .header("User-Agent", HttpIdentity.USER_AGENT)
-                    .header("Referer", "https://quote.eastmoney.com/")
                     .get()
                     .build();
 
@@ -151,7 +150,6 @@ public class StockQuoteService {
                     .header("Accept", "application/json,text/plain,*/*")
                     .header("Connection", "close")
                     .header("User-Agent", HttpIdentity.USER_AGENT)
-                    .header("Referer", "https://quote.eastmoney.com/")
                     .get()
                     .build();
 
