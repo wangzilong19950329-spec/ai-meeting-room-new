@@ -72,8 +72,9 @@ class AgyBatchFinderTest {
                 ? Files.readString(Path.of(settingsArg), StandardCharsets.UTF_8)
                 : settingsArg;
         Set<String> denied = collectDenyValues(JSON.parse(settingsJson));
-        assertTrue(denied.containsAll(Set.of("command", "read_file", "write_file", "edit_file")),
-                "Expected deny list to contain all 4 tools, got: " + denied);
+        // agy 1.5.25 ignores a bare tool name: "command" let Neon run 184 shell commands in meeting 110 (2026-12-06
+        // probe: bare "command" ran `date`, "command(*)" refused it). MCP tools could also act on this machine.
+        assertEquals(Set.of("command(*)", "read_file(*)", "write_file(*)", "edit_file(*)", "mcp(*)"), denied);
     }
 
     @Test

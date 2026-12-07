@@ -20,8 +20,13 @@ import java.util.stream.Stream;
  */
 public class AgyBatchFinder implements BatchFinder {
 
-    private static final String SETTINGS_JSON =
-            "{\"permissions\":{\"deny\":[\"command\",\"read_file\",\"write_file\",\"edit_file\"]}}";
+    /**
+     * The finder only searches. agy (1.5.25) blocks a tool only in the {@code name(*)} form: with bare names Neon ran
+     * 184 shell commands in meeting 110, 41 of them with a made-up browser User-Agent or contact e-mail. MCP tools are
+     * denied too, since the user's global agy MCP servers start in every session.
+     */
+    private static final String SETTINGS_JSON = "{\"permissions\":{\"deny\":"
+            + "[\"command(*)\",\"read_file(*)\",\"write_file(*)\",\"edit_file(*)\",\"mcp(*)\"]}}";
 
     private final Path binary;
     private final String model;
