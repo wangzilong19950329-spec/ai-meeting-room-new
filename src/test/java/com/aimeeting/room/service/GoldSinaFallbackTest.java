@@ -182,6 +182,9 @@ class GoldSinaFallbackTest extends GoldSinaHttpFixture {
                 .observeOutcome(JSON.parseObject("{\"stock\":{\"symbol\":\"300750\",\"market\":\"sz\"}}"), question(null, "2026-11-30", 1));
         assertEquals(MeetingDomain.OutcomeObservation.DUE, observed.status);
         assertEquals("腾讯证券前复权", observed.priceCaliber);
-        assertEquals(List.of(EASTMONEY, EASTMONEY, TENCENT), requestedSources);
+        // Since 2026-12-07 Tencent is asked for one earlier page when a reply is shorter than the window.
+        assertEquals(List.of(EASTMONEY, EASTMONEY), requestedSources.subList(0, 2));
+        assertTrue(requestedSources.size() > 2 && requestedSources.subList(2, requestedSources.size()).stream()
+                .allMatch(TENCENT::equals), requestedSources.toString());
     }
 }

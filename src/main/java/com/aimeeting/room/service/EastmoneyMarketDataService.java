@@ -398,6 +398,38 @@ public class EastmoneyMarketDataService {
         if (rows == null || rows.isEmpty()) {
             throw new IllegalStateException("empty_tencent_kline:" + instrument + ":" + series);
         }
+        List<Map<String, Object>> bars = tencentBars(rows, adjustedRows);
+        // Tencent caps a request (about 640 A-share bars, live 2026-12-07), so a longer window is filled with earlier
+        // pages ending the day before the earliest bar so far; pages share one adjustment basis (checked live).
+        int pages = 1;
+        int maxPages = limit / 600 + 2;
+        while (bars.size() < limit && pages < maxPages) {
+            LocalDate earliest = LocalDate.parse(text(bars.get(0).get("date")));
+            Map<String, String> earlier = new LinkedHashMap<>();
+            earlier.put("param", instrument + ",day,," + earliest.minusDays(1) + "," + Math.max(30, limit - bars.size())
+                    + "," + (adjusted ? "qfq" : ""));
+            JSONObject pageData = getJson("tencent", TENCENT_KLINE_URL, earlier).getJSONObject("data");
+            JSONObject pageInstrument = pageData == null ? null : pageData.getJSONObject(instrument);
+            JSONArray pageRows = pageInstrument == null ? null : pageInstrument.getJSONArray(series);
+            pages++;
+            if (pageRows == null || pageRows.isEmpty()) break;
+            List<Map<String, Object>> older = new ArrayList<>();
+            for (Map<String, Object> bar : tencentBars(pageRows, adjustedRows)) {
+                if (LocalDate.parse(text(bar.get("date"))).isBefore(earliest)) older.add(bar);
+            }
+            if (older.isEmpty()) break;
+            bars.addAll(0, older);
+        }
+        validateCanonicalDailyKlines(bars, canonicalQuote, "tencent");
+        annotateLatestTrace("pages", pages);
+        annotateLatestTrace("series", series);
+        annotateLatestTrace("adjustment", adjustedRows ? "qfq" : "none");
+        annotateLatestTrace("fallbackReason", fallbackReason);
+        annotateLatestTrace("missingFields", List.of("amount", "amplitudePct", "changePct", "change", "turnoverPct"));
+        return bars;
+    }
+
+    private List<Map<String, Object>> tencentBars(JSONArray rows, boolean adjustedRows) {
         List<Map<String, Object>> bars = new ArrayList<>();
         for (int i = 0; i < rows.size(); i++) {
             JSONArray row = rows.getJSONArray(i);
@@ -414,11 +446,6 @@ public class EastmoneyMarketDataService {
             bar.put("adjustment", adjustedRows ? "qfq" : "none");
             bars.add(bar);
         }
-        validateCanonicalDailyKlines(bars, canonicalQuote, "tencent");
-        annotateLatestTrace("series", series);
-        annotateLatestTrace("adjustment", adjustedRows ? "qfq" : "none");
-        annotateLatestTrace("fallbackReason", fallbackReason);
-        annotateLatestTrace("missingFields", List.of("amount", "amplitudePct", "changePct", "change", "turnoverPct"));
         return bars;
     }
 
