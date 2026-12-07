@@ -258,12 +258,52 @@ function noReplyLabel(v2, laneKey) {
 // A withdrawn reply to a partial concession means the part the author kept stands.
 const replyLabel = row => row.response === '部分承认' && row.reply === '撤回' ? '保留部分成立' : row.reply
 
+// Authors often repeat the change line inside their influence text; the step shows it once.
+const withoutChangeLine = text => displayText(text || '').replace(/^\s*变化：[^\n]*\n?/u, '').trim()
+
+/**
+ * One critique as numbered steps in the order they happened, each naming who spoke (user request 2026-12-07).
+ * The reviewer's reply comes after the author's re-estimate, so it is last and says it did not move this meeting.
+ */
+function critiqueSteps(row, v2, nameOf) {
+  const reviewer = nameOf(reviewerKey(row)), author = nameOf(memberKey(row.authorId))
+  const steps = [{ title: '① 质疑', speaker: reviewer, text: join([row.problemType && `问题类型：${displayText(row.problemType)}`,
+    displayText(row.explanation)]) }]
+  steps.push({ title: '② 作者回应', speaker: author, text: join([row.response || '未回应',
+    row.responseReason && `理由：${displayText(row.responseReason)}`, row.kept && `保留：${displayText(row.kept)}`]) })
+  const influence = withoutChangeLine(row.influenceText)
+  if (row.changes || influence) steps.push({ title: '③ 作者重估', speaker: author, text: join([changesText(row.changes, v2), influence]) })
+  if (!['坚持', '部分承认'].includes(row.response)) return steps
+  const response = list(v2.peerResponses).find(r => same(r.authorId, row.authorId))
+  const sent = response ? replyStances(response) : ['坚持']
+  const text = !sent.includes(row.response) ? '未送审查者答复：这场会议只把坚持的意见送答复'
+    : !row.reply ? '还没有答复记录'
+      : join([row.response === '部分承认' && row.reply === '撤回' ? '撤回：保留部分成立' : row.reply,
+        row.replyReason && `理由：${displayText(row.replyReason)}`, row.disputeType && `分歧类型：${displayText(row.disputeType)}`,
+        row.observable && `可观察量：${displayText(row.observable)}`, row.reviewerPrediction && `审查者预测：${displayText(row.reviewerPrediction)}`,
+        row.resolvingData && `判定数据：${displayText(row.resolvingData)}`])
+  steps.push({ title: '④ 审查者答复', speaker: reviewer, note: '在作者重估之后，不改变本场概率', text })
+  return steps
+}
+
+// The critiques behind "部分承认 N" / "坚持 N" in an author's response cell, as keys of the critique list.
+function responseLinks(records) {
+  return ['部分承认', '坚持'].map(stance => {
+    const keys = records.flatMap(r => list(r.opinions)
+      .filter(o => list(r.items).find(item => same(item.number, o.number))?.response === stance)
+      .map(o => `critique:${identity({ ...o, authorId: o.authorId ?? r.authorId })}`))
+    return keys.length ? { stance, label: `${stance} ${keys.length}`, keys } : null
+  }).filter(Boolean)
+}
+
 export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
   if (!isCruxView(v2)) return null
   const entries = records(v2)
   const lanes = participants(v2, meeting, modelNames, entries)
+  const nameOf = key => lanes.find(l => l.key === key)?.name || '参与者未记录'
   for (const lane of lanes) lane.cells = STAGES.map(([stage]) => {
     const own = entries.filter(e => e.owner === lane.key && e.stage === stage)
+    let links = []
     let summary = lane.kind === 'member' ? '未记录此阶段' : '不参与此阶段'
     let details = own.map(e => recordText(e, v2)).filter(Boolean)
     const notices = own.flatMap(e => noticesFor(e.record, stage))
@@ -280,21 +320,23 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
       const items = own.flatMap(e => list(e.record.items))
       const count = stance => items.filter(i => i.response === stance).length
       summary = `收到 ${own.reduce((n, e) => n + list(e.record.opinions).length, 0)} 条意见：承认 ${count('承认')}、部分承认 ${count('部分承认')}、坚持 ${count('坚持')}`
+      links = responseLinks(own.map(e => e.record).filter(r => !r.failed))
     }
     if (stage === 'result' && lane.kind === 'member') {
       details = list(v2.targetClasses).filter(c => c.targetId.startsWith(`M${lane.memberId}-`)).map(c => `${c.targetId}：${c.classification}`)
       summary = details.length ? `${details.length} 项审查结果` : '未记录目标分类'
     }
-    return { stage, summary, details, notices }
+    return { stage, summary, details, notices, links }
   })
   return {
     title: displayText(meeting?.title || v2.issueCard?.topic || '争议点会议'), stages: STAGES.map(([key, label]) => ({ key, label })), lanes,
-    arrows: list(v2.critiqueLedger).map(row => ({ key: `critique:${identity(row)}`, from: reviewerKey(row), to: memberKey(row.authorId),
-      targetId: row.targetId, label: join([row.problemType, row.response, replyLabel(row)]).replaceAll('\n', ' · '),
-      sourceLabel: row.source === '红队' ? '红队' : row.reviewerMemberId != null ? '同伴审查' : '外审', blockName: row.blockName || '',
-      text: join([displayText(row.explanation), row.responseReason && `回应理由：${displayText(row.responseReason)}`,
-        row.kept && `保留：${displayText(row.kept)}`, row.replyReason && `答复理由：${displayText(row.replyReason)}`,
-        changesText(row.changes, v2), displayText(row.influenceText)]) })),
+    arrows: list(v2.critiqueLedger).map(row => {
+      const steps = critiqueSteps(row, v2, nameOf)
+      return { key: `critique:${identity(row)}`, from: reviewerKey(row), to: memberKey(row.authorId),
+        targetId: row.targetId, label: join([row.problemType, row.response, replyLabel(row)]).replaceAll('\n', ' · '),
+        sourceLabel: row.source === '红队' ? '红队' : row.reviewerMemberId != null ? '同伴审查' : '外审', blockName: row.blockName || '',
+        steps, text: steps.map(s => `${s.title}（${s.speaker}）\n${s.text}`).join('\n') }
+    }),
     cruxConnectors: list(v2.cruxes).map(c => connector(c, v2)).sort((a, b) => a.key.localeCompare(b.key)), sourceChecks: sourceChecks(v2),
     result: { blind: poolView(v2.result?.blindOutcome, v2.result?.blindMaxCumulativeGapPp, v2),
       final: poolView(v2.result?.finalOutcome || v2.result?.outcome, v2.result?.finalMaxCumulativeGapPp, v2),

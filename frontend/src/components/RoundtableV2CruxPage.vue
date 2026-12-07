@@ -24,8 +24,8 @@
           <span v-if="!collapsed[lane.key]" class="muted">{{ modelNames[lane.model] || lane.model || '模型未记录' }}</span>
         </header>
         <template v-for="stage in overview.stages" :key="stage.key">
-          <div v-if="stage.key === 'review' && overview.arrows.length" class="connections full-row">
-            <details><summary>审查连线 · {{ overview.arrows.length }} 条意见</summary>
+          <div v-if="stage.key === 'review' && overview.arrows.length" ref="connectionsEl" class="connections full-row">
+            <details :open="connectionsOpen" @toggle="connectionsOpen = $event.target.open"><summary>审查连线 · {{ overview.arrows.length }} 条意见</summary>
               <p class="muted">箭头从审查者指向作者；每条意见保留自己的回应。</p>
               <svg class="review-map" :viewBox="`0 0 1000 ${60 + overview.arrows.length * 32}`" role="img" aria-label="审查者指向作者的意见连线">
                 <g v-for="(lane, index) in overview.lanes" :key="lane.key">
@@ -40,9 +40,17 @@
                   <text :x="(laneX(arrow.from) + laneX(arrow.to)) / 2" :y="39 + index * 32" text-anchor="middle">{{ arrow.targetId }} · {{ arrow.label }}</text>
                 </g>
               </svg>
-              <article v-for="arrow in overview.arrows" :key="arrow.key" class="ledger-item">
+              <p v-if="ledgerFocus" class="focus-bar">只显示：{{ ledgerFocus.title }}
+                <ElButton text type="primary" @click="ledgerFocus = null">显示全部 {{ overview.arrows.length }} 条</ElButton></p>
+              <article v-for="arrow in visibleArrows" :key="arrow.key" class="ledger-item">
                 <p><b>{{ endpointText(arrow) }}</b> · {{ arrow.targetId }} · {{ arrow.label }}</p>
-                <p v-if="arrow.blockName" class="muted">{{ arrow.sourceLabel }} · {{ arrow.blockName }}</p><p class="prose">{{ arrow.text }}</p>
+                <p v-if="arrow.blockName" class="muted">{{ arrow.sourceLabel }} · {{ arrow.blockName }}</p>
+                <ol class="steps">
+                  <li v-for="step in arrow.steps" :key="step.title">
+                    <p class="step-head"><b>{{ step.title }}</b> · {{ step.speaker }}<span v-if="step.note" class="muted">（{{ step.note }}）</span></p>
+                    <p class="prose">{{ step.text }}</p>
+                  </li>
+                </ol>
               </article>
             </details>
           </div>
@@ -59,6 +67,10 @@
           <article v-for="(lane, index) in overview.lanes" :key="`${lane.key}:${stage.key}`" class="stage-cell" :class="laneClasses(lane)" :style="laneStyle(index)">
             <template v-if="!collapsed[lane.key]">
               <h4>{{ cell(lane, stage.key).summary }}</h4><p v-for="notice in cell(lane, stage.key).notices" :key="notice" class="notice">{{ notice }}</p>
+              <p v-if="cell(lane, stage.key).links?.length" class="cell-links">
+                <ElButton v-for="link in cell(lane, stage.key).links" :key="link.stance" text type="primary"
+                  @click="focusLedger(lane, link)">看这 {{ link.label }} 条意见</ElButton>
+              </p>
               <details v-if="cell(lane, stage.key).details.length" :open="stage.key === 'blind' || stage.key === 'result' || (stage.key === 'research' && !v2.answers?.length)">
                 <summary>查看{{ stage.label }}记录</summary><p v-for="(text, i) in cell(lane, stage.key).details" :key="i" class="prose">{{ text }}</p>
               </details>
@@ -129,7 +141,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { ElButton } from 'element-plus'
 import { buildCruxOverview, buildCruxDialogue } from '../modules/roundtable-v2/runtime/cruxPageView.mjs'
 const props = defineProps({
@@ -166,6 +178,17 @@ const arrowTip = (arrow, y) => {
   return `M${back} ${y - 4} L${x} ${y} L${back} ${y + 4}`
 }
 function openCrux(key) { channelKey.value = key; mode.value = 'dialogue' }
+// "部分承认 N" in an author's response cell opens the critique list filtered to those N critiques.
+const connectionsOpen = ref(false), ledgerFocus = ref(null), connectionsEl = ref(null)
+const visibleArrows = computed(() => ledgerFocus.value
+  ? overview.value.arrows.filter(a => ledgerFocus.value.keys.includes(a.key)) : overview.value?.arrows || [])
+async function focusLedger(lane, link) {
+  ledgerFocus.value = { title: `${lane.name} 收到的${link.label}条意见`, keys: link.keys }
+  connectionsOpen.value = true
+  await nextTick()
+  const el = Array.isArray(connectionsEl.value) ? connectionsEl.value[0] : connectionsEl.value
+  el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+}
 </script>
 
 <style scoped>
@@ -184,6 +207,9 @@ h2, h3, h4, p { margin: 0; } h2 { font-size: 20px; line-height: 1.45; } h3 { fon
 .notice { color: #9a3412; background: #fdf0e7; border-radius: 6px; padding: 7px 10px; margin: 8px 0; overflow-wrap: anywhere; }.full-row { grid-column: 2 / -1; min-width: 0; }
 .connections, .result-panel, .crux-card { background: white; border: 1px solid var(--line); border-radius: 10px; padding: 16px; }.review-map { width: 100%; min-width: 680px; display: block; margin: 12px 0; fill: #5b5b57; }
 .review-map text { font-size: 10px; }.axis-line { fill: none; stroke: var(--line); stroke-dasharray: 3 4; }.arrow-line { fill: none; stroke: #5b5b57; stroke-width: 1.5; }.ledger-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.steps { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }.steps li { border-left: 3px solid var(--line); padding-left: 10px; }
+.steps .prose { margin-top: 4px; }.step-head .muted { margin-left: 4px; }.cell-links { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
+.focus-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; background: #eaf1fc; color: #1d4fa0; border-radius: 6px; padding: 6px 10px; margin: 8px 0; }
 .crux-connectors { display: grid; gap: 12px; }.crux-card { border-color: #b9cdee; background: #f5f8fd; }.crux-card h3, .crux-card p { margin-top: 8px; }
 .connector { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #1d4fa0; }.connector svg { flex: 1; min-width: 32px; height: 16px; fill: none; stroke: #5b5b57; stroke-width: 2; }.connector span { flex-shrink: 0; max-width: 40%; }
 .pools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }.distribution { display: flex; height: 18px; overflow: hidden; border-radius: 5px; margin: 12px 0; }

@@ -304,3 +304,67 @@ test('a reviewer whose insisted critique has no reply record still shows the sta
   const view = await overview(f)
   assert.equal(cell(member(view, gone), 'reply').summary, '未记录此阶段')
 })
+
+// User request 2026-12-07: one critique reads as numbered steps in time order, each saying who spoke.
+const partialArrow = (view, f) => {
+  const row = f.v2.critiqueLedger.find(r => r.response === '部分承认')
+  return { row, arrow: view.arrows.find(a => a.targetId === row.targetId && a.label.includes('部分承认')) }
+}
+
+test('a critique reads as numbered steps in time order and the reply comes last with its timing', async () => {
+  const f = reviewedFixture()
+  for (const r of f.v2.peerResponses) r.replyStances = ['坚持', '部分承认']
+  const row = f.v2.critiqueLedger.find(r => r.response === '部分承认')
+  Object.assign(row, { reply: '仍坚持', replyReason: '保留部分仍缺少依据，F-2 只是历史参照。', disputeType: '推理' })
+  const view = await overview(f)
+  const { arrow } = partialArrow(view, f)
+  const laneName = key => view.lanes.find(l => l.key === key).name
+  assert.deepEqual(arrow.steps.map(s => s.title), ['① 质疑', '② 作者回应', '③ 作者重估', '④ 审查者答复'])
+  assert.deepEqual(arrow.steps.map(s => s.speaker), [laneName(arrow.from), laneName(arrow.to), laneName(arrow.to), laneName(arrow.from)])
+  assert.match(arrow.steps[0].text, new RegExp(row.explanation.slice(0, 10)))
+  assert.match(arrow.steps[1].text, /部分承认/)
+  assert.match(arrow.steps[1].text, /保留：/)
+  assert.match(arrow.steps[3].note, /在作者重估之后，不改变本场概率/)
+  assert.match(arrow.steps[3].text, /仍坚持/)
+  assert.match(arrow.steps[3].text, /保留部分仍缺少依据/)
+})
+
+test('the probability change is shown once even when the author repeated it in the influence text', async () => {
+  const f = reviewedFixture()
+  const row = f.v2.critiqueLedger.find(r => r.changes && Object.values(r.changes).some(v => v !== 0))
+  row.influenceText = '变化：跌幅超过31% 0　下跌10%–31% -3\n同事指出这一点，所以调整。'
+  const view = await overview(f)
+  const arrow = view.arrows.find(a => a.targetId === row.targetId && a.from === (row.reviewerMemberId != null ? `member:${row.reviewerMemberId}` : a.from))
+  const reestimate = arrow.steps.find(s => s.title === '③ 作者重估')
+  assert.equal((reestimate.text.match(/变化：/g) || []).length, 1, reestimate.text)
+  assert.match(reestimate.text, /同事指出这一点，所以调整/)
+})
+
+test('an older meeting says its partial concession was not sent for reply; a full concession ends at the re-estimate', async () => {
+  const f = reviewedFixture()
+  const view = await overview(f)
+  const { arrow } = partialArrow(view, f)
+  assert.equal(arrow.steps.at(-1).title, '④ 审查者答复')
+  assert.match(arrow.steps.at(-1).text, /未送审查者答复：这场会议只把坚持的意见送答复/)
+  const accepted = f.v2.critiqueLedger.find(r => r.response === '承认' && r.reviewerMemberId != null)
+  const full = view.arrows.find(a => a.targetId === accepted.targetId && a.from === `member:${accepted.reviewerMemberId}`)
+  assert.ok(!full.steps.some(s => s.title === '④ 审查者答复'), 'nothing to answer after a full concession')
+})
+
+test('the author-response cell links each partial concession and insistence to its critiques', async () => {
+  const f = reviewedFixture()
+  const view = await overview(f)
+  for (const lane of view.lanes.filter(l => l.kind === 'member')) {
+    const response = f.v2.peerResponses.find(r => String(r.authorId) === String(lane.memberId))
+    if (!response) continue
+    const responseCell = cell(lane, 'response')
+    for (const stance of ['部分承认', '坚持']) {
+      const count = response.items.filter(i => i.response === stance).length
+      const link = (responseCell.links || []).find(l => l.stance === stance)
+      if (!count) { assert.equal(link, undefined); continue }
+      assert.equal(link.label, `${stance} ${count}`)
+      assert.equal(link.keys.length, count)
+      for (const key of link.keys) assert.ok(view.arrows.some(a => a.key === key), key)
+    }
+  }
+})
