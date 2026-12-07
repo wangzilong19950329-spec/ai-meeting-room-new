@@ -241,14 +241,22 @@ function scoresView(j) {
   }
 }
 
-// A reviewer is asked to reply only to critiques the author insisted on; with answered critiques and none insisted,
-// an empty reply row means nothing needed answering, not a lost record.
-function noReplyNeeded(v2, laneKey) {
+// Each response record names the stances sent back to the reviewer; one stored before 2026-12-07 has none and sent
+// only 坚持. An empty reply row is then explained, unless a reply was due, which shows the stage as missing.
+const replyStances = response => list(response.replyStances).length ? list(response.replyStances) : ['坚持']
+
+function noReplyLabel(v2, laneKey) {
   const answered = list(v2.peerResponses).filter(r => !r.failed)
   const mine = answered.flatMap(r => list(r.opinions).filter(o => reviewerKey(o) === laneKey)
-    .map(o => list(r.items).find(item => same(item.number, o.number))?.response))
-  return mine.length > 0 && !mine.includes('坚持')
+    .map(o => ({ stance: list(r.items).find(item => same(item.number, o.number))?.response, sent: replyStances(r) })))
+  if (!mine.length || mine.some(m => m.sent.includes(m.stance))) return null
+  return mine.some(m => m.stance === '部分承认')
+    ? '未送答复：这场会议只把坚持的意见送审查者答复，部分承认的没有送'
+    : '无需答复：作者全部承认了意见'
 }
+
+// A withdrawn reply to a partial concession means the part the author kept stands.
+const replyLabel = row => row.response === '部分承认' && row.reply === '撤回' ? '保留部分成立' : row.reply
 
 export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
   if (!isCruxView(v2)) return null
@@ -261,7 +269,7 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
     const notices = own.flatMap(e => noticesFor(e.record, stage))
     if (own.length) summary = `${{ blind: '已作答', review: '审查', response: '回应', reply: '答复', reestimate: '再估' }[stage]} ${own.length} 份记录`
     if (stage === 'blind' && own.length) summary = `独立盲答 · ${own.reduce((n, e) => n + list(e.record.drivers).length, 0)} 个驱动判断`
-    if (stage === 'reply' && !own.length && noReplyNeeded(v2, lane.key)) summary = '无需答复：作者没有坚持其意见'
+    if (stage === 'reply' && !own.length && noReplyLabel(v2, lane.key)) summary = noReplyLabel(v2, lane.key)
     if (stage === 'research' && lane.kind === 'member') {
       const research = list(v2.research).find(r => same(r.memberId, lane.memberId))
       const researchCell = research ? researchView(research) : { summary: '未记录研究过程', details: [] }
@@ -282,7 +290,7 @@ export function buildCruxOverview(v2, meeting, { modelNames = {} } = {}) {
   return {
     title: displayText(meeting?.title || v2.issueCard?.topic || '争议点会议'), stages: STAGES.map(([key, label]) => ({ key, label })), lanes,
     arrows: list(v2.critiqueLedger).map(row => ({ key: `critique:${identity(row)}`, from: reviewerKey(row), to: memberKey(row.authorId),
-      targetId: row.targetId, label: join([row.problemType, row.response, row.reply]).replaceAll('\n', ' · '),
+      targetId: row.targetId, label: join([row.problemType, row.response, replyLabel(row)]).replaceAll('\n', ' · '),
       sourceLabel: row.source === '红队' ? '红队' : row.reviewerMemberId != null ? '同伴审查' : '外审', blockName: row.blockName || '',
       text: join([displayText(row.explanation), row.responseReason && `回应理由：${displayText(row.responseReason)}`,
         row.kept && `保留：${displayText(row.kept)}`, row.replyReason && `答复理由：${displayText(row.replyReason)}`,

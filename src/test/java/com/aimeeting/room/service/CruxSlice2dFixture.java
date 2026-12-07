@@ -104,7 +104,7 @@ abstract class CruxSlice2dFixture extends CruxSlice2cFixture {
             String body = call.prompt.substring(headings.end(), end);
             boolean red = call.system.contains("红队审查员");
             List<Issue> matching = issues.stream().filter(i -> target(call.meetingId, i.author, i.suffix).equals(target)
-                    && "坚持".equals(i.response) && redBlocks.containsKey(i) == red
+                    && NOT_FULLY_ACCEPTED.contains(i.response) && redBlocks.containsKey(i) == red
                     && (red || i.reviewer == reviewer(call)) && body.contains(i.explanation)).collect(Collectors.toList());
             assertEquals(1, matching.size(), "reply preserves the original critique and its reviewer role");
             assertEquals(++count, Integer.parseInt(headings.group(1)));

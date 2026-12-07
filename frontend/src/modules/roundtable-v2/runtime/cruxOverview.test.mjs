@@ -243,17 +243,58 @@ test('a ceiling-skipped review stays unreviewed instead of being promoted by an 
   assert.deepEqual(view.arrows, [])
 })
 
-test('a reviewer whose critiques the authors all conceded shows that no reply was needed instead of a missing stage', async () => {
+const laneKeyOf = o => o.reviewerMemberId != null ? `member:${o.reviewerMemberId}` : `${o.source === '红队' ? 'redTeam' : 'external'}:${o.reviewerModel}`
+const reviewerLanes = (view, f) => view.lanes.filter(lane => f.v2.peerResponses.some(r => r.opinions.some(o => laneKeyOf(o) === lane.key)))
+const laneStances = (f, lane) => f.v2.peerResponses.flatMap(r => r.opinions.filter(o => laneKeyOf(o) === lane.key)
+  .map(o => r.items.find(i => String(i.number) === String(o.number))?.response))
+
+test('a reviewer whose critiques the authors all fully conceded shows that no reply was needed instead of a missing stage', async () => {
+  const f = reviewedFixture()
+  for (const r of f.v2.peerResponses) for (const item of r.items) if (['坚持', '部分承认'].includes(item.response)) item.response = '承认'
+  f.v2.peerReplies = []
+  const view = await overview(f)
+  const reviewers = reviewerLanes(view, f)
+  assert.ok(reviewers.some(lane => lane.kind === 'member') && reviewers.some(lane => lane.kind !== 'member'))
+  for (const lane of reviewers) {
+    assert.equal(cell(lane, 'reply').summary, '无需答复：作者全部承认了意见', lane.key)
+  }
+})
+
+// Meeting 110 ran before partial concessions went back to the reviewer; its page must say so, not "no reply needed".
+test('an older meeting that sent only insisted critiques says its partial concessions were not sent for reply', async () => {
   const f = reviewedFixture()
   for (const r of f.v2.peerResponses) for (const item of r.items) if (item.response === '坚持') item.response = '承认'
   f.v2.peerReplies = []
   const view = await overview(f)
-  const reviewers = view.lanes.filter(lane => f.v2.peerResponses.some(r => r.opinions.some(o =>
-    (o.reviewerMemberId != null ? `member:${o.reviewerMemberId}` : `${o.source === '红队' ? 'redTeam' : 'external'}:${o.reviewerModel}`) === lane.key)))
-  assert.ok(reviewers.some(lane => lane.kind === 'member') && reviewers.some(lane => lane.kind !== 'member'))
-  for (const lane of reviewers) {
-    assert.equal(cell(lane, 'reply').summary, '无需答复：作者没有坚持其意见', lane.key)
+  const partial = reviewerLanes(view, f).filter(lane => laneStances(f, lane).includes('部分承认'))
+  assert.ok(partial.length > 0, 'fixture has a partly conceded critique')
+  for (const lane of partial) {
+    assert.equal(cell(lane, 'reply').summary, '未送答复：这场会议只把坚持的意见送审查者答复，部分承认的没有送', lane.key)
   }
+})
+
+test('a meeting that sends partial concessions for reply shows a missing reply as missing, never as not needed', async () => {
+  const f = reviewedFixture()
+  for (const r of f.v2.peerResponses) {
+    r.replyStances = ['坚持', '部分承认']
+    for (const item of r.items) if (item.response === '坚持') item.response = '承认'
+  }
+  f.v2.peerReplies = []
+  const view = await overview(f)
+  const partial = reviewerLanes(view, f).filter(lane => laneStances(f, lane).includes('部分承认'))
+  assert.ok(partial.length > 0)
+  for (const lane of partial) assert.doesNotMatch(cell(lane, 'reply').summary, /无需答复|未送答复/, lane.key)
+})
+
+test('a partial concession whose reviewer withdrew is labelled as the retained part standing', async () => {
+  const f = reviewedFixture()
+  const row = f.v2.critiqueLedger.find(r => r.response === '部分承认')
+  row.reply = '撤回'
+  row.replyReason = 'F-1 只确定起点，保留部分站得住。'
+  const view = await overview(f)
+  const arrow = view.arrows.find(a => a.targetId === row.targetId && a.label.includes('部分承认'))
+  assert.match(arrow.label, /部分承认 · 保留部分成立/)
+  assert.doesNotMatch(arrow.label, /撤回/)
 })
 
 test('a reviewer whose insisted critique has no reply record still shows the stage as missing', async () => {

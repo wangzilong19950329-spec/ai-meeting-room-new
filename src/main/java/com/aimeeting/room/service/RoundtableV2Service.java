@@ -2406,6 +2406,7 @@ public class RoundtableV2Service {
                 JSONArray facts = peerFacts(meetingId, author, shared, pool);
                 JSONObject record = peerAuthor(author);
                 record.put("opinions", opinions);
+                record.put("replyStances", CruxPeerDiscussion.REPLY_STANCES);
                 response = peerStage(meetingId, epoch, CruxPeerDiscussion.RESPONSE, author.getId(), author.getId(),
                         MeetingCallContext.CRUX_PEER_RESPONSE, author.getModelType(), author.getMemberName(), memberSystem(author),
                         CruxPeerDiscussion.responsePrompt(answer, outcome, opinions, cruxCardAndFacts(card, facts)), record,

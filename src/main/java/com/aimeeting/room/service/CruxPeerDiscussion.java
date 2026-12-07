@@ -25,6 +25,12 @@ final class CruxPeerDiscussion {
     private static final List<String> REPLY_FIELDS = List.of("reply", "replyReason", "disputeType", "observable", "reviewerPrediction", "resolvingData");
     private static final String FACT_RULE = "仅使用下方可见底稿。F为已核实陈述；L是线索，未交叉核实；G只有问题，是缺口，不代表已有答案。不要联网或调用工具。\n";
     private static final List<String> CLASSES = List.of("未审", "经审查成立", "经审查修正", "未回应", "最终分歧");
+    /**
+     * Author responses that go back to the reviewer, stored on each response record. User request 2026-12-05: a
+     * partial concession is answered on its retained part as well. A response stored without it only sent 坚持.
+     */
+    static final List<String> REPLY_STANCES = List.of("坚持", "部分承认");
+    private static final List<String> OLD_REPLY_STANCES = List.of("坚持");
 
     private CruxPeerDiscussion() { }
 
@@ -200,25 +206,33 @@ final class CruxPeerDiscussion {
         return new JSONArray(opinions);
     }
 
+    static List<String> replyStances(JSONObject response) {
+        JSONArray stored = response == null ? null : response.getJSONArray("replyStances");
+        return stored == null ? OLD_REPLY_STANCES : stored.toJavaList(String.class);
+    }
+
     static JSONArray replyOpinions(JSONObject response, Long reviewerId, String model, String source) {
         JSONArray opinions = new JSONArray();
         if (response == null || response.getBooleanValue("failed")) return opinions;
+        List<String> stances = replyStances(response);
         for (Object raw : response.getJSONArray("opinions")) {
             JSONObject opinion = (JSONObject) raw;
             if (!Objects.equals(reviewerId, opinion.getLong("reviewerMemberId")) || !Objects.equals(model, opinion.getString("reviewerModel"))) continue;
             if (!Objects.equals(source, opinion.getString("source"))) continue;
             JSONObject answer = byNumber(response.getJSONArray("items"), opinion.getIntValue("number"));
-            if (answer == null || !"坚持".equals(answer.getString("response"))) continue;
+            if (answer == null || !stances.contains(answer.getString("response"))) continue;
             JSONObject item = JSON.parseObject(opinion.toJSONString());
             item.put("opinionNumber", opinion.get("number"));
             item.put("number", opinions.size() + 1);
             item.put("response", answer.get("response"));
             item.put("responseReason", answer.get("reason"));
+            if (answer.getString("kept") != null) item.put("kept", answer.get("kept"));
             opinions.add(item);
         }
         return opinions;
     }
 
+    /** The wording of the 2026-12-05 meeting-108 experiment (controls 10/10, 23 real partial concessions). */
     static String replyPrompt(JSONObject answer, JSONObject outcome, JSONArray opinions, String facts) {
         StringBuilder text = new StringBuilder();
         for (Object raw : opinions) {
@@ -227,9 +241,13 @@ final class CruxPeerDiscussion {
                     .append("你的原质疑：").append(item.getString("explanation"))
                     .append("\n问题类型：").append(item.getString("problemType"))
                     .append("\n作者回应：").append(item.getString("response"))
-                    .append("\n作者理由：").append(item.getString("responseReason")).append("\n\n");
+                    .append("\n作者理由：").append(item.getString("responseReason")).append('\n');
+            if ("部分承认".equals(item.getString("response"))) text.append("作者保留：").append(item.getString("kept")).append('\n');
+            text.append('\n');
         }
-        return "作者对你的以下质疑选择坚持。请结合原文和作者理由，对每一项作一次答复，不要求继续坚持。\n" + FACT_RULE
+        return "作者对你的以下质疑没有完全承认（坚持或部分承认）。请结合原文和作者理由，对每一项作一次答复，不要求继续坚持。\n"
+                + "作者部分承认时，只判断作者保留的部分：保留部分站得住就撤回；保留部分仍有你质疑的问题，或带来新的问题，才仍坚持。\n"
+                + FACT_RULE
                 + "每个编号恰好一次，只选撤回或仍坚持；理由必须引用可见的完整事实编号。\n"
                 + "仍坚持时，分歧类型只选事实口径、推理或预测。数字、单位、口径等纯事实争执归为事实口径，待来源核对；不要冒充预测争议。\n"
                 + "只有双方在同一可观察量、同一窗口上作出互斥预测时才选预测，并明确可观察量、我的预测和判定数据。"
@@ -237,7 +255,7 @@ final class CruxPeerDiscussion {
                 + "撤回不写分歧类型；非预测不写预测字段。只输出分段中文，不输出JSON或代码围栏。格式：\n"
                 + "【答复 n】撤回／仍坚持\n理由：……（引用事实编号）\n分歧类型：事实口径／推理／预测\n可观察量：……\n我的预测：……\n"
                 + "判定数据：数据名称；发布方：……；可判定日期：YYYY-MM-DD\n\n"
-                + "作者的完整答案：\n" + answerText(answer, outcome) + "\n\n" + facts + "\n\n待答复的坚持项：\n" + text;
+                + "作者的完整答案：\n" + answerText(answer, outcome) + "\n\n" + facts + "\n\n待答复的未完全承认项：\n" + text;
     }
 
     static void replyConsequences(JSONObject reply, JSONObject answer) {
@@ -247,8 +265,8 @@ final class CruxPeerDiscussion {
             if (!"仍坚持".equals(item.getString("reply"))) continue;
             JSONObject opinion = byNumber(reply.getJSONArray("opinions"), item.getIntValue("number"));
             JSONObject row = new JSONObject(true);
-            for (String key : List.of("authorId", "reviewerMemberId", "reviewerModel", "targetId", "problemType", "explanation", "response", "responseReason"))
-                row.put(key, opinion.get(key));
+            for (String key : List.of("authorId", "reviewerMemberId", "reviewerModel", "targetId", "problemType", "explanation", "response", "responseReason", "kept"))
+                if (opinion.containsKey(key)) row.put(key, opinion.get(key));
             copySource(opinion, row);
             for (String key : REPLY_FIELDS) row.put(key, item.get(key));
             if ("事实口径".equals(item.getString("disputeType"))) sourceChecks.add(row);
@@ -304,7 +322,7 @@ final class CruxPeerDiscussion {
                 row.put("responseReason", replied == null ? null : replied.get("reason"));
                 row.put("changes", influence == null ? null : influence.get("changes"));
                 row.put("influenceText", influence == null ? null : influence.get("text"));
-                if ("坚持".equals(stance)) {
+                if (response != null && replyStances(response).contains(stance)) {
                     JSONObject reply = reviewerReply(view.getPeerReplies(), opinion);
                     // Old completed meetings have no reply checkpoint and retain their original meaning.
                     if (reply != null) {
@@ -319,8 +337,11 @@ final class CruxPeerDiscussion {
                 }
                 view.getCritiqueLedger().add(row);
                 String target = opinion.getString("targetId");
-                String category = "撤回".equals(row.getString("reply")) ? "经审查成立"
-                        : "坚持".equals(stance) ? "最终分歧" : "未回应".equals(stance) ? "未回应" : "经审查修正";
+                // A withdrawn partial concession means the kept part stands: the target was still revised.
+                String reply = row.getString("reply");
+                String category = "撤回".equals(reply) ? ("部分承认".equals(stance) ? "经审查修正" : "经审查成立")
+                        : "坚持".equals(stance) || ("部分承认".equals(stance) && "仍坚持".equals(reply)) ? "最终分歧"
+                        : "未回应".equals(stance) ? "未回应" : "经审查修正";
                 if (CLASSES.indexOf(category) > CLASSES.indexOf(classes.get(target))) classes.put(target, category);
             }
         }

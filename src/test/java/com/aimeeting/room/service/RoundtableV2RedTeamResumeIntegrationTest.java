@@ -24,7 +24,8 @@ class RoundtableV2RedTeamResumeIntegrationTest extends CruxSlice2dFixture {
                 ? redRaw(id).replace(block(redRaw(id), "红队 " + CENTER), "") : redStage(call);
         List<AiMeetingV2Record> initial = new ArrayList<>(records.selectByMeetingId(id));
         startAndRun(id);
-        assertEquals(1, captured(id, pauseStage).size());
+        // Three red-team replies since partly accepted critiques are answered too (2026-12-07).
+        assertEquals(REPLY.equals(pauseStage) ? 3 : 1, captured(id, pauseStage).size());
         JSONObject expected = apiView(id);
         List<String> expectedCalls = signatures(v2.modelCalls(id, null, null));
         records.deleteByMeetingId(id);

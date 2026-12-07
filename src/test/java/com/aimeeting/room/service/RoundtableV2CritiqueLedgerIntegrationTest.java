@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RoundtableV2CritiqueLedgerIntegrationTest extends CruxSlice2bFixture {
+    private static final List<String> NOT_FULLY_ACCEPTED = CruxSlice2cFixture.NOT_FULLY_ACCEPTED;
     @Test
     void ledgerPreservesEachCritiqueAndItsResponseAndCountsOverlappingImpactsOnlyOnce() throws Exception {
         long id = meeting(3);
@@ -62,12 +63,18 @@ class RoundtableV2CritiqueLedgerIntegrationTest extends CruxSlice2bFixture {
             assertTrue(duplicate.getString("influenceText").contains("【影响 "));
         }
         assertEquals(15, section(id, "targetClasses").size());
+        // The fixture's reviewers always reply 仍坚持, and since 2026-12-07 a partial concession is replied to as well,
+        // so a target with an insisted or partly accepted critique ends disputed; one only conceded was revised.
         for (int author = 1; author <= 3; author++) for (String suffix : List.of("O", "D1", "D2", "D3", "D4")) {
-            String expected = "经审查成立";
-            if ((author == 2 && suffix.equals("D3")) || (author == 3 && List.of("O", "D1", "D2").contains(suffix))) expected = "经审查修正";
-            if (author == 3 && suffix.equals("D3")) expected = "最终分歧";
+            final int owner = author;
+            List<String> stances = issues.stream().filter(i -> i.author == owner && i.suffix.equals(suffix))
+                    .map(i -> i.response).collect(Collectors.toList());
+            String expected = stances.stream().anyMatch(NOT_FULLY_ACCEPTED::contains) ? "最终分歧"
+                    : stances.contains("承认") ? "经审查修正" : "经审查成立";
             assertEquals(expected, targetClass(id, author, suffix).getString("classification"), target(id, author, suffix));
         }
+        assertEquals("最终分歧", targetClass(id, 3, "D3").getString("classification"), "the insisted replay critique");
+        assertTrue(issues.stream().anyMatch(i -> "部分承认".equals(i.response)), "the replay has a partial concession");
         assertConcluded(id);
     }
 

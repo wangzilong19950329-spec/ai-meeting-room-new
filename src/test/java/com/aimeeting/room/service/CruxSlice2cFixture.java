@@ -33,6 +33,8 @@ abstract class CruxSlice2cFixture extends CruxSlice2bFixture {
     static final String FORECAST = "仍坚持\n理由：F-1界定起点，但我对同期宽松幅度的判断与作者不同。\n分歧类型：预测\n可观察量："
             + OBSERVABLE + "\n我的预测：" + PREDICTION + "\n判定数据：" + RESOLVING;
     static final Pattern REPLY_ITEM = Pattern.compile("(?m)^答复 (\\d+)（(M\\d+-(?:O|D\\d+))）[ \\t]*\\r?\\n");
+    /** User request 2026-12-05: a partly accepted critique goes back to its reviewer like an insisted one. */
+    static final List<String> NOT_FULLY_ACCEPTED = List.of("坚持", "部分承认");
     final Map<Issue, String> replyBodies = new LinkedHashMap<>();
 
     @BeforeEach
@@ -75,9 +77,9 @@ abstract class CruxSlice2cFixture extends CruxSlice2bFixture {
         while (headings.find()) {
             String target = headings.group(2);
             List<Issue> matching = issues.stream().filter(i -> i.reviewer == reviewer(call)
-                    && target(call.meetingId, i.author, i.suffix).equals(target) && "坚持".equals(i.response))
+                    && target(call.meetingId, i.author, i.suffix).equals(target) && NOT_FULLY_ACCEPTED.contains(i.response))
                     .collect(Collectors.toList());
-            assertEquals(1, matching.size(), "reply items identify only this reviewer's insisted critique: " + target);
+            assertEquals(1, matching.size(), "reply items identify only this reviewer's insisted or partly accepted critique: " + target);
             result.add(new ReplyItem(Integer.parseInt(headings.group(1)), matching.get(0)));
         }
         assertFalse(result.isEmpty(), "reply input uses 答复 n（target） labels");

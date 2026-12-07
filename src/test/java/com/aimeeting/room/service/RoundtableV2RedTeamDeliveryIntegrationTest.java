@@ -50,7 +50,8 @@ class RoundtableV2RedTeamDeliveryIntegrationTest extends CruxSlice2dFixture {
         assertEquals(8, section(id, "critiqueLedger").size(), "two outcome critiques per author plus two shared targets");
         assertEquals(3, captured(id, RESPONSE).size());
         assertEquals(3, captured(id, ESTIMATE).size());
-        assertEquals(1, captured(id, REPLY).size());
+        // Since 2026-12-07 each author's partly accepted CENTER critique also goes back to the red team: one reply per author.
+        assertEquals(3, captured(id, REPLY).size());
         for (Call response : captured(id, RESPONSE)) {
             assertFalse(response.prompt.contains(RED_MODEL));
             assertFalse(response.prompt.contains("红队"));
@@ -79,7 +80,8 @@ class RoundtableV2RedTeamDeliveryIntegrationTest extends CruxSlice2dFixture {
                 assertNotNull(row.getJSONObject("changes"));
                 for (String bin : BINS) assertEquals(0, row.getJSONObject("changes").getDoubleValue(bin));
                 assertNotNull(row.getString("influenceText"));
-                assertNull(row.get("reply"));
+                if ("部分承认".equals(issue.response)) assertEquals("撤回", row.getString("reply"), "the kept part stands");
+                else assertNull(row.get("reply"));
             }
         }
         for (int a = 1; a <= 3; a++) {
@@ -89,18 +91,20 @@ class RoundtableV2RedTeamDeliveryIntegrationTest extends CruxSlice2dFixture {
         assertEquals("经审查修正", targetClass(id, 1, "D1").getString("classification"));
         assertEquals("最终分歧", targetClass(id, 3, "D1").getString("classification"));
         assertEquals("经审查成立", targetClass(id, 2, "D1").getString("classification"));
-        Call reply = captured(id, REPLY).get(0);
-        assertNull(reply.memberId);
-        assertEquals(RED_MODEL, reply.model);
-        assertTrue(reply.system.contains("红队审查员"));
-        assertTrue(reply.system.contains("不是议员"));
+        for (Call any : captured(id, REPLY)) {
+            assertNull(any.memberId);
+            assertEquals(RED_MODEL, any.model);
+            assertTrue(any.system.contains("红队审查员"));
+            assertTrue(any.system.contains("不是议员"));
+        }
         Issue insisted = redBlocks.keySet().stream().filter(i -> i.response.equals("坚持")).findFirst().orElseThrow();
+        Call reply = captured(id, REPLY).stream().filter(c -> c.prompt.contains(insisted.explanation)).findFirst().orElseThrow();
         assertTrue(reply.prompt.contains(insisted.explanation));
         assertTrue(reply.prompt.contains(insisted.reason));
         assertTrue(reply.prompt.contains(record(id, "ANSWER", member(id, 3)).getString("rawText")));
         assertFalse(reply.prompt.contains("F-901"), "red-team reply uses the same shared facts as its review");
         assertFalse(reply.prompt.contains("作者丙的私有线索"));
-        assertTrue(reply.prompt.contains("答复 1（" + target(id, 3, "D1") + "）"));
+        assertTrue(java.util.regex.Pattern.compile("答复 \\d+（" + target(id, 3, "D1") + "）").matcher(reply.prompt).find());
         JSONArray cruxes = section(id, "cruxes");
         assertEquals(1, cruxes.size());
         JSONObject crux = cruxes.getJSONObject(0);

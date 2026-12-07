@@ -18,7 +18,7 @@ import static org.mockito.Mockito.*;
 
 class RoundtableV2PeerReplyIntegrationTest extends CruxSlice2cFixture {
     @Test
-    void repliesGroupOnlyOwnInsistedItemsByReviewerAndAuthorWithOriginalAnswerAndVisibleFacts() throws Exception {
+    void repliesGroupOwnInsistedAndPartlyAcceptedItemsByReviewerAndAuthorWithOriginalAnswerAndVisibleFacts() throws Exception {
         long id = meeting(3, EXTERNAL);
         insist(1, 3, "D1", FORECAST);
         insist(1, 3, "D3", WITHDRAW);
@@ -49,13 +49,16 @@ class RoundtableV2PeerReplyIntegrationTest extends CruxSlice2cFixture {
         for (Call call : replies) {
             List<ReplyItem> items = replyItems(call);
             List<Issue> expected = issues.stream().filter(i -> i.author == author(call) && i.reviewer == reviewer(call)
-                    && "坚持".equals(i.response)).collect(Collectors.toList());
+                    && NOT_FULLY_ACCEPTED.contains(i.response)).collect(Collectors.toList());
             assertEquals(Set.copyOf(expected), items.stream().map(i -> i.issue).collect(Collectors.toSet()));
             for (Issue issue : expected) {
                 assertTrue(call.prompt.contains(issue.explanation), "original critique is intact");
                 assertTrue(call.prompt.contains(issue.reason), "author's response reason is intact");
-                assertTrue(call.prompt.contains("坚持"));
+                assertTrue(call.prompt.contains("作者回应：" + issue.response));
+                if (issue.kept != null) assertTrue(call.prompt.contains("作者保留：" + issue.kept), "the retained part is shown");
             }
+            if (author(call) == 3 && reviewer(call) == 2) assertEquals(2, items.size(), "the partly accepted O joins D2");
+            assertTrue(call.prompt.contains("作者部分承认时，只判断作者保留的部分"), "wording validated on meeting 108");
             for (Issue issue : issues) if (!expected.contains(issue)) assertFalse(call.prompt.contains(issue.explanation));
             assertTrue(call.prompt.contains(record(id, "ANSWER", member(id, author(call))).getString("rawText")));
             if (author(call) == 3) {
@@ -93,8 +96,8 @@ class RoundtableV2PeerReplyIntegrationTest extends CruxSlice2cFixture {
     }
 
     @ParameterizedTest(name = "no reply for {0}")
-    @ValueSource(strings = {"没意见", "承认", "部分承认", "回应失败"})
-    void noReviewerCallForCleanAcceptedPartiallyAcceptedOrUnansweredItems(String stance) throws Exception {
+    @ValueSource(strings = {"没意见", "承认", "回应失败"})
+    void noReviewerCallForCleanFullyAcceptedOrUnansweredItems(String stance) throws Exception {
         long id = meeting(3);
         if (!stance.equals("没意见")) opinion(1, 3, "D1", stance.equals("回应失败") ? "坚持" : stance, REASONING);
         if (stance.equals("回应失败")) {
@@ -113,6 +116,40 @@ class RoundtableV2PeerReplyIntegrationTest extends CruxSlice2cFixture {
         assertEquals(stance.equals("没意见") ? 0 : 1, captured(id, ESTIMATE).size());
         if (!stance.equals("没意见")) assertNull(section(id, "critiqueLedger").getJSONObject(0).get("reply"));
         assertConcluded(id);
+    }
+
+    /**
+     * User request 2026-12-05: the reviewer answers the part the author kept. 撤回 means the kept part stands, so the
+     * target was revised; 仍坚持 leaves the kept part disputed and a factual dispute goes to the source check.
+     */
+    @Test
+    void aPartlyAcceptedCritiqueIsAnsweredOnItsRetainedPartAndClassifiedByTheReply() throws Exception {
+        long id = meeting(3);
+        Issue stands = opinion(1, 3, "D1", "部分承认", WITHDRAW);
+        Issue disputed = opinion(2, 3, "D2", "部分承认", FACTUAL);
+        startAndRun(id);
+        assertEquals(2, captured(id, REPLY).size());
+        assertEquals(List.of("坚持", "部分承认"),
+                record(id, "PEER_RESPONSE", member(id, 3)).getJSONArray("replyStances").toJavaList(String.class));
+        JSONObject standsRow = ledgerRow(id, stands);
+        assertEquals("部分承认", standsRow.getString("response"));
+        assertEquals(stands.kept, standsRow.getString("kept"));
+        assertEquals("撤回", standsRow.getString("reply"));
+        JSONObject disputedRow = ledgerRow(id, disputed);
+        assertEquals("仍坚持", disputedRow.getString("reply"));
+        assertEquals("事实口径", disputedRow.getString("disputeType"));
+        assertEquals("经审查修正", targetClass(id, target(id, 3, "D1")));
+        assertEquals("最终分歧", targetClass(id, target(id, 3, "D2")));
+        JSONArray checks = section(id, "sourceChecks");
+        assertEquals(1, checks.size());
+        assertEquals("部分承认", checks.getJSONObject(0).getString("response"));
+        assertEquals(disputed.kept, checks.getJSONObject(0).getString("kept"));
+        assertConcluded(id);
+    }
+
+    private String targetClass(long id, String target) throws Exception {
+        return section(id, "targetClasses").stream().map(x -> (JSONObject) x)
+                .filter(x -> target.equals(x.getString("targetId"))).findFirst().orElseThrow().getString("classification");
     }
 
     @ParameterizedTest(name = "reply independent of re-estimate parse failure={0}")

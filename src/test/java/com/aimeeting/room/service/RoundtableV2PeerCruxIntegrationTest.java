@@ -98,7 +98,8 @@ class RoundtableV2PeerCruxIntegrationTest extends CruxSlice2cFixture {
     }
 
     @ParameterizedTest(name = "classification: first reply {0}, other response {1} / reply {2} => {3}")
-    @CsvSource({"撤回,坚持,撤回,经审查成立", "撤回,承认,不调用,经审查修正", "撤回,部分承认,不调用,经审查修正",
+    @CsvSource({"撤回,坚持,撤回,经审查成立", "撤回,承认,不调用,经审查修正", "撤回,部分承认,撤回,经审查修正",
+            "撤回,部分承认,仍坚持,最终分歧",
             "仍坚持,承认,不调用,最终分歧", "撤回,坚持,仍坚持,最终分歧", "未答复,承认,不调用,最终分歧",
             "撤回,坚持,未答复,最终分歧"})
     void classUsesAllActiveCritiquesAndDoesNotLetWithdrawalEraseOtherReviewers(String first, String response, String second, String category) throws Exception {
@@ -118,7 +119,7 @@ class RoundtableV2PeerCruxIntegrationTest extends CruxSlice2cFixture {
         assertEquals(second.equals("不调用") ? null : second, ledgerRow(id, b).getString("reply"));
         assertEquals(category, targetClass(id, 3, "D3").getString("classification"));
         assertEquals(2, section(id, "critiqueLedger").size(), "withdrawal preserves historical critique and response");
-        assertEquals(1 + (response.equals("坚持") ? 1 : 0), captured(id, REPLY).size());
+        assertEquals(1 + (NOT_FULLY_ACCEPTED.contains(response) ? 1 : 0), captured(id, REPLY).size());
         assertTrue(section(id, "cruxes").isEmpty());
         assertTrue(section(id, "sourceChecks").isEmpty());
         assertConcluded(id);
