@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit;
 public class HttpOfficialSeriesSource implements OfficialSeriesSource {
 
     /** These are public data APIs; the client names itself honestly instead of posing as a browser. */
-    static final String USER_AGENT = "ai-meeting-room/1.0 (research data client)";
+    static final String USER_AGENT = com.aimeeting.room.service.HttpIdentity.USER_AGENT;
 
     /** The CFTC's three futures-only Commitments of Traders report types and their dataset ids on publicreporting.cftc.gov. */
     private static final java.util.Map<String, String> CFTC_DATASETS = java.util.Map.of(

@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
  */
 public class TencentQuoteSource implements QuoteSource {
 
-    static final String USER_AGENT = "ai-meeting-room/1.0 (research data client)";
+    static final String USER_AGENT = com.aimeeting.room.service.HttpIdentity.USER_AGENT;
     private static final Set<String> MARKETS = Set.of("sh", "sz", "bj", "hk");
     private static final String[] PRICE_FIELDS = {"open", "close", "high", "low"};
     private static final int BARS = 1500;

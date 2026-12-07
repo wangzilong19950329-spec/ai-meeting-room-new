@@ -43,6 +43,28 @@ class SourceDocumentFetcherTest {
         assertFalse(text.contains("脚本内容"), text);
     }
 
+    /** User decision 2026-12-07: requests name the program honestly instead of passing as a Chrome browser. */
+    @Test
+    void theFetcherIdentifiesItselfAsThisProgramNotABrowser() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<String> agent = new java.util.concurrent.atomic.AtomicReference<>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        byte[] body = ("<p>" + FILLER + "</p>").getBytes(StandardCharsets.UTF_8);
+        server.createContext("/page", exchange -> {
+            agent.set(exchange.getRequestHeaders().getFirst("User-Agent"));
+            exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
+            exchange.sendResponseHeaders(200, body.length);
+            try (OutputStream out = exchange.getResponseBody()) {
+                out.write(body);
+            }
+        });
+        server.start();
+
+        new SourceDocumentFetcher().fetchText("http://127.0.0.1:" + server.getAddress().getPort() + "/page");
+
+        assertEquals(HttpIdentity.USER_AGENT, agent.get());
+        assertFalse(agent.get().contains("Mozilla"), agent.get());
+    }
+
     @Test
     void aPdfIsReadAsItsText() throws Exception {
         int port = serve("/doc.pdf", "application/pdf", pdf("Customer management revenue decreased by 7% year-over-year. "

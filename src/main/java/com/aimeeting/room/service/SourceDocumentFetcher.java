@@ -30,8 +30,6 @@ import java.util.function.Supplier;
 @Slf4j
 @Component
 public class SourceDocumentFetcher {
-    private static final String USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/128.0 Safari/537.36";
     private static final int MAX_BYTES = 20 * 1024 * 1024;
     private static final int MIN_TEXT = 200;
     private static final ThreadLocal<FetchPolicy> POLICY = new ThreadLocal<>();
@@ -57,7 +55,7 @@ public class SourceDocumentFetcher {
 
     public String fetchText(String url) {
         Request request = new Request.Builder().url(url)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", HttpIdentity.USER_AGENT)
                 .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
                 .build();
         try (Response response = fetch(request, POLICY.get())) {

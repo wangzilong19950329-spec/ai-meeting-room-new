@@ -830,7 +830,7 @@ public class EastmoneyMarketDataService {
         return new Request.Builder()
                 .url(url)
                 .header("Accept", "application/json,text/plain,*/*")
-                .header("User-Agent", "Mozilla/5.0")
+                .header("User-Agent", HttpIdentity.USER_AGENT)
                 .header("Referer", "https://quote.eastmoney.com/")
                 .get()
                 .build();
