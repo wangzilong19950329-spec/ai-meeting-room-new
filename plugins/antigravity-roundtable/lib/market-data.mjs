@@ -1,10 +1,12 @@
-// Daily bars from Tencent's quote interface (web.ifzq.gtimg.cn), ported from the Java
+// Daily bars from Tencent's quote interface (ifzq.gtimg.cn), ported from the Java
 // EastmoneyMarketDataService.fetchTencentKlines, and stock-code normalisation from StockMeetingDomain.
 // Tencent is an unofficial interface with no published documentation; Eastmoney's daily kline drops requests that
 // name this program honestly, so Tencent is the source (user decision 2026-12-10). A failed or malformed series is
 // reported and the caller stops; nothing is filled in.
 
-const TENCENT_KLINE_URL = 'https://web.ifzq.gtimg.cn/appstock/app/fqkline/get';
+// Since 2026-12-10 Tencent's WAF refuses this path on web.ifzq.gtimg.cn (HTTP 501, also for a browser) while
+// ifzq.gtimg.cn serves the same interface with identical bars; the user chose to switch (2026-12-10).
+const TENCENT_KLINE_URL = 'https://ifzq.gtimg.cn/appstock/app/fqkline/get';
 export const USER_AGENT = 'roundtable-plugin/0.1 (research data client)';
 const MARKETS = new Set(['sh', 'sz', 'bj']);
 const TENCENT_MARKETS = new Set(['sh', 'sz', 'hk']);

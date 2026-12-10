@@ -20,7 +20,7 @@ function fakeTencent({ instrument, dates, series = 'qfqday', cap = 640 }) {
   const calls = [];
   const fetchImpl = async (url, init) => {
     const u = new URL(url);
-    calls.push({ param: u.searchParams.get('param'), ua: init?.headers?.['User-Agent'] });
+    calls.push({ endpoint: u.origin + u.pathname, param: u.searchParams.get('param'), ua: init?.headers?.['User-Agent'] });
     const [, , , end, count] = u.searchParams.get('param').split(',');
     const upto = end ? dates.filter(d => d <= end) : dates;
     const served = upto.slice(-Math.min(Number(count), cap));
@@ -52,6 +52,9 @@ test('A shares: forward-adjusted pages fill the window, oldest first, no repeats
   assert.deepEqual(got.bars.at(-1), { date: '2026-12-04', open: priceOf('2026-12-04'), close: priceOf('2026-12-04'), high: '11.000', low: '9.000', volume: '1000' });
   assert.deepEqual(calls.map(c => c.param), ['sh600519,day,,,1300,qfq', `sh600519,day,,${minus1(dates.at(-640))},660,qfq`, `sh600519,day,,${minus1(dates.at(-1280))},30,qfq`]);
   assert.ok(calls.every(c => c.ua === USER_AGENT) && !/Mozilla/.test(USER_AGENT));
+  // Tencent's WAF has refused web.ifzq.gtimg.cn's fqkline path since 2026-12-10; the same interface on
+  // ifzq.gtimg.cn served identical bars (user decision to switch, 2026-12-10).
+  assert.ok(calls.every(c => c.endpoint === 'https://ifzq.gtimg.cn/appstock/app/fqkline/get'), JSON.stringify(calls.map(c => c.endpoint)));
 });
 
 test('Hong Kong: Tencent serves only unadjusted bars, said so in the source', async () => {

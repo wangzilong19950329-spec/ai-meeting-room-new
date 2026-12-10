@@ -45,7 +45,11 @@ class EastmoneyDailyKlineFallbackTest {
         assertEquals("2026-12-04", bars.get(1).get("date"));
         assertEquals(83.75, ((Number) bars.get(1).get("close")).doubleValue(), 1e-9);
         assertEquals("none", bars.get(1).get("adjustment"), "Tencent serves Hong Kong bars unadjusted");
-        assertTrue(seen.stream().anyMatch(r -> r.url().host().equals("web.ifzq.gtimg.cn")));
+        // Tencent's WAF has refused web.ifzq.gtimg.cn's fqkline path since 2026-12-10; the same interface on
+        // ifzq.gtimg.cn served identical bars (user decision to switch, 2026-12-10).
+        assertTrue(seen.stream().anyMatch(r -> r.url().host().equals("ifzq.gtimg.cn")
+                && r.url().encodedPath().equals("/appstock/app/fqkline/get")));
+        assertTrue(seen.stream().noneMatch(r -> r.url().host().equals("web.ifzq.gtimg.cn")));
     }
 
     @Test

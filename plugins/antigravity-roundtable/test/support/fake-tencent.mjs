@@ -3,7 +3,8 @@
 //   FAKE_TENCENT_BARS  number of trading days the fake has (default 1400), ending FAKE_TENCENT_END (default 2026-12-04)
 //   FAKE_TENCENT_MODE  "ok" (default) or "http503"
 // A-share instruments are served under qfqday, Hong Kong under day, at most 640 bars per request ending at the
-// requested date, like the real service.
+// requested date, like the real service. Like the real service since 2026-12-10, only ifzq.gtimg.cn answers; the
+// fqkline path on web.ifzq.gtimg.cn gets Tencent's WAF refusal (HTTP 501).
 const count = Number(process.env.FAKE_TENCENT_BARS || 1400);
 const end = process.env.FAKE_TENCENT_END || '2026-12-04';
 const mode = process.env.FAKE_TENCENT_MODE || 'ok';
@@ -26,7 +27,9 @@ export function fakeRows(dates) {
 const all = fakeRows(fakeDates());
 globalThis.fetch = async url => {
   if (mode === 'http503') return new Response('busy', { status: 503 });
-  const param = new URL(url).searchParams.get('param');
+  const u = new URL(url);
+  if (u.host !== 'ifzq.gtimg.cn') return new Response('<html>waf 501</html>', { status: 501 });
+  const param = u.searchParams.get('param');
   const [instrument, , , upto, n] = param.split(',');
   const rows = (upto ? all.filter(r => r[0] <= upto) : all).slice(-Math.min(Number(n), 640));
   const series = instrument.startsWith('hk') ? 'day' : 'qfqday';

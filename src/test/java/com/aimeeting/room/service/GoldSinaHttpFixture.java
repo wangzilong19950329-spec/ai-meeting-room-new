@@ -70,7 +70,7 @@ abstract class GoldSinaHttpFixture {
                         request.url().encodedPath());
                 assertEquals("XAU", request.url().queryParameter("symbol"));
                 break;
-            case "web.ifzq.gtimg.cn":
+            case "ifzq.gtimg.cn": // web.ifzq.gtimg.cn's fqkline path is refused by Tencent's WAF since 2026-12-10
                 source = TENCENT;
                 assertEquals("/appstock/app/fqkline/get", request.url().encodedPath());
                 break;

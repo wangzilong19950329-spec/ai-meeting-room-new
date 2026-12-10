@@ -47,7 +47,9 @@ public class EastmoneyMarketDataService {
     private static final String SINA_JSONP_GUARD = "/*<script>location.href='//sina.com';</script>*/";
     private static final Pattern SINA_GOLD_JSONP = Pattern.compile(
             "var\\s+x\\s*=\\s*\\(\\s*(\\[.*\\])\\s*\\)\\s*;", Pattern.DOTALL);
-    private static final String TENCENT_KLINE_URL = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get";
+    // Since 2026-12-10 Tencent's WAF refuses this path on web.ifzq.gtimg.cn (HTTP 501, also for a browser) while
+    // ifzq.gtimg.cn serves the same interface with identical bars; the user chose to switch (2026-12-10).
+    private static final String TENCENT_KLINE_URL = "https://ifzq.gtimg.cn/appstock/app/fqkline/get";
     private static final String STOCK_DETAIL_URL = "https://push2.eastmoney.com/api/qt/stock/get";
     private static final String TRENDS_URL = "https://push2his.eastmoney.com/api/qt/stock/trends2/get";
     private static final String INTRADAY_FLOW_URL = "https://push2.eastmoney.com/api/qt/stock/fflow/kline/get";

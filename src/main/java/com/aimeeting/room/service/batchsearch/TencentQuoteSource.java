@@ -82,7 +82,8 @@ public class TencentQuoteSource implements QuoteSource {
     @Override
     public DailySeries daily(String market, String code) {
         String key = code(market, code);
-        HttpUrl url = HttpUrl.parse("https://web.ifzq.gtimg.cn/appstock/app/fqkline/get").newBuilder()
+        // web.ifzq.gtimg.cn's fqkline path is refused by Tencent's WAF since 2026-12-10; ifzq.gtimg.cn serves the same bars.
+        HttpUrl url = HttpUrl.parse("https://ifzq.gtimg.cn/appstock/app/fqkline/get").newBuilder()
                 .addQueryParameter("param", key + ",day,,," + BARS + ",qfq")
                 .build();
         Request request = new Request.Builder().url(url).header("User-Agent", USER_AGENT).get().build();
