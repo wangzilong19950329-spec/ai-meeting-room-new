@@ -129,6 +129,11 @@ test('a whole meeting on simulated members, from opening to a report on its own 
     assert.deepEqual({ topic: card.topic, horizon: card.horizon, asOf: card.asOf },
       { topic: TOPIC, horizon: `未来20个交易日（自${outcome.baseDate}收盘起）`, asOf: today });
     for (const o of outcome.options) assert.ok(opened.text.includes(o.label), 'the opening reply shows the intervals');
+    // Antigravity opens a plugin's side pane only from a sidecar:// link in chat (its ui-plugin-navigation skill), so
+    // the opening reply hands the coordinator that link for the pane's AUX_PANE view.
+    const plugin = readJson(join(ROOT, 'plugin.json')).name;
+    const view = readJson(join(ROOT, 'sidecars/meeting_pane/sidecar.json')).ui_config.views.find(v => v.entrypoint === 'SIDECAR_UI_ENTRYPOINT_AUX_PANE');
+    assert.ok(opened.text.includes(`](sidecar://${plugin}/meeting_pane${view.path})`), 'the opening reply carries the pane link');
 
     // Blind answers: each member's brief is the Java-format brief built from this meeting's card and facts.
     let s = await server.step();

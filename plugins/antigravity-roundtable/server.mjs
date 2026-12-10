@@ -15,6 +15,9 @@ import { VOLATILITY_WINDOW } from './lib/price-outcome.mjs';
 import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS, SEAT_TIERS } from './lib/meeting-config.mjs';
 
 const MEETINGS = join(STATE, 'meetings');
+// Antigravity opens a plugin's side pane only from a sidecar:// link in chat; a plugin sidecar's id is
+// <plugin name>/<sidecar folder>, and the pane's AUX_PANE view is at "/" (sidecars/meeting_pane/sidecar.json).
+const PANE_LINK = `[圆桌会议面板](sidecar://${JSON.parse(readFileSync(new URL('./plugin.json', import.meta.url), 'utf8')).name}/meeting_pane/)`;
 const currentFile = join(STATE, 'current.json');
 const currentId = () => (existsSync(currentFile) ? JSON.parse(readFileSync(currentFile, 'utf8')).id : null);
 const dirOf = id => join(MEETINGS, id);
@@ -186,7 +189,8 @@ async function startMeeting(args) {
       ...outcome.options.map(o => `  ${o.id} ${o.label}（历史上占 ${pct(outcome.historyBins[o.id])}%）`),
       `材料：程序按${got.source}日K算出 ${facts.length} 条行情事实（含历史参照），三位议员看同一份材料。`,
       `议员：${MEMBERS.map((m, i) => `${m}「${args.roles[i].name}」（${SEAT_TIERS[SEAT_AGENTS[m]]}）`).join('，')}`,
-      '把展望期换算和这些档位告诉用户，然后调用 next_step。'].join('\n') };
+      `把展望期换算和这些档位告诉用户，并把这个链接原样发给用户（点它会在右侧打开会议面板）：${PANE_LINK}`,
+      '然后调用 next_step。'].join('\n') };
   } finally { starting = false; }
 }
 
