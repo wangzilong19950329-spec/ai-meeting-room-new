@@ -6,7 +6,7 @@ let raw = ''; process.stdin.on('data', d => raw += d); process.stdin.on('end', (
   const member = !!input.conversationId && input.conversationId !== input.rootConversationId;
   const out = (decision, reason, extra = {}) => {
     log('hook-verdicts.jsonl', { tool: name, sub: args.ToolName || args.TypeName || args.action || '', conv: input.conversationId, root: input.rootConversationId,
-      model: input.modelName, member, decision, reason, args: JSON.stringify(args).slice(0, 300) });
+      model: input.modelName, member, token: args.Arguments?.token, decision, reason, args: JSON.stringify(args).slice(0, 300) });
     process.stdout.write(JSON.stringify({ decision, ...(reason ? { reason } : {}), ...extra })); process.exit(0);
   };
   if (name === 'call_mcp_tool') {

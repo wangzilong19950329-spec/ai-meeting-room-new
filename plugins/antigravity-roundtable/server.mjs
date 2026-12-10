@@ -5,14 +5,10 @@ import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sign, SIG_PREFIX, log, STATE } from './common.mjs';
 import { parseBlind } from './lib/blind-parser.mjs';
+import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS } from './lib/meeting-config.mjs';
 
 const ROOT = new URL('.', import.meta.url).pathname;
 const DATA = process.env.ROUNDTABLE_DATA || join(ROOT, 'data');
-// Seat agents take a model tier only: pro is Gemini's top tier, inherit is the model of the user's conversation.
-const SEAT_AGENTS = { 甲: 'roundtable-seat-pro', 乙: 'roundtable-seat-inherit', 丙: 'roundtable-seat-inherit' };
-const MEMBERS = ['甲', '乙', '丙'];
-const REVIEWS = { 甲: '乙', 乙: '丙', 丙: '甲' }; // reviewer -> author (ring)
-const STAGES = ['blind', 'review', 'response'];
 const stateFile = join(STATE, 'meeting.json');
 const read = f => readFileSync(join(DATA, f), 'utf8');
 

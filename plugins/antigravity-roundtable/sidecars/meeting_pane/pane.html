@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圆桌会议</title>
+<style>
+/* VOICE work: an audit sheet for one meeting, read beside a chat or full width
+   IDEA an engineering datasheet with a replay strip: every view shows the meeting as it stood at the chosen moment
+   PICTURE swimlanes (one column per member, one row per stage) with each member's distribution drawn in the cell
+   COLOUR white ground, ink #0f1530, cobalt #1240e0 leads, orange #c2410c marks disputes, returns and flags
+   TYPE system fonts only (the pane loads nothing from the network): PingFang / system-ui
+   LAYOUT wide: three lanes side by side; under 720px one lane at a time with a picker */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0a0d18);--ink:light-dark(#0f1530,#e7eaf6);--muted:light-dark(#4a5170,#a3a9c4);--line:light-dark(#dfe3f2,#262c45);--zone:light-dark(#eef2ff,#131a33);--cobalt:light-dark(#1240e0,#6f8cff);--warn:light-dark(#c2410c,#ff9a5c);--ok:light-dark(#0f7a52,#4fd1a0)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 Inter,"PingFang SC","Hiragino Sans GB",system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:var(--ink);background:var(--zone);border:1px solid var(--line);border-radius:6px;padding:5px 10px;min-height:34px;cursor:pointer}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+button.link{background:none;border:0;padding:0;min-height:0;color:var(--cobalt);font-size:13px}
+.pad{padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.strip{background:var(--cobalt);color:#fff;padding-block:14px 16px}
+.strip h1{font:600 clamp(19px,2.6vw,24px)/1.2 "Space Grotesk","PingFang SC",sans-serif;margin:0}
+.strip p{margin:4px 0 0;font-size:13px;opacity:.92}
+.replay{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);display:grid;grid-template-columns:auto auto auto minmax(0,1fr);gap:6px 8px;align-items:center;padding-block:8px}
+.replay input{width:100%;accent-color:var(--cobalt)}
+.replay .now{grid-column:1/-1;font-size:13px;color:var(--muted)}
+.replay .now b{color:var(--ink)}
+.track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding-block:12px 2px}
+.step{border-top:4px solid var(--line);padding-top:5px;font-size:13px;color:var(--muted)}
+.step b{display:block;font:600 14px/1.2 "Space Grotesk","PingFang SC",sans-serif;color:var(--ink)}
+.step.done{border-color:var(--cobalt)}
+.step.now{border-color:var(--warn)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;padding-block:12px 4px}
+main{padding-block:8px 28px}
+.guide{margin:4px 0 10px;font-size:13px;color:var(--muted)}
+h3{font:600 15px/1.3 "Space Grotesk","PingFang SC",sans-serif;margin:0}
+.lanes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 12px;align-items:start}
+.lanehead{border-bottom:2px solid var(--ink);padding-bottom:6px}
+.lanehead b{font:600 16px "PingFang SC",sans-serif}
+.lanehead small,.muted{color:var(--muted);font-size:13px}
+.rowhead{grid-column:1/-1;margin-top:10px;padding-top:8px;border-top:1px solid var(--line);color:var(--muted);font-size:13px}
+.cell{border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px}
+.cell.wait{border-style:dashed;color:var(--muted)}
+.cell p{margin:6px 0}
+.picker{display:none;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+@media(max-width:719px){.lanes{grid-template-columns:minmax(0,1fr)}.lanehead{display:none}.cell:not(.on){display:none}.picker{display:flex}}
+.chip{display:inline-block;font-size:12px;padding:0 7px;border-radius:10px;border:1px solid currentColor;white-space:nowrap;line-height:20px}
+.chip.ok{color:var(--ok)}
+.chip.warn{color:var(--warn)}
+.chip.mute{color:var(--muted)}
+.mini{display:grid;gap:3px;margin:4px 0 6px}
+.mini .r{display:grid;grid-template-columns:1.3em minmax(0,1fr) 4.6em;gap:6px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.mini .t{position:relative;height:12px;background:var(--zone);border-radius:2px}
+.mini .b{position:absolute;left:0;top:2px;bottom:2px;background:var(--cobalt);border-radius:2px}
+.mini .h{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--muted)}
+.mini .v{text-align:right;white-space:nowrap}
+.drivers{margin:6px 0 0;padding-left:1.2em;font-size:13px}
+.full{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;background:var(--zone);border-radius:6px;padding:10px;margin-top:6px;max-height:420px;overflow:auto}
+.ring{max-width:340px;margin:0 auto 6px;display:block}
+.ring text{font:600 15px "PingFang SC",sans-serif;fill:var(--ink)}
+.ring .lbl{font:500 13px "PingFang SC",sans-serif}
+.card{border:1px solid var(--line);border-left:4px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:10px}
+.card.bad{border-left-color:var(--warn)}
+.steps{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:8px}
+.steps .who{font-size:13px;font-weight:600}
+.steps .sub{font-size:12px;color:var(--muted);font-weight:400}
+.clamp{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-wrap;font-size:13px;margin:2px 0}
+.res{display:grid;gap:2px}
+.res .r{display:grid;grid-template-columns:7.6em minmax(0,1fr) 3.4em;gap:8px;align-items:center;padding-top:6px}
+.res .lab{font-size:13px}
+.res .val{font:600 15px "Space Grotesk",sans-serif;text-align:right;font-variant-numeric:tabular-nums}
+.res .t{position:relative;height:26px;background:var(--zone);border-radius:3px}
+.res .b{position:absolute;left:0;top:7px;height:12px;background:var(--cobalt);border-radius:2px}
+.res .bl{position:absolute;top:3px;height:20px;width:0;border-left:2px dashed var(--ink)}
+.res .h{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--muted)}
+.res .who{grid-column:2/-1;font-size:13px;color:var(--muted);font-variant-numeric:tabular-nums}
+.key{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:12px;color:var(--muted)}
+.finding{font-size:15px;margin:2px 0 10px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:6px 5px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+.facts{display:grid;gap:6px}
+.fact{display:grid;grid-template-columns:3.6em minmax(0,1fr);gap:2px 10px;border-bottom:1px solid var(--line);padding-block:6px;font-size:13px}
+.fact .id{font:600 13px "Space Grotesk",sans-serif}
+.fact .id.L{color:var(--warn)}
+.fact .id.G{color:var(--muted)}
+.fact .tx{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;cursor:pointer}
+.fact .tx.open{display:block}
+.fact .meta{grid-column:2;color:var(--muted);font-size:12px}
+.flag{border-left:4px solid var(--warn);padding:6px 10px;margin-bottom:8px;font-size:14px;background:color-mix(in srgb,var(--warn) 6%,transparent)}
+.flag b{font-size:13px}
+.foot{font-size:12px;color:var(--muted);padding-block:0 24px}
+</style>
+</head>
+<body>
+<div class="strip pad"><h1 id="title">圆桌会议</h1><p id="meta">读取会议记录…</p></div>
+<div class="replay pad">
+  <button id="prev" aria-label="上一步">‹</button>
+  <button id="play">播放</button>
+  <button id="next" aria-label="下一步">›</button>
+  <input type="range" id="cursor" min="0" max="0" value="0" aria-label="回放位置">
+  <div class="now" id="now"></div>
+</div>
+<div class="track pad" id="track"></div>
+<nav class="tabs pad" id="tabs" aria-label="视图"></nav>
+<main class="pad" id="view"></main>
+<p class="foot pad" id="foot">实时读取本场会议的记录。</p>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const STAGE = {blind: '盲答', review: '审查', response: '回应'};
+const modelName = m => m.model || '模型待记录';
+let LETTERS = [];
+let D, steps = [], cursor = 0, view = 'lanes', lane = '甲', timer = null, factFilter = 'cited';
+const open = new Set();
+
+const role = m => (m.role.match(/「([^」]+)」/) || [])[1] || m.m;
+const verdict = t => (t.match(/结论：\s*(没问题|有问题)/) || [])[1] || '';
+const reviewerOf = m => D.members.find(x => x.reviews === m.m);
+const authorOf = m => D.members.find(x => x.m === m.reviews);
+const after = m => m.revised || m.blind;
+const hist = () => D.outcome.historyBins ? LETTERS.map(l => D.outcome.historyBins[l] * 100) : null;
+const brief = (t, n) => { const at = t.indexOf('理由：'); const s = (at >= 0 ? t.slice(at + 3) : t).replace(/【[^】]*】/g, ' ').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+const ids = t => [...new Set(t.match(/(?<![A-Za-z0-9])[FLG]-\d+(?!\d)/g) || [])];
+const drivers = t => t.split(/(?=【驱动\s*\d+】)/).filter(b => /^【驱动/.test(b)).map(b => ({title: b.split('\n')[0].replace(/【驱动\s*(\d+)】/, '$1. ').trim(),
+  weight: +((b.match(/重要性：\s*(\d)/) || [])[1] || 0), basis: ids((b.match(/依据：([^\n]*)/) || [])[1] || '')}));
+const fmt = v => (Math.round(v * 10) / 10).toString();
+const time = at => new Date(at).toLocaleTimeString('zh-CN', {hour12: false});
+const mean = (ms, pick) => LETTERS.map((_, i) => ms.reduce((a, m) => a + pick(m)[i], 0) / ms.length);
+
+function buildSteps() {
+  const out = [], started = new Set();
+  for (const e of D.timeline) {
+    if (e.type === 'get_brief' && !started.has(e.stage)) { started.add(e.stage); out.push({at: e.at, label: e.stage === 'blind' ? '会议开始，三席各自取盲答材料' : `进入${STAGE[e.stage]}：三席各自取材料`, key: null}); }
+    if (e.type === 'submit') out.push({at: e.at, label: `${e.member}交${STAGE[e.stage]}${e.accepted ? '，收下' : '，格式不合格被退回'}`, key: e.accepted ? `${e.stage}:${e.member}` : null});
+    if (e.type === 'finalized') out.push({at: e.at, label: '报告生成', key: 'report'});
+  }
+  return out;
+}
+const known = () => new Set(steps.slice(0, cursor + 1).map(s => s.key).filter(Boolean));
+const has = (k, stage, m) => k.has(`${stage}:${m.m}`);
+function stageIndex(k) {
+  if (k.has('report')) return 4;
+  for (let i = 0; i < 3; i++) if (!D.members.every(m => has(k, Object.keys(STAGE)[i], m))) return i;
+  return 3;
+}
+
+function mini(vals, prev) {
+  const h = hist();
+  return `<div class="mini" role="img" aria-label="${esc(LETTERS.map((l, i) => `${l} ${vals[i]}%`).join('，'))}">${LETTERS.map((l, i) =>
+    `<div class="r"><span>${l}</span><span class="t"><span class="b" style="width:${vals[i] * 2}%"></span>${h ? `<span class="h" style="left:${h[i] * 2}%"></span>` : ''}</span><span class="v">${prev && prev[i] !== vals[i] ? `${prev[i]}→<b>${vals[i]}</b>` : vals[i] + '%'}</span></div>`).join('')}</div>`;
+}
+const toggle = (key, label) => `<button class="link" data-open="${esc(key)}" aria-expanded="${open.has(key)}">${open.has(key) ? '收起' : label}</button>`;
+const full = (key, text) => open.has(key) ? `<div class="full">${esc(text)}</div>` : '';
+const pending = (k, stage, m, need) => need ? `<div class="cell wait ${lane === m.m ? 'on' : ''}">${stageIndex(k) === Object.keys(STAGE).indexOf(stage) ? '作答中…' : '还没到这一步'}</div>` : '';
+
+function cell(row, m, k) {
+  const on = lane === m.m ? 'on' : '';
+  if (row === 'seat') {
+    const model = modelName(m), tier = m.tier;
+    const mine = D.facts.filter(f => f.seenBy.includes(m.m)), only = mine.filter(f => f.seenBy.length === 1);
+    const count = p => mine.filter(f => f.id[0] === p).length;
+    return `<article class="cell ${on}"><b>${esc(role(m))}</b> · <span class="muted">${esc(model)}（${tier}，插件记录）</span>
+      <p class="clamp" style="-webkit-line-clamp:3">${esc(m.role.replace(/^你是「[^」]+」，参加一场圆桌研判。/, ''))}</p>
+      <p class="muted">看到的材料：F ${count('F')} · L ${count('L')} · G ${count('G')}，其中 ${only.length} 条只有这位议员看得到</p>${toggle('prompt:' + m.m, '看完整简报')}${full('prompt:' + m.m, m.prompt)}</article>`;
+  }
+  if (row === 'blind') {
+    if (!has(k, 'blind', m)) return pending(k, 'blind', m, true);
+    const t = m.texts.blind;
+    const cited = ids(t), c = p => cited.filter(id => id[0] === p).length;
+    return `<article class="cell ${on}">${mini(m.blind)}<p>${esc(brief(t, 110))}</p><p class="muted">引用材料：F ${c('F')} · L ${c('L')} · G ${c('G')}</p>
+      <ol class="drivers">${drivers(t).map(d => `<li>${esc(d.title.replace(/^\d+\.\s*/, ''))}${d.weight ? ` <span class="muted">重要性 ${d.weight}</span>` : ''}</li>`).join('')}</ol>${toggle('blind:' + m.m, '看盲答原文')}${full('blind:' + m.m, t)}</article>`;
+  }
+  if (row === 'review') {
+    if (!has(k, 'review', m)) return pending(k, 'review', m, true);
+    const t = m.texts.review, v = verdict(t);
+    return `<article class="cell ${on}"><p>审 <b>${esc(authorOf(m).m)}</b> 的盲答：<span class="chip ${v === '有问题' ? 'warn' : 'ok'}">${esc(v)}</span></p><p>${esc(brief(t.replace(/^[\s\S]*?说明：/, ''), 110))}</p>${toggle('review:' + m.m, '看审查原文')}${full('review:' + m.m, t)}</article>`;
+  }
+  if (row === 'response') {
+    if (!has(k, 'response', m)) return pending(k, 'response', m, true);
+    const t = m.texts.response, rv = reviewerOf(m);
+    return `<article class="cell ${on}"><p>对 <b>${esc(rv.m)}</b> 的审查（${esc(verdict(rv.texts.review))}）：<span class="chip ${m.stance === '承认' ? 'ok' : 'warn'}">${esc(m.stance)}</span></p><p>${esc(brief(t, 110))}</p>${toggle('response:' + m.m, '看回应原文')}${full('response:' + m.m, t)}</article>`;
+  }
+  if (!has(k, 'response', m)) return pending(k, 'response', m, true);
+  if (m.revised) return `<article class="cell ${on}"><p>改了结果题：</p>${mini(m.revised, m.blind)}</article>`;
+  return `<article class="cell ${on}"><p>结果题没改。</p>${m.stance === '部分承认' ? '<p><span class="chip warn">部分承认但没改，见“程序提醒”</span></p>' : ''}</article>`;
+}
+
+function lanesView(k) {
+  const rows = [['seat', '席位与看到的材料'], ['blind', '盲答（互相看不到）'], ['review', '审查一位同事'], ['response', '回应收到的审查'], ['revise', '重估']];
+  return `<p class="guide">竖着读一位议员的全过程，横着比较同一步的判断。细条是该议员给各档的概率，灰线是历史参照。</p>
+    <div class="picker" role="group" aria-label="选择议员">${D.members.map(m => `<button data-lane="${m.m}" aria-pressed="${lane === m.m}">${m.m} · ${esc(role(m))}</button>`).join('')}</div>
+    <div class="lanes">${D.members.map(m => `<div class="lanehead"><b>${m.m}</b> <small>${esc(role(m))}</small><br><small>${esc(modelName(m))}</small></div>`).join('')}
+    ${rows.map(([r, label]) => `<h3 class="rowhead">${label}</h3>` + D.members.map(m => cell(r, m, k)).join('')).join('')}</div>`;
+}
+
+function ringView(k) {
+  const pos = Object.fromEntries(D.members.map((m, i) => [m.m, [[170, 34], [300, 186], [40, 186]][i]]));
+  const arrows = D.members.map(m => {
+    const a = authorOf(m), [x1, y1] = pos[m.m], [x2, y2] = pos[a.m], dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy);
+    const sx = x1 + dx / L * 26, sy = y1 + dy / L * 26, ex = x2 - dx / L * 30, ey = y2 - dy / L * 30, v = has(k, 'review', m) ? verdict(m.texts.review) : '';
+    const color = v === '有问题' ? 'var(--warn)' : v ? 'var(--ok)' : 'var(--line)';
+    const ang = Math.atan2(dy, dx), hx = ex - 9 * Math.cos(ang - .45), hy = ey - 9 * Math.sin(ang - .45), gx = ex - 9 * Math.cos(ang + .45), gy = ey - 9 * Math.sin(ang + .45);
+    const mx = (sx + ex) / 2 + (dy / L) * 16, my = (sy + ey) / 2 - (dx / L) * 16;
+    return `<path d="M${sx} ${sy}L${ex} ${ey}M${hx} ${hy}L${ex} ${ey}L${gx} ${gy}" stroke="${color}" stroke-width="2.5" fill="none"/><text class="lbl" x="${mx}" y="${my}" text-anchor="middle" fill="${color}">${v || '待审'}</text>`;
+  }).join('');
+  const nodes = Object.entries(pos).map(([n, [x, y]]) => `<circle cx="${x}" cy="${y}" r="22" fill="var(--zone)" stroke="var(--ink)" stroke-width="1.5"/><text x="${x}" y="${y + 5}" text-anchor="middle">${n}</text>`).join('');
+  return `<svg class="ring" viewBox="0 0 340 220" role="img" aria-label="互审环：箭头从审查者指向作者">${arrows}${nodes}</svg>`;
+}
+function reviewView(k) {
+  const cards = D.members.filter(m => has(k, 'review', m)).map(m => {
+    const a = authorOf(m), v = verdict(m.texts.review), resp = has(k, 'response', a);
+    const step = (no, who, sub, body) => `<li><div class="who">${no} ${who} <span class="sub">${sub}</span></div>${body}</li>`;
+    const txt = (key, t) => open.has(key) ? `<div class="full">${esc(t)}</div>` : `<p class="clamp">${esc(t)}</p>`;
+    return `<article class="card ${v === '有问题' ? 'bad' : ''}"><h3>${m.m} 审 ${a.m}：${esc(v)}</h3><ol class="steps">
+      ${step('①', '质疑', `${m.m}，${time(steps.find(s => s.key === 'review:' + m.m).at)}`, txt('rv:' + m.m, m.texts.review.replace(/^【审查[^\n]*\n?/, '')) + toggle('rv:' + m.m, '展开全文'))}
+      ${resp ? step('②', '作者回应', `${a.m}，${esc(a.stance)}`, txt('rp:' + a.m, a.texts.response.replace(/^【回应 1】[^\n]*\n?/, '')) + toggle('rp:' + a.m, '展开全文')) : step('②', '作者回应', a.m, '<p class="muted">还没回应。</p>')}
+      ${resp ? step('③', '作者重估', a.m, a.revised ? mini(a.revised, a.blind) : '<p>结果题没改。</p>') : ''}
+      ${step('④', '审查者答复', m.m, `<p class="muted">本插件目前没有这一步。完整流程里，作者“部分承认”或“坚持”时，会回到${m.m}再答复一次。</p>`)}</ol></article>`;
+  });
+  return `<p class="guide">环形互审：每人审一位同事，只看那一份盲答。</p>${ringView(k)}${cards.join('') || '<p class="muted">三份盲答收齐后才开始互审。</p>'}`;
+}
+
+function resultView(k) {
+  const done = D.members.filter(m => has(k, 'blind', m));
+  if (!done.length) return '<p class="muted">还没有收到盲答。</p>';
+  const h = hist(), useAfter = m => has(k, 'response', m) ? after(m) : m.blind;
+  const blindMean = mean(done, m => m.blind), nowMean = mean(done, useAfter);
+  const up = v => v[v.length - 2] + v[v.length - 1], changed = done.filter(m => has(k, 'response', m) && m.revised);
+  const head = done.length < 3 ? `已收 ${done.length}/3 份盲答，均值暂按已收的算。`
+    : `${esc(D.outcome.options.slice(-2).map(o => o.label).join('、'))} 两档合计：盲答 ${fmt(up(blindMean))}%，现在 ${fmt(up(nowMean))}%${h ? `，历史 ${fmt(up(h))}%` : ''}。${changed.length ? `回应后改了结果题的：${changed.map(m => m.m).join('、')}。` : '目前没人改结果题。'}`;
+  return `<p class="finding">${head}</p><div class="res">${LETTERS.map((l, i) => `<div class="r"><span class="lab">${l} ${esc(D.outcome.options[i].label)}</span><span class="t"><span class="b" style="width:${nowMean[i] * 2}%"></span><span class="bl" style="left:${blindMean[i] * 2}%"></span>${h ? `<span class="h" style="left:${h[i] * 2}%"></span>` : ''}</span><span class="val">${fmt(nowMean[i])}%</span>
+      <span class="who">${done.map(m => { const a = useAfter(m)[i]; return a !== m.blind[i] ? `${m.m} ${m.blind[i]}→${a}` : `${m.m} ${a}`; }).join('　')}${h ? `　· 历史 ${fmt(h[i])}` : ''}</span></div>`).join('')}</div>
+    <div class="key"><span>蓝条：三人现在的均值</span><span>虚线：盲答均值</span>${h ? `<span>灰线：历史参照（${D.outcome.historySampleCount} 个窗口）</span>` : ''}<span>刻度 0–50%</span></div>
+    <h3 style="margin-top:18px">逐人对照</h3><div class="scroll"><table><thead><tr><th>议员</th>${LETTERS.map(l => `<th>${l}</th>`).join('')}<th>来源</th></tr></thead><tbody>
+    ${done.map(m => `<tr><td>${m.m} 盲答</td>${m.blind.map(v => `<td>${v}</td>`).join('')}<td>${esc(modelName(m))}</td></tr>${has(k, 'response', m) && m.revised ? `<tr><td>${m.m} 回应后</td>${m.revised.map((v, i) => `<td>${v !== m.blind[i] ? `<b>${v}</b>` : v}</td>`).join('')}<td>采纳${reviewerOf(m).m}的质疑</td></tr>` : ''}`).join('')}
+    ${h ? `<tr><td>历史参照</td>${h.map(v => `<td>${fmt(v)}</td>`).join('')}<td>${esc(D.outcome.historyStartDate || '')}–${esc(D.outcome.historyEndDate || '')}</td></tr>` : ''}</tbody></table></div>`;
+}
+
+function factsView(k) {
+  const citedIn = f => Object.entries(f.citedBy).filter(([m, st]) => st.some(s => has(k, s, {m})));
+  const rows = D.facts.filter(f => factFilter === 'all' || (factFilter === 'cited' ? citedIn(f).length : factFilter === 'uncited' ? !citedIn(f).length : f.seenBy.length === 1));
+  const n = p => D.facts.filter(f => f.id[0] === p).length;
+  const filters = [['cited', '被引用'], ['uncited', '没人引用'], ['private', '只有一人看得到'], ['all', '全部']];
+  return `<p class="guide">共 ${D.facts.length} 条：F 已核实 ${n('F')}，L 低置信 ${n('L')}，G 没能核实的缺口 ${n('G')}。每位议员看到的材料不全相同。点文字展开全文。</p>
+    <div class="tabs" style="padding:0 0 8px">${filters.map(([id, l]) => `<button data-filter="${id}" aria-pressed="${factFilter === id}">${l}</button>`).join('')}</div>
+    <div class="facts">${rows.map(f => { const c = citedIn(f); return `<div class="fact"><span class="id ${f.id[0]}">${f.id}</span><span class="tx ${open.has('f:' + f.id) ? 'open' : ''}" data-open="f:${f.id}">${esc(f.text)}</span>
+      <span class="meta">${esc(f.status)} · 看得到：${f.seenBy.join('')}${c.length ? ' · 引用：' + c.map(([m, st]) => `${m}（${st.filter(s => has(k, s, {m})).map(s => STAGE[s]).join('、')}）`).join('，') : ''}</span></div>`; }).join('') || '<p class="muted">没有符合的材料。</p>'}</div>`;
+}
+
+function flags(k) {
+  const out = [];
+  for (const m of D.members) {
+    const rv = reviewerOf(m);
+    if (has(k, 'response', m) && !m.revised && (m.stance === '部分承认' || (m.stance === '承认' && verdict(rv.texts.review) === '有问题')))
+      out.push([m.m, '承认了质疑，结果题没改', `${m.m}对${rv.m}的审查回应“${m.stance}”，但没有给出新的分布。看回应理由能不能说明为什么不用改。`]);
+    for (const stage of Object.keys(STAGE)) {
+      if (!has(k, stage, m)) continue;
+      const seen = new Set(D.facts.filter(f => f.seenBy.includes(stage === 'review' ? authorOf(m).m : m.m) || f.seenBy.includes(m.m)).map(f => f.id));
+      const bad = ids(m.texts[stage]).filter(id => !seen.has(id));
+      if (bad.length) out.push([m.m, `${STAGE[stage]}引用了看不到或不存在的编号`, `${bad.join('、')}：不在这位议员（或被审作者）的材料里。`]);
+    }
+    if (has(k, 'blind', m)) for (const d of drivers(m.texts.blind))
+      if (d.weight >= 3 && d.basis.length && !d.basis.some(id => id[0] === 'F'))
+        out.push([m.m, `重要性 ${d.weight} 的驱动只靠低置信或缺口资料`, `驱动 ${d.title}。依据只有 ${d.basis.join('、')}，没有一条已核实的 F 类事实。`]);
+  }
+  return out;
+}
+function flagsView(k) {
+  const f = flags(k);
+  return `<p class="guide">程序按规则标出的地方，是提醒你去核对的信号，不是结论。</p>${f.map(([who, kind, text]) => `<div class="flag"><b>${who} · ${esc(kind)}</b><br>${esc(text)}</div>`).join('') || '<p class="muted">目前没有提醒。</p>'}`;
+}
+
+function render() {
+  const k = known(), si = stageIndex(k), s = steps[cursor];
+  $('cursor').value = cursor;
+  $('now').innerHTML = s ? `<b>${time(s.at)}</b>　${esc(s.label)}　<span>第 ${cursor + 1}/${steps.length} 步</span>` : '会议已开始，等议员取材料。';
+  $('track').innerHTML = [...Object.values(STAGE), '报告'].map((name, i) => {
+    const n = i < 3 ? D.members.filter(m => has(k, Object.keys(STAGE)[i], m)).length : (k.has('report') ? 1 : 0);
+    const cls = i < si ? 'done' : i === si ? 'now' : '';
+    return `<div class="step ${cls}"><b>${name}</b>${i < 3 ? `${n}/3` : (n ? '已生成' : '未生成')}</div>`;
+  }).join('');
+  const nf = flags(k).length;
+  const tabs = [['lanes', '泳道'], ['review', '互审'], ['result', '结果'], ['facts', `材料 ${D.facts.length}`], ['flags', `程序提醒 ${nf}`]];
+  $('tabs').innerHTML = tabs.map(([id, l]) => `<button data-tab="${id}" aria-pressed="${view === id}">${l}</button>`).join('');
+  $('view').innerHTML = {lanes: lanesView, review: reviewView, result: resultView, facts: factsView, flags: flagsView}[view](k);
+}
+
+function stop() { clearInterval(timer); timer = null; $('play').textContent = '播放'; }
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-open],[data-lane],[data-tab],[data-filter]');
+  if (b?.dataset.open) { open.has(b.dataset.open) ? open.delete(b.dataset.open) : open.add(b.dataset.open); render(); }
+  else if (b?.dataset.lane) { lane = b.dataset.lane; render(); }
+  else if (b?.dataset.tab) { view = b.dataset.tab; try { history.replaceState(null, '', '#' + view); } catch (_) {} render(); }
+  else if (b?.dataset.filter) { factFilter = b.dataset.filter; render(); }
+});
+$('cursor').addEventListener('input', e => { stop(); cursor = +e.target.value; render(); });
+$('prev').addEventListener('click', () => { stop(); cursor = Math.max(0, cursor - 1); render(); });
+$('next').addEventListener('click', () => { stop(); cursor = Math.min(steps.length - 1, cursor + 1); render(); });
+$('play').addEventListener('click', () => {
+  if (timer) return stop();
+  if (cursor >= steps.length - 1) cursor = 0;
+  $('play').textContent = '暂停';
+  timer = setInterval(() => { cursor++; render(); if (cursor >= steps.length - 1) stop(); }, 1100);
+  render();
+});
+
+// Live: read the meeting record every few seconds. Following the latest step unless the reader moved the slider back.
+let lastJson = '';
+function load(data) {
+  const follow = !steps.length || cursor >= steps.length - 1;
+  D = data; LETTERS = D.outcome.options.map(o => o.id); steps = buildSteps();
+  const last = Math.max(0, steps.length - 1);
+  cursor = follow ? last : Math.min(cursor, last);
+  $('cursor').max = last;
+  const topic = (D.members[0].prompt.match(/议题：([^；\n]+)/) || [])[1] || '圆桌会议';
+  $('title').textContent = topic;
+  $('meta').textContent = `结果题：${D.outcome.title} · 起点收盘 ${D.outcome.baseClose} · 三席：${D.members.map(m => `${m.m} ${role(m)}`).join('，')}${D.status.done ? ' · 已出报告' : ''}`;
+  render();
+}
+function poll() {
+  fetch('data.json', {cache: 'no-store'}).then(r => r.json()).then(data => {
+    $('foot').textContent = `实时：每 3 秒读一次本场会议的记录（最近一次 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}）。拖动顶部滑块可回放到任一时刻，各视图都显示那一刻已有的内容。`;
+    if (data.empty) { if (!D) $('meta').textContent = '还没有会议。在对话里让协调者用 roundtable 插件开会后，这里会自动显示。'; return; }
+    const json = JSON.stringify(data);
+    if (json === lastJson) return;
+    lastJson = json; load(data);
+  }).catch(err => { $('meta').textContent = '读取会议记录失败：' + err.message; });
+}
+const fromHash = () => { const h = location.hash.slice(1); if (['lanes', 'review', 'result', 'facts', 'flags'].includes(h)) view = h; };
+fromHash(); window.addEventListener('hashchange', () => { fromHash(); if (D) render(); });
+poll(); setInterval(poll, 3000);
+}
+</script>
+</body>
+</html>
