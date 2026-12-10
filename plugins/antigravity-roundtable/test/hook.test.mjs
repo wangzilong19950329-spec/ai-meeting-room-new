@@ -32,7 +32,9 @@ test('members fetch briefs and submit; the coordinator cannot', () => {
 test('the coordinator runs the meeting; members cannot', () => {
   assert.equal(hook('call_mcp_tool', mcp('next_step')).decision, 'allow');
   assert.equal(hook('call_mcp_tool', mcp('finalize')).decision, 'allow');
+  assert.equal(hook('call_mcp_tool', mcp('start_meeting')).decision, 'allow');
   assert.equal(hook('call_mcp_tool', mcp('next_step'), { member: true }).decision, 'deny');
+  assert.equal(hook('call_mcp_tool', mcp('start_meeting'), { member: true }).decision, 'deny');
 });
 
 test('members cannot use other MCP servers; the coordinator is asked', () => {

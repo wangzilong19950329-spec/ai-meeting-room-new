@@ -1,33 +1,43 @@
-// Roundtable meeting server: zero-dependency MCP stdio server; the meeting state lives in files under PLUGIN_DATA.
+// Roundtable meeting server: zero-dependency MCP stdio server. Each meeting lives in its own directory under
+// PLUGIN_DATA (meetings/<id>/), current.json names the one in progress, and nothing outside that directory is read:
+// the coordinator opens a meeting with start_meeting, the program fetches the stock's daily bars and builds the
+// outcome question, the market facts and each member's brief itself.
 import { createInterface } from 'node:readline';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { sign, SIG_PREFIX, log, STATE } from './common.mjs';
-import { parseBlind } from './lib/blind-parser.mjs';
-import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS } from './lib/meeting-config.mjs';
+import { parseBlind, javaBlank } from './lib/blind-parser.mjs';
+import { blindBrief } from './lib/brief.mjs';
+import { normalizeStock, fetchDailyBars, settledBars } from './lib/market-data.mjs';
+import { buildPriceOutcome } from './lib/stock-facts.mjs';
+import { VOLATILITY_WINDOW } from './lib/price-outcome.mjs';
+import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS, SEAT_TIERS } from './lib/meeting-config.mjs';
 
-const ROOT = new URL('.', import.meta.url).pathname;
-const DATA = process.env.ROUNDTABLE_DATA || join(ROOT, 'data');
-const stateFile = join(STATE, 'meeting.json');
-const read = f => readFileSync(join(DATA, f), 'utf8');
+const MEETINGS = join(STATE, 'meetings');
+const currentFile = join(STATE, 'current.json');
+const currentId = () => (existsSync(currentFile) ? JSON.parse(readFileSync(currentFile, 'utf8')).id : null);
+const dirOf = id => join(MEETINGS, id);
+const read = (f, id = currentId()) => readFileSync(join(dirOf(id), f), 'utf8');
+const readJson = (f, id) => JSON.parse(read(f, id));
 
+/** The meeting in progress (its state), or null before the first meeting. */
 function load() {
-  if (existsSync(stateFile)) return JSON.parse(readFileSync(stateFile, 'utf8'));
-  const s = { stage: 'blind', tokens: {}, accepted: {}, attempts: {}, done: false };
-  for (const stage of STAGES) for (const m of MEMBERS) s.tokens[randomBytes(6).toString('hex')] = { stage, member: m };
-  save(s); return s;
+  const id = currentId();
+  return id ? readJson('meeting.json', id) : null;
 }
-const save = s => writeFileSync(stateFile, JSON.stringify(s, null, 1));
+const save = s => writeFileSync(join(dirOf(s.id), 'meeting.json'), JSON.stringify(s, null, 1));
+const event = (s, obj) => (s ? appendFileSync(join(dirOf(s.id), 'events.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...obj }) + '\n') : log('events.jsonl', obj));
 const tokenFor = (s, stage, member) => Object.keys(s.tokens).find(t => s.tokens[t].stage === stage && s.tokens[t].member === member);
 const key = (stage, member) => `${stage}:${member}`;
+const NO_MEETING = { text: '还没有会议：协调者先用 start_meeting 开会。', isError: true };
 
 function brief(s, stage, member) {
   const token = tokenFor(s, stage, member);
   const tail = `\n\n提交方式：完成后调用 submit 工具，token 填「${token}」，text 填你的完整作答原文。如果被退回，按退回原因修改后重新提交，直到被收下。`;
   let body;
   if (stage === 'blind') {
-    body = `你是议员「${member}」。角色设定：${read(member + '.system.txt').trim()}\n\n${read(member + '.prompt.txt')}${tail}`;
+    body = `你是议员「${member}」。角色设定：${read(member + '.system.txt', s.id).trim()}\n\n${read(member + '.prompt.txt', s.id)}${tail}`;
   } else if (stage === 'review') {
     const author = REVIEWS[member];
     body = `你是议员「${member}」，现在审查议员「${author}」的盲答。独立判断，只看下面这份答案。\n\n被审查的答案：\n${s.accepted[key('blind', author)]}\n\n`
@@ -38,7 +48,7 @@ function brief(s, stage, member) {
       + `作答格式：\n【回应 1】承认／部分承认／坚持\n理由：……${tail}`;
   }
   const sig = sign(body);
-  writeFileSync(join(STATE, `brief-${sig}.txt`), body); // measurement: lets the hook show what changed
+  writeFileSync(join(dirOf(s.id), `brief-${sig}.txt`), body); // measurement: lets the hook show what changed
   return `${body}\n${SIG_PREFIX}${sig}`;
 }
 
@@ -49,12 +59,13 @@ function launchLine(s, stage, member) {
 }
 
 function getBrief({ token, part }) {
-  const s = load(); const seat = s.tokens[token];
+  const s = load(); if (!s) return NO_MEETING;
+  const seat = s.tokens[token];
   if (!seat) return { text: '无效的席位令牌。', isError: true };
   if (seat.stage !== s.stage) return { text: `现在是「${s.stage}」阶段，这个令牌属于「${seat.stage}」阶段。`, isError: true };
   const parts = pages(brief(s, seat.stage, seat.member).split('\n' + SIG_PREFIX)[0]);
   const k = Math.min(Math.max(1, Number(part) || 1), parts.length);
-  log('events.jsonl', { type: 'get_brief', ...seat, part: k, of: parts.length });
+  event(s, { type: 'get_brief', ...seat, part: k, of: parts.length });
   const more = k < parts.length ? `\n\n【第 ${k}/${parts.length} 段，未完】接着用同一个 token、part=${k + 1} 再调用 get_brief 取下一段，全部取完再作答。` : (parts.length > 1 ? `\n\n【第 ${k}/${parts.length} 段，简报到此结束】` : '');
   return { text: parts[k - 1] + more };
 }
@@ -70,18 +81,19 @@ function pages(text) {
   out.push(cur); return out;
 }
 
-const lines = f => read(f).split('\n').map(l => l.trim()).filter(Boolean);
+const lines = (f, id) => read(f, id).split('\n').map(l => l.trim()).filter(Boolean);
 
 /** null when the work is accepted, else the reason it goes back to the member. */
-function validate(stage, member, text) {
-  if (stage === 'blind') return parseBlind(text, JSON.parse(read('outcome.json')), new Set(lines(member + '.visible.txt')), member).error;
+function validate(s, stage, member, text) {
+  if (stage === 'blind') return parseBlind(text, readJson('outcome.json', s.id), new Set(lines(member + '.visible.txt', s.id)), member).error;
   if (stage === 'review') return /【审查 结果题】\s*结论：\s*(没问题|有问题)/.test(text) && /说明：/.test(text) ? null : '缺少【审查 结果题】结论：没问题／有问题，或缺少“说明：”';
   return /【回应 1】\s*(承认|部分承认|坚持)/.test(text) && /理由：/.test(text) ? null : '缺少【回应 1】承认／部分承认／坚持，或缺少“理由：”';
 }
 
 function nextStep() {
   const s = load();
-  if (s.done) return { action: 'done', report: join(STATE, 'report.md') };
+  if (!s) return { action: 'start_meeting', note: '还没有会议。先和用户确认要研判的股票、展望期和议题原话，把展望期换算成交易日数，再为这个议题拟三位分析视角明显不同的议员，调用 start_meeting。' };
+  if (s.done) return { action: 'done', report: join(dirOf(s.id), 'report.md'), note: '这场会议已出报告；要开新会就调用 start_meeting。' };
   const stage = s.stage;
   if (!stage) return { action: 'finalize' };
   const pending = MEMBERS.filter(m => !s.accepted[key(stage, m)]);
@@ -90,34 +102,119 @@ function nextStep() {
 }
 
 function submit({ token, text }) {
-  const s = load(); const seat = s.tokens[token];
-  if (!seat) { log('events.jsonl', { type: 'bad_token' }); return { text: '无效的席位令牌。', isError: true }; }
-  if (seat.stage !== s.stage) { log('events.jsonl', { type: 'out_of_order', seat }); return { text: `现在是「${s.stage}」阶段，不收「${seat.stage}」阶段的提交。`, isError: true }; }
+  const s = load(); if (!s) return NO_MEETING;
+  const seat = s.tokens[token];
+  if (!seat) { event(s, { type: 'bad_token' }); return { text: '无效的席位令牌。', isError: true }; }
+  if (seat.stage !== s.stage) { event(s, { type: 'out_of_order', seat }); return { text: `现在是「${s.stage}」阶段，不收「${seat.stage}」阶段的提交。`, isError: true }; }
   const k = key(seat.stage, seat.member);
   if (s.accepted[k]) return { text: '这份已经收下了。' };
   s.attempts[k] = (s.attempts[k] || 0) + 1;
-  const error = validate(seat.stage, seat.member, String(text || ''));
-  log('events.jsonl', { type: 'submit', ...seat, attempt: s.attempts[k], accepted: !error, error: error ? error.slice(0, 200) : undefined });
+  const error = validate(s, seat.stage, seat.member, String(text || ''));
+  event(s, { type: 'submit', ...seat, attempt: s.attempts[k], accepted: !error, error: error ? error.slice(0, 200) : undefined });
   if (error) { save(s); return { text: `不合格，已退回：${error}。请修改后重新提交。`, isError: true }; }
   s.accepted[k] = text;
   if (MEMBERS.every(m => s.accepted[key(s.stage, m)])) s.stage = STAGES[STAGES.indexOf(s.stage) + 1] || null;
   save(s); return { text: `已收下议员「${seat.member}」的${{ blind: '盲答', review: '审查', response: '回应' }[seat.stage]}。` };
 }
 
-const BINS = ['跌幅超过33%', '下跌11%–33%', '在±11%以内', '上涨11%–33%', '涨幅超过33%'];
+const refuse = text => ({ text: `${text}没有开会。`, isError: true });
+const shanghaiNow = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString(); // China has no daylight saving time
+const pct = x => (x * 100).toFixed(1);
+
+/** The request's problem in words, or null; nothing is fetched or opened for a bad request. */
+function badRequest({ code, horizon_days: horizon, topic, roles }, stock) {
+  if (!stock) return `认不出股票代码「${code ?? ''}」：A 股填 6 位代码，港股填 5 位以内的代码或「代码.HK」。`;
+  if (stock.market === 'bj') return '暂不支持北交所股票：腾讯日K接口不提供它的历史数据。';
+  if (!Number.isInteger(horizon) || horizon < 1) return 'horizon_days 必须是正整数：展望期换算成的交易日数。';
+  if (typeof topic !== 'string' || javaBlank(topic)) return '议题说明不能为空：填用户的原话。';
+  if (!Array.isArray(roles) || roles.length !== MEMBERS.length) return `roles 需要恰好三位议员，每位 {name, persona}。`;
+  if (roles.some(r => typeof r?.name !== 'string' || javaBlank(r.name))) return '每位议员都要有名字（name）。';
+  if (roles.some(r => /[\n「」]/.test(r.name))) return '议员名字（name）里不能有换行或「」。';
+  if (new Set(roles.map(r => r.name.trim())).size !== roles.length) return '三位议员的名字不能重复。';
+  if (roles.some(r => typeof r.persona !== 'string' || javaBlank(r.persona))) return '每位议员都要写分析视角（persona）。';
+  return null;
+}
+
+let starting = false;
+async function startMeeting(args) {
+  if (starting) return { text: '上一个开会请求还在取数据，等它结束再试。', isError: true };
+  const stock = normalizeStock(args.code);
+  const problem = badRequest(args, stock);
+  if (problem) return refuse(problem);
+  const old = load();
+  const busy = old && !old.done && !old.abandonedAt;
+  if (busy && args.abandon_current !== true) {
+    return refuse(`上一场会议（${old.id}：${readJson('card.json', old.id).topic}）还没结束。要放弃它另开新会，须用户明确同意后再调用一次，并把 abandon_current 填 true；它的记录会保留。`);
+  }
+  starting = true;
+  try {
+    const horizon = args.horizon_days;
+    let got;
+    try { got = await fetchDailyBars(stock, { limit: 1300 }); } catch (e) { return refuse(`取日K失败（腾讯证券）：${e.message}。`); }
+    const bars = settledBars(got.bars, stock.market);
+    const currency = stock.market === 'hk' ? '港元' : '元';
+    const priced = buildPriceOutcome({ bars, horizon, source: got.source, adjusted: got.adjusted, currency });
+    if (priced.gap) return refuse(`历史不够：展望 ${horizon} 个交易日的结果题至少要 ${horizon + VOLATILITY_WINDOW + 1} 根日K，${got.source}只给了 ${bars.length} 根。`);
+
+    const outcome = priced.question;
+    const facts = [...priced.barFacts, priced.referenceFact].map((f, i) => ({ id: `F-${i + 1}`, ...f }));
+    const now = shanghaiNow();
+    const card = { topic: args.topic, horizon: `未来${horizon}个交易日（自${outcome.baseDate}收盘起）`, asOf: now.slice(0, 10),
+      horizonDays: horizon, stock, source: got.source, adjusted: got.adjusted, currency, roles: args.roles };
+    const base = `${now.slice(0, 10).replaceAll('-', '')}-${now.slice(11, 19).replaceAll(':', '')}-${stock.market}${stock.symbol}`;
+    let id = base;
+    for (let n = 2; existsSync(dirOf(id)); n++) id = `${base}-${n}`;
+    mkdirSync(dirOf(id), { recursive: true });
+    const write = (f, text) => writeFileSync(join(dirOf(id), f), text);
+    write('card.json', JSON.stringify(card, null, 1));
+    write('outcome.json', JSON.stringify(outcome));
+    write('facts.json', JSON.stringify(facts, null, 1));
+    MEMBERS.forEach((m, i) => {
+      const { system, prompt } = blindBrief({ card, outcome, facts, member: args.roles[i] });
+      write(`${m}.system.txt`, system);
+      write(`${m}.prompt.txt`, prompt);
+      write(`${m}.visible.txt`, facts.map(f => f.id).join('\n') + '\n');
+    });
+    const s = { id, stage: STAGES[0], tokens: {}, accepted: {}, attempts: {}, done: false, createdAt: new Date().toISOString() };
+    for (const stage of STAGES) for (const m of MEMBERS) s.tokens[randomBytes(6).toString('hex')] = { stage, member: m };
+    save(s);
+    if (busy) { old.abandonedAt = new Date().toISOString(); save(old); event(old, { type: 'abandoned', for: id }); }
+    writeFileSync(currentFile, JSON.stringify({ id }));
+    event(s, { type: 'started', code: stock.market + stock.symbol, horizon, bars: bars.length, source: got.source });
+    return { text: [`已开会：${id}${busy ? `（上一场 ${old.id} 已放弃，记录保留）` : ''}`, `议题：${card.topic}`,
+      `展望期：${card.horizon}；截至：${card.asOf}`, `结果题：${outcome.title}`,
+      ...outcome.options.map(o => `  ${o.id} ${o.label}（历史上占 ${pct(outcome.historyBins[o.id])}%）`),
+      `材料：程序按${got.source}日K算出 ${facts.length} 条行情事实（含历史参照），三位议员看同一份材料。`,
+      `议员：${MEMBERS.map((m, i) => `${m}「${args.roles[i].name}」（${SEAT_TIERS[SEAT_AGENTS[m]]}）`).join('，')}`,
+      '把展望期换算和这些档位告诉用户，然后调用 next_step。'].join('\n') };
+  } finally { starting = false; }
+}
+
 function finalize() {
-  const s = load();
-  if (s.stage) { log('events.jsonl', { type: 'finalize_too_early', stage: s.stage }); return { text: `还不能出报告：「${s.stage}」阶段没完成。`, isError: true }; }
-  const probs = MEMBERS.map(m => { const line = s.accepted[key('blind', m)].split('\n').find(l => l.includes('【结果题】')) || '';
-    return BINS.map(b => { const x = line.match(new RegExp(b.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '[^0-9]{0,6}?(\\d+(?:\\.\\d+)?)\\s*%')); return x ? +x[1] : NaN; }); });
-  const pooled = BINS.map((_, i) => (probs.reduce((a, p) => a + p[i], 0) / probs.length).toFixed(1));
-  const report = ['# 会议报告（服务器生成）', '', '## 合并分布（盲答均值）', ...BINS.map((b, i) => `- ${b}：${pooled[i]}%`), '',
-    ...MEMBERS.map(m => `## 议员「${m}」\n### 盲答\n${s.accepted[key('blind', m)]}\n### 收到的审查与回应\n${s.accepted[key('response', m)]}`)].join('\n');
-  writeFileSync(join(STATE, 'report.md'), report); s.done = true; save(s); log('events.jsonl', { type: 'finalized', pooled });
-  return { text: `报告已生成：${join(STATE, 'report.md')}` };
+  const s = load(); if (!s) return NO_MEETING;
+  if (s.stage) { event(s, { type: 'finalize_too_early', stage: s.stage }); return { text: `还不能出报告：「${s.stage}」阶段没完成。`, isError: true }; }
+  const card = readJson('card.json', s.id), outcome = readJson('outcome.json', s.id);
+  // Accepted answers parsed again with the same parser that accepted them: probabilities per option, as fractions.
+  const probs = MEMBERS.map(m => parseBlind(s.accepted[key('blind', m)], outcome, new Set(lines(m + '.visible.txt', s.id)), m).answers[0].probabilities);
+  const pooled = Object.fromEntries(outcome.options.map(o => [o.id, probs.reduce((a, p) => a + p[o.id], 0) / probs.length]));
+  const roleOf = m => card.roles[MEMBERS.indexOf(m)].name;
+  const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
+  const report = ['# 圆桌会议报告', '', `- 议题：${card.topic}`, `- 展望期：${card.horizon}；截至：${card.asOf}`, `- 结果题：${outcome.title}`,
+    `- 议员：${MEMBERS.map(m => `${m}「${roleOf(m)}」`).join('，')}`, '',
+    '## 合并分布（三位议员盲答的简单平均）',
+    ...outcome.options.map(o => `- ${o.id} ${o.label}：盲答平均 ${pct(pooled[o.id])}%${outcome.historyBins ? `，历史参照 ${pct(outcome.historyBins[o.id])}%` : ''}`),
+    '', '审查和回应之后的修订没有计入这个平均。', '',
+    ...MEMBERS.map(m => `## 议员「${m}」${roleOf(m)}\n### 盲答\n${s.accepted[key('blind', m)]}\n### 议员「${reviewerOf(m)}」的审查\n${s.accepted[key('review', reviewerOf(m))]}\n### 回应\n${s.accepted[key('response', m)]}`)].join('\n');
+  writeFileSync(join(dirOf(s.id), 'report.md'), report); s.done = true; save(s);
+  event(s, { type: 'finalized', pooled: outcome.options.map(o => Number(pct(pooled[o.id]))) });
+  return { text: `报告已生成：${join(dirOf(s.id), 'report.md')}` };
 }
 
 const tools = [
+  { name: 'start_meeting', description: 'Coordinator only. Open a meeting on how a stock\'s price will move; the program fetches the daily bars and builds the outcome question, the market facts and the members\' briefs. First settle with the user the stock, the outlook and their question. code: an A-share six-digit code or a Hong Kong code (09988 or 9988.HK). horizon_days: the outlook converted into trading days of that market; tell the user the number you used. topic: the user\'s own words. roles: exactly three members, each {name, persona}: make up three clearly different analytic perspectives that suit this topic. abandon_current: true only after the user agreed to abandon an unfinished meeting (its records are kept).',
+    inputSchema: { type: 'object', properties: { code: { type: 'string' }, horizon_days: { type: 'integer', minimum: 1 }, topic: { type: 'string' },
+      roles: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'object', properties: { name: { type: 'string' }, persona: { type: 'string' } }, required: ['name', 'persona'] } },
+      abandon_current: { type: 'boolean' } }, required: ['code', 'horizon_days', 'topic', 'roles'] } },
   { name: 'next_step', description: 'Ask the meeting what to do next. Always follow its instructions exactly.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_brief', description: 'Member subagents only: fetch your brief with the token from your launch line. Long briefs come in parts: call again with part=2, 3, ... until it says the brief is complete.',
     inputSchema: { type: 'object', properties: { token: { type: 'string' }, part: { type: 'number' } }, required: ['token'] } },
@@ -132,12 +229,13 @@ createInterface({ input: process.stdin }).on('line', line => {
   if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'roundtable', version: '0.1.0' } } });
   if (m.method === 'tools/list') return send({ jsonrpc: '2.0', id: m.id, result: { tools } });
   if (m.method === 'tools/call') {
-    let r; try {
-      const a = m.params.arguments || {};
-      r = m.params.name === 'next_step' ? { text: JSON.stringify(nextStep(), null, 1) } : m.params.name === 'get_brief' ? getBrief(a) : m.params.name === 'submit' ? submit(a)
-        : m.params.name === 'finalize' ? finalize() : { text: 'unknown tool', isError: true };
-    } catch (e) { r = { text: 'server error: ' + e.message, isError: true }; log('events.jsonl', { type: 'server_error', message: e.message }); }
-    return send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: r.text }], isError: !!r.isError } });
+    const a = m.params.arguments || {};
+    const run = { next_step: () => ({ text: JSON.stringify(nextStep(), null, 1) }), get_brief: () => getBrief(a), submit: () => submit(a),
+      finalize: () => finalize(), start_meeting: () => startMeeting(a) }[m.params.name] || (() => ({ text: 'unknown tool', isError: true }));
+    Promise.resolve().then(run)
+      .catch(e => { log('events.jsonl', { type: 'server_error', message: e.message }); return { text: 'server error: ' + e.message, isError: true }; })
+      .then(r => send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: r.text }], isError: !!r.isError } }));
+    return;
   }
   if (m.method === 'ping') return send({ jsonrpc: '2.0', id: m.id, result: {} });
   send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'method not found' } });

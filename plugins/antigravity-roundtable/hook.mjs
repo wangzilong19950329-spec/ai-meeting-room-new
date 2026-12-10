@@ -13,7 +13,7 @@ let raw = ''; process.stdin.on('data', d => raw += d); process.stdin.on('end', (
     const server = String(args.ServerName || ''); const tool = String(args.ToolName || '');
     if (!/^roundtable_meeting$/.test(server)) member ? out('deny', '圆桌插件：议员只能用圆桌会议自己的工具') : out('ask');
     if (/^(get_brief|submit)$/.test(tool) && !member) out('deny', '圆桌插件：只有议员子智能体能取简报和提交，协调者不能代做');
-    if (/^(next_step|finalize)$/.test(tool) && member) out('deny', '圆桌插件：议员不能推进会议流程');
+    if (/^(next_step|finalize|start_meeting)$/.test(tool) && member) out('deny', '圆桌插件：议员不能开会或推进会议流程');
     out('allow', null, { permissionOverrides: [`mcp(${server}/${tool})`] });
   }
   if (name === 'invoke_subagent') {

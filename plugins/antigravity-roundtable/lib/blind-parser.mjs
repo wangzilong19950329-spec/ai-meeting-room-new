@@ -57,7 +57,7 @@ function javaStrip(s) {
 }
 
 /** Java String.isBlank(). */
-function javaBlank(s) {
+export function javaBlank(s) {
   for (let i = 0; i < s.length; i++) if (!javaWhitespace(s.charCodeAt(i))) return false;
   return true;
 }

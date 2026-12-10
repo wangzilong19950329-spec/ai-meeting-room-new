@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -20,17 +20,20 @@ async function get(url, tries = 50) {
 }
 
 test('the pane serves the v3 page and live data', async () => {
-  const data = mkdtempSync(join(tmpdir(), 'pane-srv-data-')), state = mkdtempSync(join(tmpdir(), 'pane-srv-state-'));
-  writeFileSync(join(data, 'outcome.json'), JSON.stringify(valid.outcome));
+  const state = mkdtempSync(join(tmpdir(), 'pane-srv-state-'));
+  const dir = join(state, 'meetings', 'm1');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(state, 'current.json'), JSON.stringify({ id: 'm1' }));
+  writeFileSync(join(dir, 'outcome.json'), JSON.stringify(valid.outcome));
   for (const m of ['甲', '乙', '丙']) {
-    writeFileSync(join(data, `${m}.prompt.txt`), '议题：测试\nF-1 [测试] 材料\n');
-    writeFileSync(join(data, `${m}.system.txt`), `你是「角色${m}」。`);
+    writeFileSync(join(dir, `${m}.prompt.txt`), '议题：测试\nF-1 [测试] 材料\n');
+    writeFileSync(join(dir, `${m}.system.txt`), `你是「角色${m}」。`);
   }
-  const write = accepted => writeFileSync(join(state, 'meeting.json'), JSON.stringify({ stage: 'blind', tokens: {}, accepted, attempts: {}, done: false }));
+  const write = accepted => writeFileSync(join(dir, 'meeting.json'), JSON.stringify({ stage: 'blind', tokens: {}, accepted, attempts: {}, done: false }));
   write({ 'blind:甲': valid.reply });
   const port = await freePort();
   const child = spawn(process.execPath, [join(ROOT, 'sidecars/meeting_pane/main.mjs')], {
-    env: { HOME: mkdtempSync(join(tmpdir(), 'pane-home-')), PATH: process.env.PATH, PLUGIN_DATA: state, ROUNDTABLE_DATA: data, ANTIGRAVITY_SIDECAR_WEB_PORT: String(port) },
+    env: { HOME: mkdtempSync(join(tmpdir(), 'pane-home-')), PATH: process.env.PATH, PLUGIN_DATA: state, ANTIGRAVITY_SIDECAR_WEB_PORT: String(port) },
     stdio: 'ignore',
   });
   try {

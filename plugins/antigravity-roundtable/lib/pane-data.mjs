@@ -1,5 +1,6 @@
-// Data for the side pane, built from the meeting files the server writes (meeting.json, events.jsonl,
-// hook-verdicts.jsonl) and the meeting material (outcome.json, <seat>.prompt.txt, <seat>.system.txt).
+// Data for the side pane, built from the files of the current meeting (current.json names it; its directory
+// meetings/<id>/ holds meeting.json, events.jsonl, outcome.json, <seat>.prompt.txt and <seat>.system.txt) and the
+// hook log the hook keeps for all meetings (hook-verdicts.jsonl), of which only this meeting's seat tokens count.
 // Ported from the v3 prototype's build_data.py; it also works mid-meeting (texts not submitted yet are null) and
 // names the model each seat actually ran on, as the hook saw it.
 import { readFileSync, existsSync } from 'node:fs';
@@ -33,17 +34,18 @@ function tokenOf(verdict) {
 }
 
 /**
- * @param {{stateDir: string, dataDir: string}} where meeting files and meeting material
- * @returns {object} {empty: true} before the meeting starts, else
+ * @param {{stateDir: string}} where the plugin keeps its data (PLUGIN_DATA)
+ * @returns {object} {empty: true} before the first meeting, else
  *   {status, outcome, members, facts, timeline, modelsSeen}
  */
-export function buildPaneData({ stateDir, dataDir }) {
-  const meetingFile = join(stateDir, 'meeting.json');
-  if (!existsSync(meetingFile)) return { empty: true };
-  const meeting = JSON.parse(readFileSync(meetingFile, 'utf8'));
-  const events = readJsonl(join(stateDir, 'events.jsonl'));
-  const hooks = readJsonl(join(stateDir, 'hook-verdicts.jsonl'));
-  const read = name => readFileSync(join(dataDir, name), 'utf8');
+export function buildPaneData({ stateDir }) {
+  const currentFile = join(stateDir, 'current.json');
+  if (!existsSync(currentFile)) return { empty: true };
+  const dir = join(stateDir, 'meetings', JSON.parse(readFileSync(currentFile, 'utf8')).id);
+  const meeting = JSON.parse(readFileSync(join(dir, 'meeting.json'), 'utf8'));
+  const events = readJsonl(join(dir, 'events.jsonl'));
+  const hooks = readJsonl(join(stateDir, 'hook-verdicts.jsonl')).filter(h => h.member && meeting.tokens?.[tokenOf(h)]);
+  const read = name => readFileSync(join(dir, name), 'utf8');
   const outcome = JSON.parse(read('outcome.json'));
   const texts = meeting.accepted || {};
 
@@ -68,11 +70,7 @@ export function buildPaneData({ stateDir, dataDir }) {
   for (const [id, fact] of facts) { fact.seenBy = seen.get(id); fact.citedBy = cites.get(id) || {}; }
 
   const modelOf = {};
-  for (const h of hooks) {
-    if (!h.member) continue;
-    const seat = meeting.tokens?.[tokenOf(h)];
-    if (seat && h.model) modelOf[seat.member] = h.model;
-  }
+  for (const h of hooks) if (h.model) modelOf[meeting.tokens[tokenOf(h)].member] = h.model;
 
   const members = MEMBERS.map(m => {
     const blind = texts[`blind:${m}`] ?? null, review = texts[`review:${m}`] ?? null, response = texts[`response:${m}`] ?? null;
@@ -98,6 +96,6 @@ export function buildPaneData({ stateDir, dataDir }) {
     facts: [...facts.values()],
     timeline: events.map(e => ({ at: e.at, type: e.type, stage: e.stage ?? null, member: e.member ?? null, part: e.part ?? null,
       of: e.of ?? null, accepted: e.accepted ?? null, pooled: e.pooled ?? null })),
-    modelsSeen: [...new Set(hooks.filter(h => h.member && h.model).map(h => h.model))].sort(),
+    modelsSeen: [...new Set(hooks.filter(h => h.model).map(h => h.model))].sort(),
   };
 }
