@@ -1,0 +1,36 @@
+{
+ "roundtable": {
+  "PreToolUse": [
+   {
+    "matcher": "call_mcp_tool",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "node ./hook.mjs",
+      "timeout": 30
+     }
+    ]
+   },
+   {
+    "matcher": "invoke_subagent",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "node ./hook.mjs",
+      "timeout": 30
+     }
+    ]
+   },
+   {
+    "matcher": "swarm",
+    "hooks": [
+     {
+      "type": "command",
+      "command": "node ./hook.mjs",
+      "timeout": 30
+     }
+    ]
+   }
+  ]
+ }
+}
