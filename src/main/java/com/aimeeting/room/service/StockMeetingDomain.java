@@ -245,9 +245,11 @@ public class StockMeetingDomain implements MeetingDomain {
      */
     private static JSONObject referenceFact(List<BigDecimal> closes, int horizon, History fetched, JSONObject question) {
         String source = fetched.source;
-        String label = "历史参照（近" + closes.size() + "个交易日，滚动" + horizon
-                + "个交易日涨跌幅，程序按" + (source.startsWith("腾讯证券") ? "腾讯" : "东财") + fetched.kind() + "日K计算"
-                + (fetched.adjusted ? "" : "，未计分红") + "）";
+        // "本股" twice and the vendor only as the channel: "程序按腾讯不复权日K计算" was read by all three members of
+        // meeting 20261211-090939-hk09988 as Tencent Holdings' history, and they discounted the reference class.
+        String label = "历史参照（本股近" + closes.size() + "个交易日，滚动" + horizon
+                + "个交易日涨跌幅，程序按本股" + fetched.kind() + "日K计算" + (fetched.adjusted ? "" : "，未计分红")
+                + "，日K取自" + (source.startsWith("腾讯证券") ? "腾讯证券" : "东方财富") + "行情接口）";
         JSONObject fact = new JSONObject(true);
         fact.put("tier", "F");
         fact.put("question", label);
@@ -282,8 +284,11 @@ public class StockMeetingDomain implements MeetingDomain {
         Map<String, Object> barStatus = map(map(map(payload.get("dataQuality")).get("sourceStatus")).get("dailyKline"));
         boolean tencentBars = "tencent".equals(text(barStatus.get("selectedProvider")));
         String barSource = tencentBars ? "腾讯证券" : "东方财富";
-        String barKind = (tencentBars ? "腾讯" : "东财") + ("none".equals(text(barStatus.get("adjustment"))) ? "不复权" : "前复权");
-        add(facts, "收盘价（" + asOf + "，" + (tencentBars ? barKind : "前复权") + "日K）", close, "元", asOf, barSource);
+        // The vendor is named only as the channel the bars came through: "腾讯前复权日K" was read as Tencent Holdings'
+        // own series (meeting 20261211-090939-hk09988).
+        String barKind = "none".equals(text(barStatus.get("adjustment"))) ? "不复权" : "前复权";
+        String barChannel = "日K取自" + barSource + "行情接口";
+        add(facts, "收盘价（" + asOf + "，" + (tencentBars ? barKind + "日K，取自腾讯证券行情接口" : "前复权日K") + "）", close, "元", asOf, barSource);
         Map<String, Object> detail = map(payload.get("stockDetail"));
         add(facts, "当日涨跌幅（" + asOf + "）", decimal(detail.get("changePercent")), "%", asOf);
         add(facts, "总市值（" + asOf + "）", scaled(decimal(detail.get("marketCap"))), "亿元", asOf);
@@ -323,7 +328,7 @@ public class StockMeetingDomain implements MeetingDomain {
         if (bars.size() >= 61 && close != null) {
             BigDecimal base = decimal(bars.get(bars.size() - 61).get("close"));
             if (base != null && base.signum() != 0) {
-                add(facts, "近60个交易日涨跌幅（截至 " + asOf + "，程序按" + barKind + "日K计算）",
+                add(facts, "近60个交易日涨跌幅（截至 " + asOf + "，程序按本股" + barKind + "日K计算，" + barChannel + "）",
                         percentChange(close, base), "%", asOf, barSource);
             }
             BigDecimal high = null;

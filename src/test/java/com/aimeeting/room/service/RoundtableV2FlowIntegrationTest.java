@@ -2536,7 +2536,12 @@ class RoundtableV2FlowIntegrationTest {
         assertTrue(view.getOutcomeQuestion() != null, view.getFacts().toJSONString());
         JSONObject reference = factWhoseQuestionContains(view, "历史参照");
         assertEquals("腾讯证券", reference.getString("source"));
-        assertTrue(reference.getString("statement").contains("腾讯前复权日K"), reference.toJSONString());
+        // The label names the stock's own bars and Tencent only as the data channel: in meeting
+        // 20261211-090939-hk09988 all three members read "程序按腾讯不复权日K计算" as Tencent Holdings' history.
+        String statement = reference.getString("statement");
+        assertTrue(statement.startsWith("历史参照（本股近"), statement);
+        assertTrue(statement.contains("程序按本股前复权日K计算，日K取自腾讯证券行情接口）"), statement);
+        assertFalse(statement.contains("按腾讯"), statement);
     }
 
     @Test

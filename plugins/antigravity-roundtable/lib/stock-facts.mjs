@@ -66,8 +66,10 @@ export function barFacts(bars, { source, adjusted, currency }) {
 }
 
 function referenceFact(closes, horizon, { source, adjusted }, q) {
-  const label = `历史参照（近${closes.length}个交易日，滚动${horizon}个交易日涨跌幅，程序按${source.startsWith('腾讯证券') ? '腾讯' : '东财'}`
-    + `${adjusted ? '前复权' : '不复权'}日K计算${adjusted ? '' : '，未计分红'}）`;
+  // "本股" twice and the vendor only as the channel, as in Java: "程序按腾讯不复权日K计算" was read by all three members
+  // of meeting 20261211-090939-hk09988 as Tencent Holdings' history.
+  const label = `历史参照（本股近${closes.length}个交易日，滚动${horizon}个交易日涨跌幅，程序按本股${adjusted ? '前复权' : '不复权'}日K计算`
+    + `${adjusted ? '' : '，未计分红'}，日K取自${source.startsWith('腾讯证券') ? '腾讯证券' : '东方财富'}行情接口）`;
   return { tier: 'F', question: label, statement: `${label}：${rollingDistribution(closes, horizon)}；${historyBinsText(q)}`,
     source, singleSource: true, referenceClass: true };
 }

@@ -35,15 +35,21 @@ class StockMeetingDomainKlineSourceTest {
         MeetingDomain.DomainEvidence evidence = evidence("tencent", "qfq");
 
         JSONObject close = fact(evidence, "收盘价");
-        assertEquals("收盘价（2026-10-16，腾讯前复权日K）", close.getString("question"));
+        assertEquals("收盘价（2026-10-16，前复权日K，取自腾讯证券行情接口）", close.getString("question"));
         assertEquals("腾讯证券", close.getString("source"));
         for (String barFact : List.of("近5个交易日涨跌幅", "近20个交易日涨跌幅", "距近60个交易日最高价回撤",
                 "收盘价相对MA20偏离", "收盘价相对MA60偏离", "20日历史波动率")) {
             assertEquals("腾讯证券", fact(evidence, barFact).getString("source"), barFact);
         }
         JSONObject sixty = fact(evidence, "近60个交易日涨跌幅（截至 2026-10-16，程序按");
-        assertTrue(sixty.getString("question").contains("程序按腾讯前复权日K计算"), sixty.getString("question"));
+        assertTrue(sixty.getString("question").contains("程序按本股前复权日K计算，日K取自腾讯证券行情接口"), sixty.getString("question"));
         assertEquals("腾讯证券", sixty.getString("source"));
+        // Tencent appears only as the data channel, never as whose bars these are (meeting 20261211-090939-hk09988:
+        // "程序按腾讯不复权日K计算" was read by all three members as Tencent Holdings' history).
+        for (JSONObject f : evidence.facts) {
+            String question = f.getString("question");
+            assertFalse(question.contains("按腾讯") || question.contains("腾讯前复权") || question.contains("腾讯不复权"), question);
+        }
         assertEquals("东方财富", fact(evidence, "当日涨跌幅（2026-10-16）").getString("source"));
         assertEquals("东方财富", fact(evidence, "市盈率TTM").getString("source"));
     }
@@ -51,9 +57,9 @@ class StockMeetingDomainKlineSourceTest {
     @Test
     void unadjustedFallbackBarsAreLabelledUnadjusted() {
         MeetingDomain.DomainEvidence evidence = evidence("tencent", "none");
-        assertEquals("收盘价（2026-10-16，腾讯不复权日K）", fact(evidence, "收盘价").getString("question"));
+        assertEquals("收盘价（2026-10-16，不复权日K，取自腾讯证券行情接口）", fact(evidence, "收盘价").getString("question"));
         assertTrue(fact(evidence, "近60个交易日涨跌幅（截至 2026-10-16，程序按").getString("question")
-                .contains("程序按腾讯不复权日K计算"));
+                .contains("程序按本股不复权日K计算，日K取自腾讯证券行情接口"));
     }
 
     @Test
@@ -62,7 +68,7 @@ class StockMeetingDomainKlineSourceTest {
         assertEquals("收盘价（2026-10-16，前复权日K）", fact(evidence, "收盘价").getString("question"));
         assertEquals("东方财富", fact(evidence, "收盘价").getString("source"));
         assertTrue(fact(evidence, "近60个交易日涨跌幅（截至 2026-10-16，程序按").getString("question")
-                .contains("程序按东财前复权日K计算"));
+                .contains("程序按本股前复权日K计算，日K取自东方财富行情接口"));
     }
 
     private static MeetingDomain.DomainEvidence evidence(String provider, String adjustment) {
