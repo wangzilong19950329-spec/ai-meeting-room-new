@@ -27,7 +27,7 @@ button.link{background:none;border:0;padding:0;min-height:0;color:var(--cobalt);
 .replay input{width:100%;accent-color:var(--cobalt)}
 .replay .now{grid-column:1/-1;font-size:13px;color:var(--muted)}
 .replay .now b{color:var(--ink)}
-.track{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding-block:12px 2px}
+.track{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;padding-block:12px 2px}
 .step{border-top:4px solid var(--line);padding-top:5px;font-size:13px;color:var(--muted)}
 .step b{display:block;font:600 14px/1.2 "Space Grotesk","PingFang SC",sans-serif;color:var(--ink)}
 .step.done{border-color:var(--cobalt)}
@@ -113,7 +113,7 @@ th:first-child,td:first-child{text-align:left}
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const STAGE = {blind: '盲答', review: '审查', response: '回应', reply: '答复'};
+const STAGE = {research: '调研', blind: '盲答', review: '审查', response: '回应', reply: '答复'};
 const modelName = m => m.model || '模型待记录';
 let LETTERS = [];
 let D, steps = [], cursor = 0, view = 'lanes', lane = '甲', timer = null, factFilter = 'cited';
@@ -136,7 +136,8 @@ const mean = (ms, pick) => LETTERS.map((_, i) => ms.reduce((a, m) => a + pick(m)
 function buildSteps() {
   const out = [], started = new Set();
   for (const e of D.timeline) {
-    if (e.type === 'get_brief' && !started.has(e.stage)) { started.add(e.stage); out.push({at: e.at, label: e.stage === 'blind' ? '会议开始，三席各自取盲答材料' : `进入${STAGE[e.stage]}：需要作答的议员各自取材料`, key: null}); }
+    if (e.type === 'get_brief' && !started.has(e.stage)) { out.push({at: e.at, label: started.size ? `进入${STAGE[e.stage]}：需要作答的议员各自取材料` : `会议开始，三席各自取${STAGE[e.stage]}材料`, key: null}); started.add(e.stage); }
+    if (e.type === 'research_closed') out.push({at: e.at, label: (e.timedOut || []).length ? `调研截止：${e.timedOut.join('、')}超时，只带共享材料` : '调研截止，三席的私有事实已核对', key: 'research_closed'});
     if (e.type === 'submit') out.push({at: e.at, label: `${e.member}交${STAGE[e.stage]}${e.accepted ? '，收下' : '，格式不合格被退回'}`, key: e.accepted ? `${e.stage}:${e.member}` : null});
     if (e.type === 'finalized') out.push({at: e.at, label: '报告生成', key: 'report'});
   }
@@ -152,7 +153,11 @@ function needReply(m, k) {
   if (has(k, 'review', m) && verdict(m.texts.review) === '没问题') return false;
   return has(k, 'response', a) ? ['坚持', '部分承认'].includes(a.stance) : null;
 }
-const needs = (stage, m, k) => stage === 'response' ? needResponse(m, k) : stage === 'reply' ? needReply(m, k) : true;
+// Research (3b) exists only in meetings opened since 2026-12-11; a member who ran out of time has nothing to submit.
+const hadResearch = () => D.timeline.some(e => e.stage === 'research' || e.type === 'research_closed');
+const needResearch = (m, k) => hadResearch() && !(k.has('research_closed') && m.research?.timedOut);
+const needs = (stage, m, k) => stage === 'research' ? needResearch(m, k) : stage === 'response' ? needResponse(m, k) : stage === 'reply' ? needReply(m, k) : true;
+const CHECK = {found: ['原文核实', 'ok'], mismatch: ['原文未找到', 'warn'], unmatched: ['原文未找到', 'warn'], unfetched: ['未能核对', 'warn'], late: ['低置信', 'warn']};
 function stageIndex(k) {
   const stages = Object.keys(STAGE);
   if (k.has('report')) return stages.length + 1;
@@ -186,6 +191,15 @@ function cell(row, m, k) {
     return `<article class="cell ${on}"><b>${esc(role(m))}</b> · <span class="muted">${esc(model)}（${tier}，插件记录）</span>
       <p class="clamp" style="-webkit-line-clamp:3">${esc(m.role.replace(/^你是「[^」]+」，参加一场圆桌研判。/, ''))}</p>
       <p class="muted">看到的材料：F ${count('F')} · L ${count('L')} · G ${count('G')}，其中 ${only.length} 条只有这位议员看得到</p>${toggle('prompt:' + m.m, '看完整简报')}${full('prompt:' + m.m, m.prompt)}</article>`;
+  }
+  if (row === 'research') {
+    if (!hadResearch()) return `<article class="cell ${on}"><p class="muted">这场会没有调研阶段。</p></article>`;
+    if (k.has('research_closed') && m.research?.timedOut) return `<article class="cell ${on}"><p><span class="chip warn">调研超时</span></p><p class="muted">只带共享的行情材料。</p></article>`;
+    if (!has(k, 'research', m)) return pending(k, 'research', m, true);
+    const fs = m.research?.facts || [];
+    if (!fs.length) return `<article class="cell ${on}"><p class="muted">没有找到可用的事实。</p></article>`;
+    const ok = fs.filter(f => f.status === 'found').length;
+    return `<article class="cell ${on}"><p>交了 ${fs.length} 条：原文核实 ${ok} 条，其余 ${fs.length - ok} 条为低置信</p><ol class="drivers">${fs.map(f => `<li><b>${esc(f.id || '')}</b> <span class="chip ${CHECK[f.status]?.[1] || ''}">${esc(CHECK[f.status]?.[0] || '待核对')}</span> ${esc(f.statement)}${f.reason ? ` <span class="muted">（${esc(f.reason)}）</span>` : ''}</li>`).join('')}</ol>${toggle('research:' + m.m, '看调研原文')}${full('research:' + m.m, m.texts.research || '')}</article>`;
   }
   if (row === 'blind') {
     if (!has(k, 'blind', m)) return pending(k, 'blind', m, true);
@@ -224,7 +238,7 @@ function cell(row, m, k) {
 }
 
 function lanesView(k) {
-  const rows = [['seat', '席位与看到的材料'], ['blind', '盲答（互相看不到）'], ['review', '审查一位同事'], ['response', '回应收到的审查'], ['reply', '答复作者的回应'], ['final', '自己结果题的审查归类'], ['revise', '重估']];
+  const rows = [['seat', '席位与看到的材料'], ['research', '调研（只有自己看得到）'], ['blind', '盲答（互相看不到）'], ['review', '审查一位同事'], ['response', '回应收到的审查'], ['reply', '答复作者的回应'], ['final', '自己结果题的审查归类'], ['revise', '重估']];
   return `<p class="guide">竖着读一位议员的全过程，横着比较同一步的判断。细条是该议员给各档的概率，灰线是历史参照。</p>
     <div class="picker" role="group" aria-label="选择议员">${D.members.map(m => `<button data-lane="${m.m}" aria-pressed="${lane === m.m}">${m.m} · ${esc(role(m))}</button>`).join('')}</div>
     <div class="lanes">${D.members.map(m => `<div class="lanehead"><b>${m.m}</b> <small>${esc(role(m))}</small><br><small>${esc(modelName(m))}</small></div>`).join('')}

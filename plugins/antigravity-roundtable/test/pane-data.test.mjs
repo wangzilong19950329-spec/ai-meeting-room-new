@@ -110,7 +110,8 @@ test('same data as the v3 prototype for the 2026-12-08 meeting', { skip: local ?
   assert.deepStrictEqual(d.timeline, proto.timeline);
   assert.deepStrictEqual(d.modelsSeen, proto.modelsSeen);
   // kept / reply / final and texts.reply came with the reviewer-reply stage (2026-12-11); the prototype predates them.
-  const prototypeFields = ({ tier, model, kept, reply, final, texts: { reply: written, ...texts }, ...rest }) => ({ ...rest, texts });
+  // research and texts.research came with 3b (2026-12-11).
+  const prototypeFields = ({ tier, model, kept, reply, final, research, texts: { reply: written, research: notes, ...texts }, ...rest }) => ({ ...rest, texts });
   assert.deepStrictEqual(d.members.map(prototypeFields), proto.members.map(m => ({ ...m, agent: rename[m.agent] })));
   for (const m of d.members) assert.ok(['经审查成立', '经审查修正', '最终分歧', '未回应'].includes(m.final), m.final);
   assert.deepStrictEqual(d.members.map(m => m.model), [model.甲, model.乙, model.丙]);

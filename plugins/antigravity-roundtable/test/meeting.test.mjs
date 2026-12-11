@@ -133,8 +133,13 @@ test('a whole meeting on simulated members, from opening to a report on its own 
     // link to pass on, which it dropped in a real meeting on 2026-12-11.
     assert.doesNotMatch(opened.text, /sidecar:\/\//);
 
-    // Blind answers: each member's brief is the Java-format brief built from this meeting's card and facts.
+    // Research first (3b, research.test.mjs covers it): nobody finds anything here, so the blind briefs keep only the
+    // shared market facts.
     let s = await server.step();
+    assert.equal(s.stage, 'research');
+    for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '没有找到可用的事实。' })).isError, false);
+    // Blind answers: each member's brief is the Java-format brief built from this meeting's card and facts.
+    s = await server.step();
     assert.equal(s.action, 'launch_members');
     assert.equal(s.stage, 'blind');
     for (const [i, l] of s.launches.entries()) {

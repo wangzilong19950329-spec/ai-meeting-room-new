@@ -89,8 +89,11 @@ export function buildPaneData({ stateDir }) {
       kept: response === null ? null : parseResponse(response).kept,
       reply: replyReceived === null ? null : (({ error, ...r }) => r)(parseReply(replyReceived)),
       final: classify(texts, m),
+      // The member's own research (3b): each fact as submitted, its id and how the program's check of the page went.
+      research: meeting.research?.[m] ? { timedOut: !!meeting.research[m].timedOut, facts: meeting.research[m].facts.map(f => ({ id: f.id ?? null,
+        statement: f.statement, url: f.url, finalUrl: f.check?.finalUrl ?? null, quote: f.quote, date: f.date, status: f.check?.status ?? null, reason: f.check?.reason ?? null })) } : null,
       reviews: REVIEWS[m],
-      texts: { blind, review, response, reply: replyWritten },
+      texts: { research: texts[`research:${m}`] ?? null, blind, review, response, reply: replyWritten },
       tier: SEAT_TIERS[SEAT_AGENTS[m]],
       model: modelOf[m] ?? null,
     };
@@ -103,7 +106,7 @@ export function buildPaneData({ stateDir }) {
     members,
     facts: [...facts.values()],
     timeline: events.map(e => ({ at: e.at, type: e.type, stage: e.stage ?? null, member: e.member ?? null, part: e.part ?? null,
-      of: e.of ?? null, accepted: e.accepted ?? null, pooled: e.pooled ?? null })),
+      of: e.of ?? null, accepted: e.accepted ?? null, pooled: e.pooled ?? null, ...(e.timedOut ? { timedOut: e.timedOut } : {}) })),
     modelsSeen: [...new Set(hooks.filter(h => h.model).map(h => h.model))].sort(),
   };
 }

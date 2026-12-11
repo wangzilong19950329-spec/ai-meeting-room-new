@@ -40,6 +40,9 @@ async function upToReviews(verdicts) {
   const id = JSON.parse(readFileSync(join(server.state, 'current.json'), 'utf8')).id;
   const outcome = JSON.parse(readFileSync(join(server.state, 'meetings', id, 'outcome.json'), 'utf8'));
   let s = await server.step();
+  assert.equal(s.stage, 'research');
+  for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '没有找到可用的事实。' })).isError, false);
+  s = await server.step();
   for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: blind(outcome) })).isError, false);
   s = await server.step();
   assert.equal(s.stage, 'review');

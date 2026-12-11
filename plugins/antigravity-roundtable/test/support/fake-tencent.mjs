@@ -25,7 +25,14 @@ export function fakeRows(dates) {
 }
 
 const all = fakeRows(fakeDates());
+// FAKE_WEB: a JSON file {url: {status, type, body}} of pages members cite during research (3b); any other non-Tencent
+// URL answers 404.
+const web = process.env.FAKE_WEB ? JSON.parse((await import('node:fs')).readFileSync(process.env.FAKE_WEB, 'utf8')) : null;
 globalThis.fetch = async url => {
+  if (web && !String(url).includes('gtimg.cn')) {
+    const p = web[String(url)];
+    return p ? new Response(p.body, { status: p.status ?? 200, headers: { 'content-type': p.type ?? 'text/html; charset=utf-8' } }) : new Response('not found', { status: 404 });
+  }
   if (mode === 'http503') return new Response('busy', { status: 503 });
   const u = new URL(url);
   if (u.host !== 'ifzq.gtimg.cn') return new Response('<html>waf 501</html>', { status: 501 });

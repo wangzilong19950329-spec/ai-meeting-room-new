@@ -15,6 +15,8 @@ import { VOLATILITY_WINDOW } from './lib/price-outcome.mjs';
 import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS, SEAT_TIERS } from './lib/meeting-config.mjs';
 import { buildPaneData } from './lib/pane-data.mjs';
 import { participants, classify, parseResponse, parseReply, responseBrief, replyBrief, factsSection } from './lib/peer.mjs';
+import { researchBrief, parseResearch } from './lib/research.mjs';
+import { checkFact, briefFact } from './lib/source-check.mjs';
 
 const MEETINGS = join(STATE, 'meetings');
 // The meeting pane is an MCP App view of start_meeting (Antigravity's mcp-app-development skill): a finished call to a
@@ -46,7 +48,10 @@ function tokenFor(s, stage, member) {
 }
 const key = (stage, member) => `${stage}:${member}`;
 const NO_MEETING = { text: '还没有会议：协调者先用 start_meeting 开会。', isError: true };
-const STAGE_NAMES = { blind: '盲答', review: '审查', response: '回应', reply: '答复' };
+const STAGE_NAMES = { research: '调研', blind: '盲答', review: '审查', response: '回应', reply: '答复' };
+// Research has a time limit: a member that has not submitted by then goes on with the shared facts only (3b probe:
+// 5 of 15 research runs hung past 10 minutes while the others took 4–7).
+const RESEARCH_MINUTES = Number(process.env.ROUNDTABLE_RESEARCH_MINUTES ?? 10);
 const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
 /** The first stage after `stage` that somebody has to act in, or null when the meeting can be finalized. */
 const stageAfter = (s, stage) => STAGES.slice(STAGES.indexOf(stage) + 1).find(st => participants(s.accepted, st).length) ?? null;
@@ -55,11 +60,16 @@ function brief(s, stage, member) {
   const token = tokenFor(s, stage, member);
   const tail = `\n\n提交方式：完成后调用 submit 工具，token 填「${token}」，text 填你的完整作答原文。如果被退回，按退回原因修改后重新提交，直到被收下。`;
   let body;
-  if (stage === 'blind') {
+  if (stage === 'research') {
+    const sharedFacts = read(member + '.prompt.txt', s.id).split('\n').filter(l => /^F-\d+ /.test(l)).join('\n');
+    body = `你是议员「${member}」。` + researchBrief({ system: read(member + '.system.txt', s.id), card: readJson('card.json', s.id), sharedFacts }) + tail;
+  } else if (stage === 'blind') {
     body = `你是议员「${member}」。角色设定：${read(member + '.system.txt', s.id).trim()}\n\n${read(member + '.prompt.txt', s.id)}${tail}`;
   } else if (stage === 'review') {
     const author = REVIEWS[member];
-    body = `你是议员「${member}」，现在审查议员「${author}」的盲答。独立判断，只看下面这份答案。\n\n被审查的答案：\n${s.accepted[key('blind', author)]}\n\n`
+    // The reviewer sees the author's facts and how each one was checked (12-05 roundtable, 3:0).
+    body = `你是议员「${member}」，现在审查议员「${author}」的盲答。独立判断，只看下面这份答案和作者的事实底稿。\n\n被审查的答案：\n${s.accepted[key('blind', author)]}\n\n`
+      + `作者的事实底稿（作者引用的编号以这里为准）：\n${factsSection(read(author + '.prompt.txt', s.id))}\n\n`
       + `作答格式：\n【审查 结果题】结论：没问题／有问题\n说明：引用答案里的事实编号说明理由。${tail}`;
   } else if (stage === 'response') {
     // Java responsePrompt: only an author whose review found a problem gets here.
@@ -110,6 +120,7 @@ const lines = (f, id) => read(f, id).split('\n').map(l => l.trim()).filter(Boole
 
 /** null when the work is accepted, else the reason it goes back to the member. */
 function validate(s, stage, member, text) {
+  if (stage === 'research') return parseResearch(text).error;
   if (stage === 'blind') return parseBlind(text, readJson('outcome.json', s.id), new Set(lines(member + '.visible.txt', s.id)), member).error;
   if (stage === 'review') return /【审查 结果题】\s*结论：\s*(没问题|有问题)/.test(text) && /说明：/.test(text) ? null : '缺少【审查 结果题】结论：没问题／有问题，或缺少“说明：”';
   if (stage === 'response') return parseResponse(text).error;
@@ -120,27 +131,74 @@ function nextStep() {
   const s = load();
   if (!s) return { action: 'start_meeting', note: '还没有会议。先和用户确认要研判的股票、展望期和议题原话，把展望期换算成交易日数，再为这个议题拟三位分析视角明显不同的议员，调用 start_meeting。' };
   if (s.done) return { action: 'done', report: join(dirOf(s.id), 'report.md'), note: '这场会议已出报告；要开新会就调用 start_meeting。' };
+  if (s.stage === 'research') {
+    if (!s.researchStartedAt) { s.researchStartedAt = new Date().toISOString(); save(s); }
+    else if (Date.now() - Date.parse(s.researchStartedAt) >= RESEARCH_MINUTES * 60000) closeResearch(s);
+  }
   const stage = s.stage;
   if (!stage) return { action: 'finalize' };
   const pending = participants(s.accepted, stage).filter(m => !s.accepted[key(stage, m)]);
-  return { action: 'launch_members', stage, note: '为下面每一位议员用 invoke_subagent 启动一个子智能体：TypeName 填 agent，Prompt 填 launch 原文，一字不改。可以同时启动；全部结束后再调用 next_step。',
-    launches: pending.map(m => ({ member: m, agent: SEAT_AGENTS[m], launch: launchLine(s, stage, m) })) };
+  const note = stage === 'research'
+    ? `为下面每一位议员用 invoke_subagent 启动一个子智能体：TypeName 填 agent，Prompt 填 launch 原文，一字不改。可以同时启动。调研最多 ${RESEARCH_MINUTES} 分钟：都结束后调用 next_step；过了 ${RESEARCH_MINUTES} 分钟还有议员没结束，不用再等，直接调用 next_step，程序会截止调研，没交的议员只带共享材料继续。`
+    : '为下面每一位议员用 invoke_subagent 启动一个子智能体：TypeName 填 agent，Prompt 填 launch 原文，一字不改。可以同时启动；全部结束后再调用 next_step。';
+  return { action: 'launch_members', stage, note, launches: pending.map(m => ({ member: m, agent: SEAT_AGENTS[m], launch: launchLine(s, stage, m) })) };
 }
 
-function submit({ token, text }) {
-  const s = load(); if (!s) return NO_MEETING;
+/**
+ * Ends research: a member with no submission goes on with the shared facts only; every checked fact gets its id
+ * (F after the market facts, L from 1, in seat order) and each member's blind brief and visible ids are rewritten with
+ * the shared facts plus only its own.
+ */
+function closeResearch(s) {
+  const card = readJson('card.json', s.id), outcome = readJson('outcome.json', s.id), market = readJson('facts.json', s.id);
+  s.research ??= {};
+  let f = market.length + 1, l = 1;
+  for (const m of MEMBERS) {
+    s.research[m] ??= { facts: [], timedOut: true };
+    for (const fact of s.research[m].facts) fact.id = fact.check.status === 'found' ? `F-${f++}` : `L-${l++}`;
+  }
+  MEMBERS.forEach((m, i) => {
+    const own = s.research[m].facts.map(fact => briefFact(fact, fact.check, fact.id));
+    const { prompt } = blindBrief({ card, outcome, facts: [...market, ...own], member: card.roles[i] });
+    writeFileSync(join(dirOf(s.id), `${m}.prompt.txt`), prompt);
+    writeFileSync(join(dirOf(s.id), `${m}.visible.txt`), [...market, ...own].map(x => x.id).join('\n') + '\n');
+  });
+  s.stage = stageAfter(s, 'research');
+  save(s);
+  event(s, { type: 'research_closed', timedOut: MEMBERS.filter(m => s.research[m].timedOut),
+    facts: Object.fromEntries(MEMBERS.map(m => [m, s.research[m].facts.map(x => x.id)])) });
+}
+
+async function submit({ token, text }) {
+  let s = load(); if (!s) return NO_MEETING;
   const seat = s.tokens[token];
   if (!seat) { event(s, { type: 'bad_token' }); return { text: '无效的席位令牌。', isError: true }; }
   if (seat.stage !== s.stage) { event(s, { type: 'out_of_order', seat }); return { text: `现在是「${s.stage}」阶段，不收「${seat.stage}」阶段的提交。`, isError: true }; }
   const k = key(seat.stage, seat.member);
   if (s.accepted[k]) return { text: '这份已经收下了。' };
   if (!participants(s.accepted, seat.stage).includes(seat.member)) { event(s, { type: 'not_needed', seat }); return { text: `这一阶段不需要议员「${seat.member}」作答。`, isError: true }; }
-  s.attempts[k] = (s.attempts[k] || 0) + 1;
   const error = validate(s, seat.stage, seat.member, String(text || ''));
-  event(s, { type: 'submit', ...seat, attempt: s.attempts[k], accepted: !error, error: error ? error.slice(0, 200) : undefined });
+  let checked = null;
+  if (!error && seat.stage === 'research') {
+    // The program opens every cited page itself; the state is read again afterwards, since other members may have
+    // submitted while the pages were being fetched.
+    const asOf = readJson('card.json', s.id).asOf;
+    const facts = parseResearch(text).facts;
+    checked = await Promise.all(facts.map(async fact => ({ ...fact, check: await checkFact(fact, { asOf }) })));
+    s = load();
+    if (s.stage !== 'research') { event(s, { type: 'late_research', seat }); return { text: '调研已经截止，这份没有收下；接下来按简报只用共享材料作答。', isError: true }; }
+    if (s.accepted[k]) return { text: '这份已经收下了。' };
+  }
+  s.attempts[k] = (s.attempts[k] || 0) + 1;
+  event(s, { type: 'submit', ...seat, attempt: s.attempts[k], accepted: !error, error: error ? error.slice(0, 200) : undefined,
+    ...(checked ? { checks: checked.map(x => x.check.status) } : {}) });
   if (error) { save(s); return { text: `不合格，已退回：${error}。请修改后重新提交。`, isError: true }; }
   s.accepted[k] = text;
-  if (participants(s.accepted, s.stage).every(m => s.accepted[key(s.stage, m)])) s.stage = stageAfter(s, s.stage);
+  if (checked) (s.research ??= {})[seat.member] = { facts: checked, timedOut: false };
+  if (participants(s.accepted, s.stage).every(m => s.accepted[key(s.stage, m)])) {
+    if (s.stage === 'research') { closeResearch(s); return { text: `已收下议员「${seat.member}」的调研。` }; }
+    s.stage = stageAfter(s, s.stage);
+  }
   save(s); return { text: `已收下议员「${seat.member}」的${STAGE_NAMES[seat.stage]}。` };
 }
 
@@ -240,7 +298,12 @@ function finalize() {
   };
   const section = m => {
     const r = reviewerOf(m), response = s.accepted[key('response', m)], reply = s.accepted[key('reply', r)];
-    return [`## 议员「${m}」${roleOf(m)}`, '### 盲答', s.accepted[key('blind', m)], `### 议员「${r}」的审查`, s.accepted[key('review', r)],
+    const research = s.research?.[m];
+    const LABEL = { found: '原文核实', mismatch: '原文未找到', unmatched: '原文未找到', unfetched: '未能核对', late: '低置信' };
+    const researchLines = !research ? ['（这场会没有调研阶段）'] : research.timedOut ? ['调研超时，没有私有事实，只用共享的行情材料。']
+      : !research.facts.length ? ['没有找到可用的事实。']
+      : research.facts.map(f => `- ${f.id} [${LABEL[f.check.status]}] ${f.statement}（${f.check.finalUrl || f.url}，${f.date}${f.check.reason ? `；${f.check.reason}` : ''}）`);
+    return [`## 议员「${m}」${roleOf(m)}`, '### 调研（只有这位议员看得到）', ...researchLines, '### 盲答', s.accepted[key('blind', m)], `### 议员「${r}」的审查`, s.accepted[key('review', r)],
       '### 回应', response ?? '审查结论是没问题，不需要回应。',
       ...(reply ? [`### 议员「${r}」的答复`, reply] : []), `### 审查归类\n${classOf(m)}`].join('\n');
   };
