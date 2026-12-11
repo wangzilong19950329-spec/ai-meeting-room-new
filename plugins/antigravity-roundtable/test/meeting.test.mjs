@@ -64,7 +64,7 @@ test('no meeting yet: next_step asks for start_meeting; the tools are the meetin
   try {
     await server.rpc('initialize', { protocolVersion: '2025-06-18' });
     const names = (await server.rpc('tools/list')).result.tools.map(t => t.name).sort();
-    assert.deepEqual(names, ['finalize', 'get_brief', 'next_step', 'start_meeting', 'submit']);
+    assert.deepEqual(names, ['finalize', 'get_brief', 'next_step', 'pane_data', 'start_meeting', 'submit']);
     assert.equal((await server.step()).action, 'start_meeting');
   } finally { server.stop(); }
 });
@@ -129,11 +129,9 @@ test('a whole meeting on simulated members, from opening to a report on its own 
     assert.deepEqual({ topic: card.topic, horizon: card.horizon, asOf: card.asOf },
       { topic: TOPIC, horizon: `未来20个交易日（自${outcome.baseDate}收盘起）`, asOf: today });
     for (const o of outcome.options) assert.ok(opened.text.includes(o.label), 'the opening reply shows the intervals');
-    // Antigravity opens a plugin's side pane only from a sidecar:// link in chat (its ui-plugin-navigation skill), so
-    // the opening reply hands the coordinator that link for the pane's AUX_PANE view.
-    const plugin = readJson(join(ROOT, 'plugin.json')).name;
-    const view = readJson(join(ROOT, 'sidecars/meeting_pane/sidecar.json')).ui_config.views.find(v => v.entrypoint === 'SIDECAR_UI_ENTRYPOINT_AUX_PANE');
-    assert.ok(opened.text.includes(`](sidecar://${plugin}/meeting_pane${view.path})`), 'the opening reply carries the pane link');
+    // The pane opens by itself from start_meeting's own view (meeting-pane.test.mjs); the coordinator no longer has a
+    // link to pass on, which it dropped in a real meeting on 2026-12-11.
+    assert.doesNotMatch(opened.text, /sidecar:\/\//);
 
     // Blind answers: each member's brief is the Java-format brief built from this meeting's card and facts.
     let s = await server.step();

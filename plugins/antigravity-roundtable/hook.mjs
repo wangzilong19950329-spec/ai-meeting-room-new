@@ -14,6 +14,8 @@ let raw = ''; process.stdin.on('data', d => raw += d); process.stdin.on('end', (
     if (!/^roundtable_meeting$/.test(server)) member ? out('deny', '圆桌插件：议员只能用圆桌会议自己的工具') : out('ask');
     if (/^(get_brief|submit)$/.test(tool) && !member) out('deny', '圆桌插件：只有议员子智能体能取简报和提交，协调者不能代做');
     if (/^(next_step|finalize|start_meeting)$/.test(tool) && member) out('deny', '圆桌插件：议员不能开会或推进会议流程');
+    // The pane's data holds every member's answers: a member reading it before submitting would no longer answer blind.
+    if (tool === 'pane_data') out('deny', '圆桌插件：pane_data 只给会议面板用');
     out('allow', null, { permissionOverrides: [`mcp(${server}/${tool})`] });
   }
   if (name === 'invoke_subagent') {

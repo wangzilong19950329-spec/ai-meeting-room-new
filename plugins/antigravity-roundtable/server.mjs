@@ -13,11 +13,15 @@ import { normalizeStock, fetchDailyBars, settledBars } from './lib/market-data.m
 import { buildPriceOutcome } from './lib/stock-facts.mjs';
 import { VOLATILITY_WINDOW } from './lib/price-outcome.mjs';
 import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS, SEAT_TIERS } from './lib/meeting-config.mjs';
+import { buildPaneData } from './lib/pane-data.mjs';
 
 const MEETINGS = join(STATE, 'meetings');
-// Antigravity opens a plugin's side pane only from a sidecar:// link in chat; a plugin sidecar's id is
-// <plugin name>/<sidecar folder>, and the pane's AUX_PANE view is at "/" (sidecars/meeting_pane/sidecar.json).
-const PANE_LINK = `[圆桌会议面板](sidecar://${JSON.parse(readFileSync(new URL('./plugin.json', import.meta.url), 'utf8')).name}/meeting_pane/)`;
+// The meeting pane is an MCP App view of start_meeting (Antigravity's mcp-app-development skill): a finished call to a
+// tool whose view has an aux_pane entrypoint opens the side pane by itself, also mid-turn (probe of 2026-12-11). The
+// page is read from disk on every open and reads the meeting through the app-only tool pane_data.
+const VIEW_URI = `ui://${JSON.parse(readFileSync(new URL('./plugin.json', import.meta.url), 'utf8')).name}/meeting.html`;
+const VIEW_FILE = new URL('./ui/meeting.html', import.meta.url);
+const MCP_APP = 'text/html;profile=mcp-app';
 const currentFile = join(STATE, 'current.json');
 const currentId = () => (existsSync(currentFile) ? JSON.parse(readFileSync(currentFile, 'utf8')).id : null);
 const dirOf = id => join(MEETINGS, id);
@@ -138,8 +142,15 @@ function badRequest({ code, horizon_days: horizon, topic, roles }, stock) {
   return null;
 }
 
+/** start_meeting called with {} (the side pane's "+" menu does that): show the current meeting, open nothing. */
+function showPane() {
+  const s = load();
+  return { text: s ? `会议面板显示当前会议 ${s.id}。` : '还没有会议：协调者用 start_meeting 开会后，会议面板会显示它。' };
+}
+
 let starting = false;
 async function startMeeting(args) {
+  if (Object.keys(args).length === 0) return showPane();
   if (starting) return { text: '上一个开会请求还在取数据，等它结束再试。', isError: true };
   const stock = normalizeStock(args.code);
   const problem = badRequest(args, stock);
@@ -189,7 +200,7 @@ async function startMeeting(args) {
       ...outcome.options.map(o => `  ${o.id} ${o.label}（历史上占 ${pct(outcome.historyBins[o.id])}%）`),
       `材料：程序按${got.source}日K算出 ${facts.length} 条行情事实（含历史参照），三位议员看同一份材料。`,
       `议员：${MEMBERS.map((m, i) => `${m}「${args.roles[i].name}」（${SEAT_TIERS[SEAT_AGENTS[m]]}）`).join('，')}`,
-      `把展望期换算和这些档位告诉用户，并把这个链接原样发给用户（点它会在右侧打开会议面板）：${PANE_LINK}`,
+      '把展望期换算和这些档位告诉用户；会议面板已在右侧打开，会实时显示会议进展。',
       '然后调用 next_step。'].join('\n') };
   } finally { starting = false; }
 }
@@ -215,10 +226,14 @@ function finalize() {
 }
 
 const tools = [
-  { name: 'start_meeting', description: 'Coordinator only. Open a meeting on how a stock\'s price will move; the program fetches the daily bars and builds the outcome question, the market facts and the members\' briefs. First settle with the user the stock, the outlook and their question. code: an A-share six-digit code or a Hong Kong code (09988 or 9988.HK). horizon_days: the outlook converted into trading days of that market; tell the user the number you used. topic: the user\'s own words. roles: exactly three members, each {name, persona}: make up three clearly different analytic perspectives that suit this topic. abandon_current: true only after the user agreed to abandon an unfinished meeting (its records are kept).',
+  { name: 'start_meeting', description: 'Coordinator only. Open a meeting on how a stock\'s price will move; the program fetches the daily bars and builds the outcome question, the market facts and the members\' briefs. First settle with the user the stock, the outlook and their question. code: an A-share six-digit code or a Hong Kong code (09988 or 9988.HK). horizon_days: the outlook converted into trading days of that market; tell the user the number you used. topic: the user\'s own words. roles: exactly three members, each {name, persona}: make up three clearly different analytic perspectives that suit this topic. abandon_current: true only after the user agreed to abandon an unfinished meeting (its records are kept). Opening a meeting needs code, horizon_days, topic and roles; called with no arguments it only shows the meeting pane.',
+    // No required arguments: the side pane's "+" menu launches the view by calling this tool with {}.
     inputSchema: { type: 'object', properties: { code: { type: 'string' }, horizon_days: { type: 'integer', minimum: 1 }, topic: { type: 'string' },
       roles: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'object', properties: { name: { type: 'string' }, persona: { type: 'string' } }, required: ['name', 'persona'] } },
-      abandon_current: { type: 'boolean' } }, required: ['code', 'horizon_days', 'topic', 'roles'] } },
+      abandon_current: { type: 'boolean' } } },
+    _meta: { ui: { resourceUri: VIEW_URI }, 'com.google.antigravity/ui': { entrypoints: [{ type: 'aux_pane', title: '圆桌' }] } } },
+  { name: 'pane_data', description: 'For the meeting pane only: the current meeting as the pane shows it.', inputSchema: { type: 'object', properties: {} },
+    _meta: { ui: { visibility: ['app'] } } },
   { name: 'next_step', description: 'Ask the meeting what to do next. Always follow its instructions exactly.', inputSchema: { type: 'object', properties: {} } },
   { name: 'get_brief', description: 'Member subagents only: fetch your brief with the token from your launch line. Long briefs come in parts: call again with part=2, 3, ... until it says the brief is complete.',
     inputSchema: { type: 'object', properties: { token: { type: 'string' }, part: { type: 'number' } }, required: ['token'] } },
@@ -230,15 +245,22 @@ const send = msg => process.stdout.write(JSON.stringify(msg) + '\n');
 createInterface({ input: process.stdin }).on('line', line => {
   let m; try { m = JSON.parse(line); } catch { return; }
   if (m.id === undefined) return;
-  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'roundtable', version: '0.1.0' } } });
+  if (m.method === 'initialize') return send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: m.params?.protocolVersion || '2025-06-18', capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'roundtable', version: '0.1.0' } } });
   if (m.method === 'tools/list') return send({ jsonrpc: '2.0', id: m.id, result: { tools } });
+  if (m.method === 'resources/list') return send({ jsonrpc: '2.0', id: m.id, result: { resources: [{ uri: VIEW_URI, name: '圆桌会议面板', mimeType: MCP_APP }] } });
+  if (m.method === 'resources/templates/list') return send({ jsonrpc: '2.0', id: m.id, result: { resourceTemplates: [] } });
+  if (m.method === 'resources/read') {
+    if (m.params?.uri !== VIEW_URI) return send({ jsonrpc: '2.0', id: m.id, error: { code: -32002, message: 'resource not found' } });
+    return send({ jsonrpc: '2.0', id: m.id, result: { contents: [{ uri: VIEW_URI, mimeType: MCP_APP, text: readFileSync(VIEW_FILE, 'utf8'), _meta: { ui: { prefersBorder: false } } }] } });
+  }
   if (m.method === 'tools/call') {
     const a = m.params.arguments || {};
     const run = { next_step: () => ({ text: JSON.stringify(nextStep(), null, 1) }), get_brief: () => getBrief(a), submit: () => submit(a),
-      finalize: () => finalize(), start_meeting: () => startMeeting(a) }[m.params.name] || (() => ({ text: 'unknown tool', isError: true }));
+      finalize: () => finalize(), start_meeting: () => startMeeting(a),
+      pane_data: () => ({ text: '会议面板数据', structured: buildPaneData({ stateDir: STATE }) }) }[m.params.name] || (() => ({ text: 'unknown tool', isError: true }));
     Promise.resolve().then(run)
       .catch(e => { log('events.jsonl', { type: 'server_error', message: e.message }); return { text: 'server error: ' + e.message, isError: true }; })
-      .then(r => send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: r.text }], isError: !!r.isError } }));
+      .then(r => send({ jsonrpc: '2.0', id: m.id, result: { content: [{ type: 'text', text: r.text }], ...(r.structured ? { structuredContent: r.structured } : {}), isError: !!r.isError } }));
     return;
   }
   if (m.method === 'ping') return send({ jsonrpc: '2.0', id: m.id, result: {} });

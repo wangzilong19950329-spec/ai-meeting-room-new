@@ -37,6 +37,12 @@ test('the coordinator runs the meeting; members cannot', () => {
   assert.equal(hook('call_mcp_tool', mcp('start_meeting'), { member: true }).decision, 'deny');
 });
 
+test('pane_data is for the meeting view only: neither members nor the coordinator may call it', () => {
+  // A member reading it would see the other members' blind answers before submitting its own.
+  assert.equal(hook('call_mcp_tool', mcp('pane_data'), { member: true }).decision, 'deny');
+  assert.equal(hook('call_mcp_tool', mcp('pane_data')).decision, 'deny');
+});
+
 test('members cannot use other MCP servers; the coordinator is asked', () => {
   assert.equal(hook('call_mcp_tool', mcp('codex_exec', 'codex'), { member: true }).decision, 'deny');
   assert.equal(hook('call_mcp_tool', mcp('codex_exec', 'codex')).decision, 'ask');

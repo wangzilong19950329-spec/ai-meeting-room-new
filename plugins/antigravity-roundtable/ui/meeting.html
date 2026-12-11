@@ -310,7 +310,9 @@ $('play').addEventListener('click', () => {
   render();
 });
 
-// Live: read the meeting record every few seconds. Following the latest step unless the reader moved the slider back.
+// Live: this page is an MCP App view (SEP-1865) of start_meeting in Antigravity's side pane. It greets the host, then
+// reads the meeting record every few seconds through the app-only tool pane_data (the app's CSP blocks fetch),
+// following the latest step unless the reader moved the slider back.
 let lastJson = '';
 function load(data) {
   const follow = !steps.length || cursor >= steps.length - 1;
@@ -323,18 +325,49 @@ function load(data) {
   $('meta').textContent = `结果题：${D.outcome.title} · 起点收盘 ${D.outcome.baseClose} · 三席：${D.members.map(m => `${m.m} ${role(m)}`).join('，')}${D.status.done ? ' · 已出报告' : ''}`;
   render();
 }
+// The host bridge: plain JSON-RPC 2.0 over postMessage with the parent frame, as the MCP Apps SDK speaks it.
+let nextId = 1;
+const awaiting = new Map();
+const post = msg => window.parent.postMessage(msg, '*');
+const request = (method, params) => new Promise((resolve, reject) => {
+  const id = nextId++; awaiting.set(id, {resolve, reject}); post({jsonrpc: '2.0', id, method, params});
+});
+const applyTheme = ctx => { if (ctx?.theme === 'light' || ctx?.theme === 'dark') document.documentElement.dataset.theme = ctx.theme; };
+window.addEventListener('message', e => {
+  if (e.source !== window.parent) return;
+  const msg = e.data;
+  if (!msg || msg.jsonrpc !== '2.0') return;
+  if (msg.id !== undefined && awaiting.has(msg.id) && ('result' in msg || 'error' in msg)) {
+    const p = awaiting.get(msg.id); awaiting.delete(msg.id);
+    return msg.error ? p.reject(new Error(msg.error.message || '出错')) : p.resolve(msg.result);
+  }
+  if (msg.method === 'ping' && msg.id !== undefined) return post({jsonrpc: '2.0', id: msg.id, result: {}});
+  if (msg.method === 'ui/notifications/host-context-changed') applyTheme(msg.params);
+});
+let reading = false;
 function poll() {
-  fetch('data.json', {cache: 'no-store'}).then(r => r.json()).then(data => {
+  if (reading) return;
+  reading = true;
+  request('tools/call', {name: 'pane_data', arguments: {}}).then(r => {
+    const data = r && r.structuredContent;
+    if (!data || r.isError) throw new Error((r?.content?.[0]?.text) || '没有数据');
     $('foot').textContent = `实时：每 3 秒读一次本场会议的记录（最近一次 ${new Date().toLocaleTimeString('zh-CN', {hour12: false})}）。拖动顶部滑块可回放到任一时刻，各视图都显示那一刻已有的内容。`;
     if (data.empty) { if (!D) $('meta').textContent = '还没有会议。在对话里让协调者用 roundtable 插件开会后，这里会自动显示。'; return; }
     const json = JSON.stringify(data);
     if (json === lastJson) return;
     lastJson = json; load(data);
-  }).catch(err => { $('meta').textContent = '读取会议记录失败：' + err.message; });
+  }).catch(err => { $('meta').textContent = '读取会议记录失败：' + err.message; }).finally(() => { reading = false; });
 }
 const fromHash = () => { const h = location.hash.slice(1); if (['lanes', 'review', 'result', 'facts', 'flags'].includes(h)) view = h; };
 fromHash(); window.addEventListener('hashchange', () => { fromHash(); if (D) render(); });
-poll(); setInterval(poll, 3000);
+const greeting = setTimeout(() => { $('meta').textContent = '没有连上反重力：这个页面要在反重力的侧边栏里打开。'; }, 5000);
+request('ui/initialize', {appInfo: {name: 'roundtable-pane', version: '0.1.0'}, appCapabilities: {}, protocolVersion: '2026-01-26'})
+  .then(r => {
+    clearTimeout(greeting);
+    applyTheme(r?.hostContext);
+    post({jsonrpc: '2.0', method: 'ui/notifications/initialized', params: {}});
+    poll(); setInterval(poll, 3000);
+  }, err => { clearTimeout(greeting); $('meta').textContent = '和反重力握手失败：' + err.message; });
 }
 </script>
 </body>
