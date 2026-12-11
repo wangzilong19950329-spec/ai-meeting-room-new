@@ -154,7 +154,7 @@ function needReply(m, k) {
   return has(k, 'response', a) ? ['坚持', '部分承认'].includes(a.stance) : null;
 }
 // Research (3b) exists only in meetings opened since 2026-12-11; a member who ran out of time has nothing to submit.
-const hadResearch = () => D.timeline.some(e => e.stage === 'research' || e.type === 'research_closed');
+const hadResearch = () => D.status.stage === 'research' || D.members.some(m => m.research) || D.timeline.some(e => e.stage === 'research' || e.type === 'research_closed');
 const needResearch = (m, k) => hadResearch() && !(k.has('research_closed') && m.research?.timedOut);
 const needs = (stage, m, k) => stage === 'research' ? needResearch(m, k) : stage === 'response' ? needResponse(m, k) : stage === 'reply' ? needReply(m, k) : true;
 const CHECK = {found: ['原文核实', 'ok'], mismatch: ['原文未找到', 'warn'], unmatched: ['原文未找到', 'warn'], unfetched: ['未能核对', 'warn'], late: ['低置信', 'warn']};
