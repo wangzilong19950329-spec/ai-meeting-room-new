@@ -27,7 +27,7 @@ button.link{background:none;border:0;padding:0;min-height:0;color:var(--cobalt);
 .replay input{width:100%;accent-color:var(--cobalt)}
 .replay .now{grid-column:1/-1;font-size:13px;color:var(--muted)}
 .replay .now b{color:var(--ink)}
-.track{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding-block:12px 2px}
+.track{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding-block:12px 2px}
 .step{border-top:4px solid var(--line);padding-top:5px;font-size:13px;color:var(--muted)}
 .step b{display:block;font:600 14px/1.2 "Space Grotesk","PingFang SC",sans-serif;color:var(--ink)}
 .step.done{border-color:var(--cobalt)}
@@ -113,7 +113,7 @@ th:first-child,td:first-child{text-align:left}
 {
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-const STAGE = {blind: '盲答', review: '审查', response: '回应'};
+const STAGE = {blind: '盲答', review: '审查', response: '回应', reply: '答复'};
 const modelName = m => m.model || '模型待记录';
 let LETTERS = [];
 let D, steps = [], cursor = 0, view = 'lanes', lane = '甲', timer = null, factFilter = 'cited';
@@ -136,7 +136,7 @@ const mean = (ms, pick) => LETTERS.map((_, i) => ms.reduce((a, m) => a + pick(m)
 function buildSteps() {
   const out = [], started = new Set();
   for (const e of D.timeline) {
-    if (e.type === 'get_brief' && !started.has(e.stage)) { started.add(e.stage); out.push({at: e.at, label: e.stage === 'blind' ? '会议开始，三席各自取盲答材料' : `进入${STAGE[e.stage]}：三席各自取材料`, key: null}); }
+    if (e.type === 'get_brief' && !started.has(e.stage)) { started.add(e.stage); out.push({at: e.at, label: e.stage === 'blind' ? '会议开始，三席各自取盲答材料' : `进入${STAGE[e.stage]}：需要作答的议员各自取材料`, key: null}); }
     if (e.type === 'submit') out.push({at: e.at, label: `${e.member}交${STAGE[e.stage]}${e.accepted ? '，收下' : '，格式不合格被退回'}`, key: e.accepted ? `${e.stage}:${e.member}` : null});
     if (e.type === 'finalized') out.push({at: e.at, label: '报告生成', key: 'report'});
   }
@@ -144,11 +144,29 @@ function buildSteps() {
 }
 const known = () => new Set(steps.slice(0, cursor + 1).map(s => s.key).filter(Boolean));
 const has = (k, stage, m) => k.has(`${stage}:${m.m}`);
-function stageIndex(k) {
-  if (k.has('report')) return 4;
-  for (let i = 0; i < 3; i++) if (!D.members.every(m => has(k, Object.keys(STAGE)[i], m))) return i;
-  return 3;
+// Who has to act in response and reply follows the Java rules (lib/peer.mjs): an author responds only to a review that
+// found a problem; a reviewer answers only when the author insisted or partly conceded. null = not decided yet at k.
+const needResponse = (m, k) => { const r = reviewerOf(m); return has(k, 'review', r) ? verdict(r.texts.review) === '有问题' : null; };
+function needReply(m, k) {
+  const a = authorOf(m);
+  if (has(k, 'review', m) && verdict(m.texts.review) === '没问题') return false;
+  return has(k, 'response', a) ? ['坚持', '部分承认'].includes(a.stance) : null;
 }
+const needs = (stage, m, k) => stage === 'response' ? needResponse(m, k) : stage === 'reply' ? needReply(m, k) : true;
+function stageIndex(k) {
+  const stages = Object.keys(STAGE);
+  if (k.has('report')) return stages.length + 1;
+  for (let i = 0; i < stages.length; i++) if (D.members.some(m => needs(stages[i], m, k) !== false && !has(k, stages[i], m))) return i;
+  return stages.length;
+}
+/** The author's review chain is complete at k: no response needed, no reply needed, or the reply is in. */
+function settled(m, k) {
+  const r = reviewerOf(m);
+  if (needResponse(m, k) === false) return true;
+  if (!has(k, 'response', m)) return false;
+  return needReply(r, k) === false || has(k, 'reply', r);
+}
+const CLASS_TONE = {'经审查成立': 'ok', '经审查修正': 'ok', '最终分歧': 'warn', '未回应': 'warn', '未审': ''};
 
 function mini(vals, prev) {
   const h = hist();
@@ -182,17 +200,31 @@ function cell(row, m, k) {
     return `<article class="cell ${on}"><p>审 <b>${esc(authorOf(m).m)}</b> 的盲答：<span class="chip ${v === '有问题' ? 'warn' : 'ok'}">${esc(v)}</span></p><p>${esc(brief(t.replace(/^[\s\S]*?说明：/, ''), 110))}</p>${toggle('review:' + m.m, '看审查原文')}${full('review:' + m.m, t)}</article>`;
   }
   if (row === 'response') {
+    const rv = reviewerOf(m);
+    if (needResponse(m, k) === false) return `<article class="cell ${on}"><p class="muted">${esc(rv.m)} 的审查结论是没问题，不需要回应。</p></article>`;
     if (!has(k, 'response', m)) return pending(k, 'response', m, true);
-    const t = m.texts.response, rv = reviewerOf(m);
-    return `<article class="cell ${on}"><p>对 <b>${esc(rv.m)}</b> 的审查（${esc(verdict(rv.texts.review))}）：<span class="chip ${m.stance === '承认' ? 'ok' : 'warn'}">${esc(m.stance)}</span></p><p>${esc(brief(t, 110))}</p>${toggle('response:' + m.m, '看回应原文')}${full('response:' + m.m, t)}</article>`;
+    const t = m.texts.response;
+    return `<article class="cell ${on}"><p>对 <b>${esc(rv.m)}</b> 的审查（${esc(verdict(rv.texts.review))}）：<span class="chip ${m.stance === '承认' ? 'ok' : 'warn'}">${esc(m.stance)}</span></p>${m.kept ? `<p>保留：${esc(m.kept)}</p>` : ''}<p>${esc(brief(t, 110))}</p>${toggle('response:' + m.m, '看回应原文')}${full('response:' + m.m, t)}</article>`;
   }
+  if (row === 'reply') {
+    const a = authorOf(m), need = needReply(m, k);
+    if (need === false) return `<article class="cell ${on}"><p class="muted">${verdict(m.texts.review) === '没问题' ? '审查结论是没问题' : `${esc(a.m)} 承认了质疑`}，不需要答复。</p></article>`;
+    if (!has(k, 'reply', m)) return need === null ? pending(k, 'reply', m, true) : pending(k, 'reply', m, true);
+    const t = m.texts.reply, r = a.reply || {};
+    return `<article class="cell ${on}"><p>答复 <b>${esc(a.m)}</b> 的${esc(a.stance)}：<span class="chip ${r.reply === '撤回' ? 'ok' : 'warn'}">${esc(r.reply)}${r.disputeType ? '（' + esc(r.disputeType) + '）' : ''}</span></p><p>${esc(brief(t, 110))}</p>${toggle('reply:' + m.m, '看答复原文')}${full('reply:' + m.m, t)}</article>`;
+  }
+  if (row === 'final') {
+    if (!settled(m, k)) return `<article class="cell ${on}"><p class="muted">审查还没走完。</p></article>`;
+    return `<article class="cell ${on}"><p>结果题：<span class="chip ${CLASS_TONE[m.final] || ''}">${esc(m.final)}${m.final === '最终分歧' && m.reply?.disputeType ? '（' + esc(m.reply.disputeType) + '）' : ''}</span></p></article>`;
+  }
+  if (needResponse(m, k) === false) return `<article class="cell ${on}"><p class="muted">不需要回应，结果题没改。</p></article>`;
   if (!has(k, 'response', m)) return pending(k, 'response', m, true);
   if (m.revised) return `<article class="cell ${on}"><p>改了结果题：</p>${mini(m.revised, m.blind)}</article>`;
   return `<article class="cell ${on}"><p>结果题没改。</p>${m.stance === '部分承认' ? '<p><span class="chip warn">部分承认但没改，见“程序提醒”</span></p>' : ''}</article>`;
 }
 
 function lanesView(k) {
-  const rows = [['seat', '席位与看到的材料'], ['blind', '盲答（互相看不到）'], ['review', '审查一位同事'], ['response', '回应收到的审查'], ['revise', '重估']];
+  const rows = [['seat', '席位与看到的材料'], ['blind', '盲答（互相看不到）'], ['review', '审查一位同事'], ['response', '回应收到的审查'], ['reply', '答复作者的回应'], ['final', '自己结果题的审查归类'], ['revise', '重估']];
   return `<p class="guide">竖着读一位议员的全过程，横着比较同一步的判断。细条是该议员给各档的概率，灰线是历史参照。</p>
     <div class="picker" role="group" aria-label="选择议员">${D.members.map(m => `<button data-lane="${m.m}" aria-pressed="${lane === m.m}">${m.m} · ${esc(role(m))}</button>`).join('')}</div>
     <div class="lanes">${D.members.map(m => `<div class="lanehead"><b>${m.m}</b> <small>${esc(role(m))}</small><br><small>${esc(modelName(m))}</small></div>`).join('')}
@@ -214,14 +246,18 @@ function ringView(k) {
 }
 function reviewView(k) {
   const cards = D.members.filter(m => has(k, 'review', m)).map(m => {
-    const a = authorOf(m), v = verdict(m.texts.review), resp = has(k, 'response', a);
+    const a = authorOf(m), v = verdict(m.texts.review), resp = has(k, 'response', a), noResponse = needResponse(a, k) === false;
     const step = (no, who, sub, body) => `<li><div class="who">${no} ${who} <span class="sub">${sub}</span></div>${body}</li>`;
     const txt = (key, t) => open.has(key) ? `<div class="full">${esc(t)}</div>` : `<p class="clamp">${esc(t)}</p>`;
-    return `<article class="card ${v === '有问题' ? 'bad' : ''}"><h3>${m.m} 审 ${a.m}：${esc(v)}</h3><ol class="steps">
+    const done = settled(a, k), cls = done ? ` <span class="chip ${CLASS_TONE[a.final] || ''}">${esc(a.final)}</span>` : '';
+    const replyStep = has(k, 'reply', m) ? step('④', '审查者答复', `${m.m}，${esc(a.reply?.reply || '')}${a.reply?.disputeType ? '（' + esc(a.reply.disputeType) + '）' : ''}`, txt('ry:' + m.m, m.texts.reply.replace(/^【答复 1】[^\n]*\n?/, '')) + toggle('ry:' + m.m, '展开全文'))
+      : needReply(m, k) === false ? step('④', '审查者答复', m.m, `<p class="muted">${noResponse ? '审查结论是没问题' : `${a.m} 承认了质疑`}，不需要答复。</p>`)
+      : step('④', '审查者答复', m.m, '<p class="muted">还没答复。</p>');
+    return `<article class="card ${v === '有问题' ? 'bad' : ''}"><h3>${m.m} 审 ${a.m}：${esc(v)}${cls}</h3><ol class="steps">
       ${step('①', '质疑', `${m.m}，${time(steps.find(s => s.key === 'review:' + m.m).at)}`, txt('rv:' + m.m, m.texts.review.replace(/^【审查[^\n]*\n?/, '')) + toggle('rv:' + m.m, '展开全文'))}
-      ${resp ? step('②', '作者回应', `${a.m}，${esc(a.stance)}`, txt('rp:' + a.m, a.texts.response.replace(/^【回应 1】[^\n]*\n?/, '')) + toggle('rp:' + a.m, '展开全文')) : step('②', '作者回应', a.m, '<p class="muted">还没回应。</p>')}
+      ${noResponse ? step('②', '作者回应', a.m, '<p class="muted">审查结论是没问题，不需要回应。</p>') : resp ? step('②', '作者回应', `${a.m}，${esc(a.stance)}`, txt('rp:' + a.m, a.texts.response.replace(/^【回应 1】[^\n]*\n?/, '')) + toggle('rp:' + a.m, '展开全文')) : step('②', '作者回应', a.m, '<p class="muted">还没回应。</p>')}
       ${resp ? step('③', '作者重估', a.m, a.revised ? mini(a.revised, a.blind) : '<p>结果题没改。</p>') : ''}
-      ${step('④', '审查者答复', m.m, `<p class="muted">本插件目前没有这一步。完整流程里，作者“部分承认”或“坚持”时，会回到${m.m}再答复一次。</p>`)}</ol></article>`;
+      ${replyStep}</ol></article>`;
   });
   return `<p class="guide">环形互审：每人审一位同事，只看那一份盲答。</p>${ringView(k)}${cards.join('') || '<p class="muted">三份盲答收齐后才开始互审。</p>'}`;
 }
@@ -261,7 +297,7 @@ function flags(k) {
       out.push([m.m, '承认了质疑，结果题没改', `${m.m}对${rv.m}的审查回应“${m.stance}”，但没有给出新的分布。看回应理由能不能说明为什么不用改。`]);
     for (const stage of Object.keys(STAGE)) {
       if (!has(k, stage, m)) continue;
-      const seen = new Set(D.facts.filter(f => f.seenBy.includes(stage === 'review' ? authorOf(m).m : m.m) || f.seenBy.includes(m.m)).map(f => f.id));
+      const seen = new Set(D.facts.filter(f => f.seenBy.includes(stage === 'review' || stage === 'reply' ? authorOf(m).m : m.m) || f.seenBy.includes(m.m)).map(f => f.id));
       const bad = ids(m.texts[stage]).filter(id => !seen.has(id));
       if (bad.length) out.push([m.m, `${STAGE[stage]}引用了看不到或不存在的编号`, `${bad.join('、')}：不在这位议员（或被审作者）的材料里。`]);
     }
@@ -280,10 +316,13 @@ function render() {
   const k = known(), si = stageIndex(k), s = steps[cursor];
   $('cursor').value = cursor;
   $('now').innerHTML = s ? `<b>${time(s.at)}</b>　${esc(s.label)}　<span>第 ${cursor + 1}/${steps.length} 步</span>` : '会议已开始，等议员取材料。';
+  const stages = Object.keys(STAGE);
   $('track').innerHTML = [...Object.values(STAGE), '报告'].map((name, i) => {
-    const n = i < 3 ? D.members.filter(m => has(k, Object.keys(STAGE)[i], m)).length : (k.has('report') ? 1 : 0);
     const cls = i < si ? 'done' : i === si ? 'now' : '';
-    return `<div class="step ${cls}"><b>${name}</b>${i < 3 ? `${n}/3` : (n ? '已生成' : '未生成')}</div>`;
+    if (i === stages.length) return `<div class="step ${cls}"><b>${name}</b>${k.has('report') ? '已生成' : '未生成'}</div>`;
+    const due = D.members.filter(m => needs(stages[i], m, k) !== false), n = due.filter(m => has(k, stages[i], m)).length;
+    const decided = D.members.every(m => needs(stages[i], m, k) !== null);
+    return `<div class="step ${cls}"><b>${name}</b>${decided && !due.length ? '不需要' : `${n}/${due.length}`}</div>`;
   }).join('');
   const nf = flags(k).length;
   const tabs = [['lanes', '泳道'], ['review', '互审'], ['result', '结果'], ['facts', `材料 ${D.facts.length}`], ['flags', `程序提醒 ${nf}`]];

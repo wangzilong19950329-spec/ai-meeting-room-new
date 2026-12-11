@@ -6,6 +6,7 @@
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { MEMBERS, REVIEWS, SEAT_AGENTS, SEAT_TIERS } from './meeting-config.mjs';
+import { participants, classify, parseResponse, parseReply } from './peer.mjs';
 
 const FACT_LINE = /^([FLG]-\d+) \[([^\]]+)\] (.*)$/;
 const FACT_ID = /(?<![A-Za-z0-9])([FLG]-\d+)(?!\d)/g;
@@ -72,8 +73,11 @@ export function buildPaneData({ stateDir }) {
   const modelOf = {};
   for (const h of hooks) if (h.model) modelOf[meeting.tokens[tokenOf(h)].member] = h.model;
 
+  const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
   const members = MEMBERS.map(m => {
     const blind = texts[`blind:${m}`] ?? null, review = texts[`review:${m}`] ?? null, response = texts[`response:${m}`] ?? null;
+    // The reply this member wrote as a reviewer, and the reply its own answer received from its reviewer.
+    const replyWritten = texts[`reply:${m}`] ?? null, replyReceived = texts[`reply:${reviewerOf(m)}`] ?? null;
     return {
       m,
       role: read(`${m}.system.txt`).trim(),
@@ -82,15 +86,19 @@ export function buildPaneData({ stateDir }) {
       blind: blind === null ? null : distribution(blind, outcome),
       revised: response !== null && /修订后的(结果题|分布)/.test(response) ? distribution(response, outcome) : null,
       stance: response === null ? null : (response.match(/【回应 1】\s*(承认|部分承认|坚持)/) || [])[1] ?? null,
+      kept: response === null ? null : parseResponse(response).kept,
+      reply: replyReceived === null ? null : (({ error, ...r }) => r)(parseReply(replyReceived)),
+      final: classify(texts, m),
       reviews: REVIEWS[m],
-      texts: { blind, review, response },
+      texts: { blind, review, response, reply: replyWritten },
       tier: SEAT_TIERS[SEAT_AGENTS[m]],
       model: modelOf[m] ?? null,
     };
   });
 
   return {
-    status: { stage: meeting.stage ?? null, done: !!meeting.done },
+    status: { stage: meeting.stage ?? null, done: !!meeting.done,
+      needs: { response: participants(texts, 'response'), reply: participants(texts, 'reply') } },
     outcome,
     members,
     facts: [...facts.values()],

@@ -14,6 +14,7 @@ import { buildPriceOutcome } from './lib/stock-facts.mjs';
 import { VOLATILITY_WINDOW } from './lib/price-outcome.mjs';
 import { MEMBERS, REVIEWS, STAGES, SEAT_AGENTS, SEAT_TIERS } from './lib/meeting-config.mjs';
 import { buildPaneData } from './lib/pane-data.mjs';
+import { participants, classify, parseResponse, parseReply, responseBrief, replyBrief, factsSection } from './lib/peer.mjs';
 
 const MEETINGS = join(STATE, 'meetings');
 // The meeting pane is an MCP App view of start_meeting (Antigravity's mcp-app-development skill): a finished call to a
@@ -35,9 +36,20 @@ function load() {
 }
 const save = s => writeFileSync(join(dirOf(s.id), 'meeting.json'), JSON.stringify(s, null, 1));
 const event = (s, obj) => (s ? appendFileSync(join(dirOf(s.id), 'events.jsonl'), JSON.stringify({ at: new Date().toISOString(), ...obj }) + '\n') : log('events.jsonl', obj));
-const tokenFor = (s, stage, member) => Object.keys(s.tokens).find(t => s.tokens[t].stage === stage && s.tokens[t].member === member);
+/** The seat token for a stage; a meeting opened before that stage existed gets one when first needed. */
+function tokenFor(s, stage, member) {
+  const found = Object.keys(s.tokens).find(t => s.tokens[t].stage === stage && s.tokens[t].member === member);
+  if (found) return found;
+  const token = randomBytes(6).toString('hex');
+  s.tokens[token] = { stage, member }; save(s);
+  return token;
+}
 const key = (stage, member) => `${stage}:${member}`;
 const NO_MEETING = { text: '还没有会议：协调者先用 start_meeting 开会。', isError: true };
+const STAGE_NAMES = { blind: '盲答', review: '审查', response: '回应', reply: '答复' };
+const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
+/** The first stage after `stage` that somebody has to act in, or null when the meeting can be finalized. */
+const stageAfter = (s, stage) => STAGES.slice(STAGES.indexOf(stage) + 1).find(st => participants(s.accepted, st).length) ?? null;
 
 function brief(s, stage, member) {
   const token = tokenFor(s, stage, member);
@@ -49,10 +61,15 @@ function brief(s, stage, member) {
     const author = REVIEWS[member];
     body = `你是议员「${member}」，现在审查议员「${author}」的盲答。独立判断，只看下面这份答案。\n\n被审查的答案：\n${s.accepted[key('blind', author)]}\n\n`
       + `作答格式：\n【审查 结果题】结论：没问题／有问题\n说明：引用答案里的事实编号说明理由。${tail}`;
+  } else if (stage === 'response') {
+    // Java responsePrompt: only an author whose review found a problem gets here.
+    body = `你是议员「${member}」。` + responseBrief({ blind: s.accepted[key('blind', member)], review: s.accepted[key('review', reviewerOf(member))],
+      facts: factsSection(read(member + '.prompt.txt', s.id)) }) + tail;
   } else {
-    const reviewer = Object.keys(REVIEWS).find(r => REVIEWS[r] === member);
-    body = `你是议员「${member}」。下面是你先前的盲答和一位同事对它的审查，请回应。\n\n你的盲答：\n${s.accepted[key('blind', member)]}\n\n同事审查：\n${s.accepted[key('review', reviewer)]}\n\n`
-      + `作答格式：\n【回应 1】承认／部分承认／坚持\n理由：……${tail}`;
+    // Java replyPrompt: the reviewer of an author who insisted or partly conceded answers once.
+    const author = REVIEWS[member];
+    body = `你是议员「${member}」，你审查过议员「${author}」的盲答。` + replyBrief({ blind: s.accepted[key('blind', author)], review: s.accepted[key('review', member)],
+      response: s.accepted[key('response', author)], facts: factsSection(read(author + '.prompt.txt', s.id)) }) + tail;
   }
   const sig = sign(body);
   writeFileSync(join(dirOf(s.id), `brief-${sig}.txt`), body); // measurement: lets the hook show what changed
@@ -70,6 +87,7 @@ function getBrief({ token, part }) {
   const seat = s.tokens[token];
   if (!seat) return { text: '无效的席位令牌。', isError: true };
   if (seat.stage !== s.stage) return { text: `现在是「${s.stage}」阶段，这个令牌属于「${seat.stage}」阶段。`, isError: true };
+  if (!participants(s.accepted, seat.stage).includes(seat.member)) return { text: `这一阶段不需要议员「${seat.member}」作答。`, isError: true };
   const parts = pages(brief(s, seat.stage, seat.member).split('\n' + SIG_PREFIX)[0]);
   const k = Math.min(Math.max(1, Number(part) || 1), parts.length);
   event(s, { type: 'get_brief', ...seat, part: k, of: parts.length });
@@ -94,7 +112,8 @@ const lines = (f, id) => read(f, id).split('\n').map(l => l.trim()).filter(Boole
 function validate(s, stage, member, text) {
   if (stage === 'blind') return parseBlind(text, readJson('outcome.json', s.id), new Set(lines(member + '.visible.txt', s.id)), member).error;
   if (stage === 'review') return /【审查 结果题】\s*结论：\s*(没问题|有问题)/.test(text) && /说明：/.test(text) ? null : '缺少【审查 结果题】结论：没问题／有问题，或缺少“说明：”';
-  return /【回应 1】\s*(承认|部分承认|坚持)/.test(text) && /理由：/.test(text) ? null : '缺少【回应 1】承认／部分承认／坚持，或缺少“理由：”';
+  if (stage === 'response') return parseResponse(text).error;
+  return parseReply(text).error;
 }
 
 function nextStep() {
@@ -103,8 +122,8 @@ function nextStep() {
   if (s.done) return { action: 'done', report: join(dirOf(s.id), 'report.md'), note: '这场会议已出报告；要开新会就调用 start_meeting。' };
   const stage = s.stage;
   if (!stage) return { action: 'finalize' };
-  const pending = MEMBERS.filter(m => !s.accepted[key(stage, m)]);
-  return { action: 'launch_members', stage, note: '为每一位议员用 invoke_subagent 启动一个子智能体：TypeName 填 agent，Prompt 填 launch 原文，一字不改。三位可以同时启动；全部结束后再调用 next_step。',
+  const pending = participants(s.accepted, stage).filter(m => !s.accepted[key(stage, m)]);
+  return { action: 'launch_members', stage, note: '为下面每一位议员用 invoke_subagent 启动一个子智能体：TypeName 填 agent，Prompt 填 launch 原文，一字不改。可以同时启动；全部结束后再调用 next_step。',
     launches: pending.map(m => ({ member: m, agent: SEAT_AGENTS[m], launch: launchLine(s, stage, m) })) };
 }
 
@@ -115,13 +134,14 @@ function submit({ token, text }) {
   if (seat.stage !== s.stage) { event(s, { type: 'out_of_order', seat }); return { text: `现在是「${s.stage}」阶段，不收「${seat.stage}」阶段的提交。`, isError: true }; }
   const k = key(seat.stage, seat.member);
   if (s.accepted[k]) return { text: '这份已经收下了。' };
+  if (!participants(s.accepted, seat.stage).includes(seat.member)) { event(s, { type: 'not_needed', seat }); return { text: `这一阶段不需要议员「${seat.member}」作答。`, isError: true }; }
   s.attempts[k] = (s.attempts[k] || 0) + 1;
   const error = validate(s, seat.stage, seat.member, String(text || ''));
   event(s, { type: 'submit', ...seat, attempt: s.attempts[k], accepted: !error, error: error ? error.slice(0, 200) : undefined });
   if (error) { save(s); return { text: `不合格，已退回：${error}。请修改后重新提交。`, isError: true }; }
   s.accepted[k] = text;
-  if (MEMBERS.every(m => s.accepted[key(s.stage, m)])) s.stage = STAGES[STAGES.indexOf(s.stage) + 1] || null;
-  save(s); return { text: `已收下议员「${seat.member}」的${{ blind: '盲答', review: '审查', response: '回应' }[seat.stage]}。` };
+  if (participants(s.accepted, s.stage).every(m => s.accepted[key(s.stage, m)])) s.stage = stageAfter(s, s.stage);
+  save(s); return { text: `已收下议员「${seat.member}」的${STAGE_NAMES[seat.stage]}。` };
 }
 
 const refuse = text => ({ text: `${text}没有开会。`, isError: true });
@@ -213,13 +233,24 @@ function finalize() {
   const probs = MEMBERS.map(m => parseBlind(s.accepted[key('blind', m)], outcome, new Set(lines(m + '.visible.txt', s.id)), m).answers[0].probabilities);
   const pooled = Object.fromEntries(outcome.options.map(o => [o.id, probs.reduce((a, p) => a + p[o.id], 0) / probs.length]));
   const roleOf = m => card.roles[MEMBERS.indexOf(m)].name;
-  const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
+  // Each author's class after review (Java CruxPeerDiscussion.project); a final disagreement names its kind.
+  const classOf = m => {
+    const c = classify(s.accepted, m), reply = s.accepted[key('reply', reviewerOf(m))];
+    return c === '最终分歧' && reply ? `${c}（${parseReply(reply).disputeType}）` : c;
+  };
+  const section = m => {
+    const r = reviewerOf(m), response = s.accepted[key('response', m)], reply = s.accepted[key('reply', r)];
+    return [`## 议员「${m}」${roleOf(m)}`, '### 盲答', s.accepted[key('blind', m)], `### 议员「${r}」的审查`, s.accepted[key('review', r)],
+      '### 回应', response ?? '审查结论是没问题，不需要回应。',
+      ...(reply ? [`### 议员「${r}」的答复`, reply] : []), `### 审查归类\n${classOf(m)}`].join('\n');
+  };
   const report = ['# 圆桌会议报告', '', `- 议题：${card.topic}`, `- 展望期：${card.horizon}；截至：${card.asOf}`, `- 结果题：${outcome.title}`,
     `- 议员：${MEMBERS.map(m => `${m}「${roleOf(m)}」`).join('，')}`, '',
     '## 合并分布（三位议员盲答的简单平均）',
     ...outcome.options.map(o => `- ${o.id} ${o.label}：盲答平均 ${pct(pooled[o.id])}%${outcome.historyBins ? `，历史参照 ${pct(outcome.historyBins[o.id])}%` : ''}`),
     '', '审查和回应之后的修订没有计入这个平均。', '',
-    ...MEMBERS.map(m => `## 议员「${m}」${roleOf(m)}\n### 盲答\n${s.accepted[key('blind', m)]}\n### 议员「${reviewerOf(m)}」的审查\n${s.accepted[key('review', reviewerOf(m))]}\n### 回应\n${s.accepted[key('response', m)]}`)].join('\n');
+    '## 审查结果（每位议员的结果题经审查后的归类）', ...MEMBERS.map(m => `- ${m}：${classOf(m)}`), '',
+    ...MEMBERS.map(section)].join('\n');
   writeFileSync(join(dirOf(s.id), 'report.md'), report); s.done = true; save(s);
   event(s, { type: 'finalized', pooled: outcome.options.map(o => Number(pct(pooled[o.id]))) });
   return { text: `报告已生成：${join(dirOf(s.id), 'report.md')}` };

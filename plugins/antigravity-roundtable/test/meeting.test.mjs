@@ -156,7 +156,11 @@ test('a whole meeting on simulated members, from opening to a report on its own 
     for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '【审查 结果题】结论：有问题\n说明：F-1 不支持这么高的 C 档。' })).isError, false);
     s = await server.step();
     assert.equal(s.stage, 'response');
-    for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '【回应 1】部分承认\n理由：F-2 确实偏弱。' })).isError, false);
+    for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '【回应 1】部分承认\n理由：F-2 确实偏弱。\n保留：C 档不变' })).isError, false);
+    // A partial concession goes back to the reviewer once (Java rules; peer-meeting.test.mjs covers every case).
+    s = await server.step();
+    assert.equal(s.stage, 'reply');
+    for (const l of s.launches) assert.equal((await server.call('submit', { token: tokenOf(l.launch), text: '【答复 1】撤回\n理由：F-2 说明了保留部分。' })).isError, false);
 
     assert.equal((await server.step()).action, 'finalize');
     assert.equal((await server.call('finalize')).isError, false);
