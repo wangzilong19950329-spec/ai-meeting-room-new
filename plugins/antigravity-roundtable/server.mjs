@@ -49,9 +49,9 @@ function tokenFor(s, stage, member) {
 const key = (stage, member) => `${stage}:${member}`;
 const NO_MEETING = { text: '还没有会议：协调者先用 start_meeting 开会。', isError: true };
 const STAGE_NAMES = { research: '调研', blind: '盲答', review: '审查', response: '回应', reply: '答复' };
-// Research has a time limit: a member that has not submitted by then goes on with the shared facts only (3b probe:
-// 5 of 15 research runs hung past 10 minutes while the others took 4–7).
-const RESEARCH_MINUTES = Number(process.env.ROUNDTABLE_RESEARCH_MINUTES ?? 10);
+// Research has a time limit: a member that has not submitted by then goes on with the shared facts only. Neon took
+// 3.5–7 minutes, Hydrogen (the pro seat) 8–11 (2026-12-12); the user chose 15 minutes.
+const RESEARCH_MINUTES = Number(process.env.ROUNDTABLE_RESEARCH_MINUTES ?? 15);
 const reviewerOf = m => Object.keys(REVIEWS).find(r => REVIEWS[r] === m);
 /** The first stage after `stage` that somebody has to act in, or null when the meeting can be finalized. */
 const stageAfter = (s, stage) => STAGES.slice(STAGES.indexOf(stage) + 1).find(st => participants(s.accepted, st).length) ?? null;

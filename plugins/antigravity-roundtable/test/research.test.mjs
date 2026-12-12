@@ -52,7 +52,11 @@ test('research: own checked facts in the blind brief, the reviewer sees the auth
     assert.equal(s.stage, 'research', 'research comes before the blind answers');
     const L = byMember(s);
     const brief = (await server.call('get_brief', { token: tokenOf(L.甲.launch) })).text;
-    for (const rule of ['最多 8 条', 'search_web', 'read_url_content', '逐字', '繁体就写繁体', '发布日期', 'F-10']) assert.ok(brief.includes(rule), rule);
+    for (const rule of ['最多 8 条', 'search_web', '逐字', '繁体就写繁体', '发布日期', 'F-10', '程序会打开网页核对原话']) assert.ok(brief.includes(rule), rule);
+    // Antigravity agents have no read_url_content (2026-12-12: no seat ever read a page; Hydrogen, told to open pages,
+    // searched 54 times until the time limit), so the brief must not ask for it.
+    assert.ok(!brief.includes('read_url_content'));
+    assert.match(s.note, /调研最多 15 分钟/, 'research time limit (user, 2026-12-12)');
 
     const bad = await server.call('submit', { token: tokenOf(L.甲.launch), text: '【事实 1】\n陈述：缺网址\n原话：贵州茅台前三季度实现营业收入1309.71亿元\n发布日期：2026-12-01' });
     assert.equal(bad.isError, true);
@@ -115,4 +119,13 @@ test('research closes at its time limit: the late member goes on with shared fac
     const pane = buildPaneData({ stateDir: server.state });
     assert.deepEqual(pane.members.map(m => m.research?.timedOut ?? false), [false, true, true]);
   } finally { server.stop(); }
+});
+
+test('seat agents are given only tools Antigravity has', async () => {
+  const { readFileSync: read } = await import('node:fs');
+  for (const seat of ['roundtable-seat-pro', 'roundtable-seat-inherit']) {
+    const head = read(join(ROOT, 'agents', `${seat}.md`), 'utf8').split('---')[1];
+    assert.match(head, /^tools: \[search_web\]$/m, seat);
+    assert.ok(!read(join(ROOT, 'agents', `${seat}.md`), 'utf8').includes('read_url_content'), seat);
+  }
 });

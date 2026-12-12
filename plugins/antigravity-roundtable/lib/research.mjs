@@ -1,7 +1,9 @@
 // The research stage (3b, approved 2026-12-11): each member searches privately from its own perspective and submits up
 // to 8 facts with the page it read, a verbatim quote and the page's date; lib/source-check.mjs checks each one. The brief
 // is the probe's (~/.aimeeting-room/experiments/plugin-3b-probe/research.mjs), whose second version kept the page's
-// script and punctuation (no Traditional/Simplified conversion) and found 92% of fetched quotes verbatim.
+// script and punctuation (no Traditional/Simplified conversion) and found 92% of fetched quotes verbatim. Antigravity
+// agents have search_web but no page reader (2026-12-12): members copy quotes from the page text the search returns,
+// and the program opens the page to check them; asked to open pages, Hydrogen searched until the time limit.
 export const MAX_FACTS = 8;
 export const NOTHING_FOUND = '没有找到可用的事实';
 
@@ -10,7 +12,7 @@ export function researchBrief({ system, card, sharedFacts }) {
   return `${system.split('\n')[0]}\n\n现在是会前调研。议题：${card.topic}；展望期：${card.horizon}；截至：${card.asOf}。\n`
     + `下面这些行情事实三位议员都已经有了，不要重复它们：\n${sharedFacts}\n\n`
     + `请按你的分析视角上网调研，找出对这个议题最有用的事实，最多 ${MAX_FACTS} 条。你找到的事实只有你自己看得到，程序会去打开你给的网页核对原话。规则：\n`
-    + `1. 先用 search_web 搜索，再用 read_url_content 打开你要引用的那一页，从那一页逐字复制原话；不能用搜索结果的摘要当原话。\n`
+    + `1. 用 search_web 搜索；原话从搜索结果给出的网页原文里逐字复制，不要用搜索工具自己写的概括句；网址写那条结果对应的链接。程序会打开网页核对原话。\n`
     + `2. 原话 20–120 字，必须原样照抄网页上的连续文字，包含关键数字或判断，不要改写、不要省略中间的字。\n`
     + `3. 只用发布日期不晚于 ${card.asOf} 的网页；发布日期写网页上标明的日期，格式 YYYY-MM-DD。\n`
     + `4. 不要用这只股票的行情数字（上面已有），找基本面、行业、政策、资金、公司事件等。\n`
